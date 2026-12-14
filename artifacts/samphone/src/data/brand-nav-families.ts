@@ -152,6 +152,9 @@ const BY_SLUG: Record<string, BrandNavFamily[]> = {
 
 export function familiesForBrandSlug(slug: string): BrandNavFamily[] {
   const key = slug.toLowerCase().replace(/\s+/g, "").replace(/-parts$/, "");
+  if (key === "oppo-reno" || key === "opporeno") return OPPO_FAMILIES;
+  if (key === "one-plus") return ONEPLUS_FAMILIES;
+  if (key === "google-pixel" || key === "googlepixel") return BY_SLUG.google ?? [];
   return BY_SLUG[key] ?? [];
 }
 

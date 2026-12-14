@@ -18,7 +18,9 @@ import {
   type RepairBrandSlug,
 } from "@/lib/repair-devices";
 import { openWhatsApp } from "@/lib/whatsapp";
-import { submitRepairLead } from "@/lib/samphone-cloud";
+import { fetchCloudBrandModels, submitRepairLead } from "@/lib/samphone-cloud";
+import { isCatalogDeviceModel } from "@/lib/nav-model-menu";
+import { compareModelSerial } from "@/lib/model-sort";
 import { useToast } from "@/hooks/use-toast";
 
 function parseServices(raw: string | null): RepairServiceId[] {
@@ -48,8 +50,39 @@ export default function BookRepair() {
   const [notes, setNotes] = useState("");
   const [error, setError] = useState<string | null>(null);
 
-  const modelOptions = useMemo(() => (brand ? modelsForRepairBrand(brand) : []), [brand]);
+  const [liveModels, setLiveModels] = useState<string[]>([]);
+  const modelOptions = useMemo(() => {
+    if (!brand) return [];
+    const seen = new Set<string>();
+    const labels: string[] = [];
+    for (const label of [...modelsForRepairBrand(brand), ...liveModels]) {
+      const key = label.trim().toLowerCase();
+      if (!key || seen.has(key)) continue;
+      seen.add(key);
+      labels.push(label.trim());
+    }
+    return labels.sort(compareModelSerial);
+  }, [brand, liveModels]);
   const needsOtherDevice = brand === "other" || model === OTHER_MODEL || (Boolean(brand) && modelOptions.length === 0);
+
+  useEffect(() => {
+    if (!brand || brand === "other") {
+      setLiveModels([]);
+      return;
+    }
+    let alive = true;
+    void fetchCloudBrandModels(brand)
+      .then((rows) => {
+        if (!alive) return;
+        setLiveModels(rows.map((row) => row.name).filter((name) => isCatalogDeviceModel(name)));
+      })
+      .catch(() => {
+        if (alive) setLiveModels([]);
+      });
+    return () => {
+      alive = false;
+    };
+  }, [brand]);
 
   useEffect(() => {
     const q = new URLSearchParams(search);

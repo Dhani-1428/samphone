@@ -516,12 +516,11 @@ export async function fetchCloudCategories(): Promise<WooCategory[]> {
     }));
 }
 
-export async function fetchCloudBrandModels(brand: string): Promise<{ name: string; slug: string }[]> {
-  const key = brand.trim().toLowerCase();
-  if (!key) return [];
-  const data = await cloudFetchJson<unknown>(`/brands/${encodeURIComponent(key)}/models`);
+type CloudModelRow = { name: string; slug: string; brand: string };
+
+function parseCloudModelRows(data: unknown): CloudModelRow[] {
   const rows = Array.isArray(data) ? data : [];
-  const out: { name: string; slug: string }[] = [];
+  const out: CloudModelRow[] = [];
   const seen = new Set<string>();
   for (const row of rows) {
     if (!row || typeof row !== "object") continue;
@@ -530,8 +529,48 @@ export async function fetchCloudBrandModels(brand: string): Promise<{ name: stri
     const id = name.toLowerCase();
     if (seen.has(id)) continue;
     seen.add(id);
-    const slug = String((row as { slug?: string }).slug || "").trim();
-    out.push({ name, slug });
+    out.push({
+      name,
+      slug: String((row as { slug?: string }).slug || "").trim(),
+      brand: String((row as { brand?: string }).brand || "").trim(),
+    });
+  }
+  return out;
+}
+
+async function fetchBrandModelRows(brand: string): Promise<CloudModelRow[]> {
+  const data = await cloudFetchJson<unknown>(`/brands/${encodeURIComponent(brand)}/models`);
+  return parseCloudModelRows(data);
+}
+
+/** Every phone model category on samphone.pt, including count-0 listings. */
+export async function fetchCloudAllModels(): Promise<CloudModelRow[]> {
+  const data = await cloudFetchJson<unknown>("/brands/all/models");
+  return parseCloudModelRows(data);
+}
+
+export async function fetchCloudBrandModels(brand: string): Promise<{ name: string; slug: string; brand: string }[]> {
+  const key = brand.trim().toLowerCase();
+  if (!key) return [];
+  const keys =
+    key === "honor"
+      ? ["honor", "huawei"]
+      : key === "oppo-reno"
+        ? ["oppo-reno", "oppo"]
+        : key === "iphone" || key === "apple"
+          ? [key, key === "iphone" ? "apple" : "iphone"]
+          : [key];
+  const batches = await Promise.all(keys.map((item) => fetchBrandModelRows(item).catch(() => [] as CloudModelRow[])));
+  const seen = new Set<string>();
+  const out: CloudModelRow[] = [];
+  for (const batch of batches) {
+    for (const row of batch) {
+      if (key === "honor" && !/\bhonor\b/i.test(row.name) && row.brand.toLowerCase() !== "honor") continue;
+      const id = row.name.toLowerCase();
+      if (seen.has(id)) continue;
+      seen.add(id);
+      out.push(row);
+    }
   }
   return out;
 }

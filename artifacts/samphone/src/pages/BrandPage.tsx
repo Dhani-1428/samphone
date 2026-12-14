@@ -24,6 +24,7 @@ import { fetchCloudProductsForModel, fetchCloudAllProducts, peekModelCatalogMemo
 import { modelSearchNames, productBelongsToModel, splitModelCatalog } from "@/lib/model-catalog";
 import { compareModelSerial } from "@/lib/model-sort";
 import { fetchCloudBrandModels } from "@/lib/samphone-cloud";
+import { assignNavFamily, isCatalogDeviceModel } from "@/lib/nav-model-menu";
 import { filterCatalogForCustomer, pricingAudience, type PriceUser } from "@/lib/customer-price";
 import {
   familiesForBrandSlug,
@@ -422,6 +423,7 @@ export default function BrandPage() {
         const seen = new Set<string>();
         const models: BrandNavModel[] = [];
         for (const row of rows) {
+          if (!isCatalogDeviceModel(row.name)) continue;
           const id = row.name.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "");
           if (!id || seen.has(id)) continue;
           seen.add(id);
@@ -526,7 +528,7 @@ export default function BrandPage() {
         : modelsFromProducts(brandProducts, null);
     const fromCatalog = modelsFromProducts(brandProducts, activeFamily);
     const fromApi = activeFamily
-      ? apiModels.filter((model) => activeFamily.test(model.label.toLowerCase()))
+      ? apiModels.filter((model) => assignNavFamily(routeBrand, model.label) === activeFamily.id)
       : apiModels;
     const seen = new Set<string>();
     const merged: BrandNavModel[] = [];
@@ -536,7 +538,7 @@ export default function BrandPage() {
       merged.push(model);
     }
     return merged.sort((a, b) => compareModelSerial(a.label, b.label));
-  }, [activeFamily, families, brandProducts, apiModels]);
+  }, [activeFamily, families, brandProducts, apiModels, routeBrand]);
 
   const filteredProducts = useMemo(() => {
     let list = brandProducts;

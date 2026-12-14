@@ -57,8 +57,8 @@ import {
 import { useProductCatalog } from "@/contexts/ProductCatalogContext";
 import { buildWooBrandGroups, type NavBrandGroup } from "@/lib/woo-category-nav";
 import { compareModelSerial } from "@/lib/model-sort";
-import { fetchCloudBrandModels } from "@/lib/samphone-cloud";
-import { familiesForBrandSlug } from "@/data/brand-nav-families";
+import { fetchCloudAllModels } from "@/lib/samphone-cloud";
+import { assignNavFamily, familyMenuLabel, isCatalogDeviceModel, menuBrandsForModel } from "@/lib/nav-model-menu";
 import { useTheme } from "@/contexts/ThemeContext";
 import { useLang, LANG_OPTIONS } from "@/contexts/LanguageContext";
 import { useCart } from "@/contexts/CartContext";
@@ -260,40 +260,39 @@ const HONOR_AUTRES_MODELS = [
 const HONOR_PAD_MODELS = TABLET_HUAWEI_MODELS.filter((label) => /honor/i.test(label));
 
 function mergeLiveModels(group: NavBrandGroup, names: string[]): NavBrandGroup {
-  const clean = names.map((name) => name.trim()).filter(Boolean);
+  const clean = names.map((name) => name.trim()).filter((name) => isCatalogDeviceModel(name));
   if (!clean.length) return group;
   const brand = catalogBrandForModelRoutes(group.brand.slug);
-  const familyTests = familiesForBrandSlug(brand);
+  const items = group.items.map((item) => ({ ...item, children: item.children ? [...item.children] : item.children }));
   const used = new Set<string>();
-  const items = group.items.map((item) => {
-    const kids = [...(item.children ?? [])];
-    for (const child of kids) used.add(child.label.trim().toLowerCase());
-    const fam = familyTests.find((family) => family.id === item.slug);
-    if (!fam || !item.children?.length) return item;
-    for (const name of clean) {
-      const key = name.toLowerCase();
-      if (used.has(key) || !fam.test(key)) continue;
-      used.add(key);
-      const slug = slugifyModelLabel(name);
-      kids.push({ label: name, slug, href: `/model/${brand}/${item.slug}/${slug}` });
+  for (const item of items) {
+    for (const child of item.children ?? []) used.add(child.label.trim().toLowerCase());
+  }
+  for (const name of clean) {
+    const key = name.toLowerCase();
+    if (used.has(key)) continue;
+    used.add(key);
+    const family = assignNavFamily(brand, name);
+    const slug = slugifyModelLabel(name);
+    const child = { label: name, slug, href: `/model/${brand}/${family}/${slug}` };
+    let item = items.find((row) => row.slug === family);
+    if (!item) {
+      item = { label: familyMenuLabel(family), slug: family, children: [] };
+      items.push(item);
     }
-    kids.sort((a, b) => compareModelSerial(a.label, b.label));
-    return { ...item, children: kids };
-  });
-  const leftover = clean.filter((name) => !used.has(name.toLowerCase()));
-  if (leftover.length) {
-    items.push({
-      label: "More models",
-      slug: "more-models",
-      children: leftover
-        .map((label) => {
-          const slug = slugifyModelLabel(label);
-          return { label, slug, href: `/model/${brand}/more-models/${slug}` };
-        })
-        .sort((a, b) => compareModelSerial(a.label, b.label)),
-    });
+    item.children = [...(item.children ?? []), child];
+  }
+  for (const item of items) {
+    if (item.children?.length) item.children.sort((a, b) => compareModelSerial(a.label, b.label));
   }
   return { ...group, items };
+}
+
+function appendMissingFamilies(rows: NavFamily[][][], families: NavFamily[]): NavFamily[][][] {
+  const packed = new Set(rows.flat(2).map((family) => family.slug));
+  const rest = families.filter((family) => (family.children?.length ?? 0) > 0 && !packed.has(family.slug));
+  if (!rest.length) return rows;
+  return [...rows, rest.map((family) => [family])];
 }
 
 type NavFamily = NavBrandGroup["items"][number];
@@ -414,7 +413,7 @@ function BrandMegaPanel({
   const families = brand.items.filter((item) => (item.children?.length ?? 0) > 0);
   const looseItems = brand.items.filter((item) => !(item.children?.length ?? 0));
   const brandRoute = catalogBrandForModelRoutes(brand.brand.slug);
-  const rows = packMegaRows(brand, families);
+  const rows = appendMissingFamilies(packMegaRows(brand, families), families);
   const apple = isAppleBrand(brand);
   const fourCol = isSamsungBrand(brand) || isXiaomiBrand(brand) || isMotorolaBrand(brand);
 
@@ -478,8 +477,38 @@ function BrandMegaPanel({
   );
 }
 
-function OthersMegaPanel({ onClose }: { onClose: () => void }) {
-  const bySlug = new Map(NAV_OTHER_BRANDS.map((brand) => [brand.slug, brand]));
+function withLiveOtherModels(brand: NavOtherBrand, liveByBrand: Record<string, string[]>): NavOtherBrand {
+  if (brand.slug === "repair-tools") return brand;
+  const extra = liveByBrand[brand.slug] ?? [];
+  if (!extra.length) return brand;
+  const seen = new Set(brand.models.map((model) => model.label.trim().toLowerCase()));
+  const models = [...brand.models];
+  for (const label of extra) {
+    const key = label.trim().toLowerCase();
+    if (!key || seen.has(key)) continue;
+    seen.add(key);
+    models.push({ label: label.trim() });
+  }
+  return { ...brand, models };
+}
+
+function OthersMegaPanel({
+  onClose,
+  liveByBrand,
+}: {
+  onClose: () => void;
+  liveByBrand: Record<string, string[]>;
+}) {
+  const brands = NAV_OTHER_BRANDS.map((brand) => withLiveOtherModels(brand, liveByBrand));
+  const lenovo = (liveByBrand.lenovo ?? []).map((label) => label.trim()).filter(Boolean);
+  if (lenovo.length && !brands.some((brand) => brand.slug === "lenovo")) {
+    brands.push({
+      name: "Lenovo",
+      slug: "lenovo",
+      models: lenovo.map((label) => ({ label })),
+    });
+  }
+  const bySlug = new Map(brands.map((brand) => [brand.slug, brand]));
   const columns: NavOtherBrand[][] = [
     ["alcatel", "google-pixel", "repair-tools"],
     ["lg", "nokia"],
@@ -491,7 +520,7 @@ function OthersMegaPanel({ onClose }: { onClose: () => void }) {
     .filter((col) => col.length > 0);
 
   const placed = new Set(columns.flat().map((brand) => brand.slug));
-  for (const brand of NAV_OTHER_BRANDS) {
+  for (const brand of brands) {
     if (!placed.has(brand.slug)) columns[columns.length - 1]?.push(brand);
   }
 
@@ -900,29 +929,29 @@ export default function Navbar() {
   }, []);
 
   useEffect(() => {
-    const slugs = [...new Set(fallbackBrandGroups.map((group) => catalogBrandForModelRoutes(group.brand.slug)))];
     let alive = true;
-    void Promise.all(
-      slugs.map(async (slug) => {
-        try {
-          const rows = await fetchCloudBrandModels(slug);
-          return [slug, rows.map((row) => row.name)] as const;
-        } catch {
-          return [slug, [] as string[]] as const;
+    void fetchCloudAllModels()
+      .then((rows) => {
+        if (!alive) return;
+        const next: Record<string, string[]> = {};
+        for (const row of rows) {
+          for (const brand of menuBrandsForModel(row.name, row.brand)) {
+            const list = next[brand] ?? [];
+            const key = row.name.trim().toLowerCase();
+            if (!key || list.some((name) => name.toLowerCase() === key)) continue;
+            list.push(row.name.trim());
+            next[brand] = list;
+          }
         }
-      }),
-    ).then((pairs) => {
-      if (!alive) return;
-      const next: Record<string, string[]> = {};
-      for (const [slug, names] of pairs) {
-        if (names.length) next[slug] = names;
-      }
-      setLiveModelNames(next);
-    });
+        setLiveModelNames(next);
+      })
+      .catch(() => {
+        /* keep the built-in model lists */
+      });
     return () => {
       alive = false;
     };
-  }, [fallbackBrandGroups]);
+  }, []);
 
   const brandGroups = useMemo(() => {
     const apiGroups = buildWooBrandGroups(wooCategories);
@@ -1306,7 +1335,7 @@ export default function Navbar() {
               onWheel={(e) => e.stopPropagation()}
             >
               {openDropdown === "others" ? (
-                <OthersMegaPanel onClose={closeMenu} />
+                <OthersMegaPanel onClose={closeMenu} liveByBrand={liveModelNames} />
               ) : (
                 <BrandMegaPanel brand={activeBrand} onClose={closeMenu} />
               )}
@@ -1323,6 +1352,7 @@ export default function Navbar() {
         theme={theme}
         onToggleTheme={toggleTheme}
         brandGroups={brandGroups}
+        extraModels={liveModelNames}
       />
     </header>
   );

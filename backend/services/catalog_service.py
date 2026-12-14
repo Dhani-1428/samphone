@@ -150,6 +150,37 @@ def _is_new_arrival(created_at: Any, *, days: int = 365) -> bool:
         return True
 
 
+def model_matches_brand_request(name: str, stored_brand: str, requested: str) -> bool:
+    """Brand menus use slugs (honor, oppo-reno) that do not match the stored brand field."""
+    req = (requested or "").strip().lower()
+    stored = (stored_brand or "").strip().lower()
+    hay = re.sub(r"[^a-z0-9]+", " ", (name or "").lower()).strip()
+    if not req or req == "all":
+        return True
+    if req == "honor":
+        return "honor" in hay.split() or stored == "honor"
+    if req in {"iphone", "apple"}:
+        if stored in {"apple", "iphone"}:
+            return True
+        if re.search(r"\b(iphone|ipad)\b", hay) or "i phone" in hay or "i pad" in hay or "apple watch" in hay:
+            return True
+        return bool(re.fullmatch(r"(?:se\s*20\d{2}|\d{1,2}s?\s*(?:pro max|pro|plus|mini))", hay))
+    if req in {"oppo", "oppo-reno", "opporeno"}:
+        return stored == "oppo" or bool(re.search(r"\b(oppo|reno)\b", hay))
+    if req in {"oneplus", "one-plus", "one plus"}:
+        return stored == "oneplus" or "one plus" in hay or "oneplus" in hay.replace(" ", "")
+    if req in {"google", "google-pixel", "pixel"}:
+        return stored in {"google pixel", "google", "pixel"} or "pixel" in hay.split()
+    aliases = {
+        "iphone": {"apple", "iphone"},
+        "apple": {"apple", "iphone"},
+        "google-pixel": {"google pixel", "google", "pixel"},
+        "google": {"google pixel", "google", "pixel"},
+        "pixel": {"google pixel", "google", "pixel"},
+    }.get(req, {req})
+    return stored in aliases
+
+
 class CatalogService:
     """Drop-in replacement for WooCommerce REST catalog methods used by server.py."""
 
@@ -391,8 +422,11 @@ class CatalogService:
         models, _ = self._load_models()
         b = (brand or "").strip().lower()
         if b and b != "all":
-            aliases = self._brand_aliases(brand)
-            models = [m for m in models if (m.get("brand") or "").strip().lower() in aliases]
+            models = [
+                m
+                for m in models
+                if model_matches_brand_request(str(m.get("name") or ""), str(m.get("brand") or ""), b)
+            ]
         items = []
         for row in models:
             item = dict(row)

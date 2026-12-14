@@ -71,9 +71,11 @@ function brandHasModelList(
   slug: string,
   browse: "brands" | "others",
   brandGroups: NavBrandGroup[],
+  extraModels: Record<string, string[]> = {},
 ) {
   if (browse === "others") {
-    return (NAV_OTHER_BRANDS.find((b) => b.slug === slug)?.models.length ?? 0) > 0;
+    const listed = NAV_OTHER_BRANDS.find((b) => b.slug === slug)?.models.length ?? 0;
+    return listed > 0 || (extraModels[slug]?.length ?? 0) > 0;
   }
   const group = findBrandGroup(brandGroups, slug);
   if (!group) return false;
@@ -84,26 +86,38 @@ function DrawerBrandModels({
   browse,
   slug,
   brandGroups,
+  extraModels,
   onClose,
 }: {
   browse: "brands" | "others";
   slug: string;
   brandGroups: NavBrandGroup[];
+  extraModels: Record<string, string[]>;
   onClose: () => void;
 }) {
   if (browse === "others") {
     const brand = NAV_OTHER_BRANDS.find((b) => b.slug === slug);
-    if (!brand) return null;
-    const models = [...brand.models].sort((a, b) => compareModelSerial(a.label, b.label));
+    const extras = extraModels[slug] ?? [];
+    if (!brand && extras.length === 0) return null;
+    const seen = new Set((brand?.models ?? []).map((model) => model.label.trim().toLowerCase()));
+    const models = [...(brand?.models ?? [])];
+    for (const label of extras) {
+      const key = label.trim().toLowerCase();
+      if (!key || seen.has(key)) continue;
+      seen.add(key);
+      models.push({ label: label.trim() });
+    }
+    models.sort((a, b) => compareModelSerial(a.label, b.label));
     return (
       <div className="mb-3 max-h-[70vh] overflow-y-auto rounded-lg border border-black/[0.08] px-3 py-3 dark:border-white/15">
         <ul className="space-y-2">
           {models.map((model) => {
             const modelSlug = slugifyModelLabel(model.label);
+            const brandSlug = brand?.slug ?? slug;
             return (
-              <li key={`${brand.slug}-${modelSlug}`}>
+              <li key={`${brandSlug}-${modelSlug}`}>
                 <Link
-                  href={model.href ?? `/model/${brand.slug}/models/${modelSlug}`}
+                  href={model.href ?? `/model/${brandSlug}/models/${modelSlug}`}
                   onClick={onClose}
                   className="text-[14px] font-bold text-black dark:text-white"
                 >
@@ -198,6 +212,7 @@ export default function MobileNavDrawer({
   theme,
   onToggleTheme,
   brandGroups,
+  extraModels = {},
 }: {
   open: boolean;
   onClose: () => void;
@@ -206,6 +221,7 @@ export default function MobileNavDrawer({
   theme: string;
   onToggleTheme: () => void;
   brandGroups: NavBrandGroup[];
+  extraModels?: Record<string, string[]>;
 }) {
   const { t, lang, setLang } = useLang();
   const { user, logout } = useAuth();
@@ -236,6 +252,9 @@ export default function MobileNavDrawer({
   if (!open || typeof document === "undefined") return null;
 
   const otherBrands = NAV_OTHER_BRANDS.map((b) => ({ label: b.name, slug: b.slug }));
+  if ((extraModels.lenovo?.length ?? 0) > 0 && !otherBrands.some((brand) => brand.slug === "lenovo")) {
+    otherBrands.push({ label: "Lenovo", slug: "lenovo" });
+  }
   const brandItems = browse === "brands" ? [...PRIMARY_BRANDS] : otherBrands;
   const visible = showMore ? brandItems : brandItems.slice(0, 8);
 
@@ -372,7 +391,7 @@ export default function MobileNavDrawer({
 
         <div className="mb-3 grid grid-cols-3 gap-2">
           {visible.map((item) => {
-            const expandable = brandHasModelList(item.slug, browse, brandGroups);
+            const expandable = brandHasModelList(item.slug, browse, brandGroups, extraModels);
             const active = expandedSlug === item.slug;
             const tileClass = cn(
               "flex h-11 items-center justify-center rounded-lg border px-1 text-center text-[12px] font-semibold uppercase tracking-wide",
@@ -415,6 +434,7 @@ export default function MobileNavDrawer({
             browse={browse}
             slug={expandedSlug}
             brandGroups={brandGroups}
+            extraModels={extraModels}
             onClose={onClose}
           />
         ) : null}
