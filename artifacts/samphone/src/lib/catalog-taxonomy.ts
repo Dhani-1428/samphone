@@ -113,7 +113,24 @@ function isOemHousingName(n: string): boolean {
   return false;
 }
 
+/** Replacement jack module on a phone. A 3.5mm adapter, cable, or earbuds stay accessories. */
+function isInternalJackPart(n: string): boolean {
+  const jack =
+    /\b((head|ear)\s*phones?|audio)\s*jack\b/i.test(n) || /\bjack\s*(flex|connector|module|board)\b/i.test(n);
+  if (!jack) return false;
+  if (/\b(adapter|adaptor|adaptador|cable|cabo|earbuds?|headset|converter|splitter|dongle)\b/i.test(n)) return false;
+  if (
+    /\baudio\s*jack\b/i.test(n) &&
+    !/\b((head|ear)\s*phones?\s*jack|jack\s*(flex|connector|module|board))\b/i.test(n) &&
+    !/\b(iphone|galaxy|samsung|xiaomi|redmi|poco|huawei|honor|oppo|realme|vivo|motorola|nokia|pixel|oneplus|tcl|zte|alcatel|lenovo)\b/i.test(n)
+  ) {
+    return false;
+  }
+  return true;
+}
+
 function isPartName(n: string): boolean {
+  if (isInternalJackPart(n)) return true;
   if (isOemHousingName(n)) return true;
   if (/\b(3[\s-]*in[\s-]*1|lens\s*complete|camera\s*lens\s*complete)\b/i.test(n)) return false;
   if (/\b(battery\s*cover|back\s*cover|rear\s*cover)\b/i.test(n) && !isOemHousingName(n)) return false;

@@ -118,12 +118,23 @@ export const MODEL_PART_TYPES: ModelTypeBucket[] = [
       /\b(charging (port|flex|board)|charge flex|usb flex|flash[\s-]?light flex|flashlight flex)\b/i.test(h),
   },
   {
+    id: "headphone-jack",
+    label: "Headphone Jack",
+    kind: "part",
+    match: (h) =>
+      !/\b(adapter|adaptor|adaptador|cable|cabo|earbuds?|headset|converter|splitter|dongle)\b/i.test(h) &&
+      (/\b((head|ear)\s*phones?)\s*jack\b/i.test(h) ||
+        /\bjack\s*(flex|connector|module|board)\b/i.test(h) ||
+        (/\baudio\s*jack\b/i.test(h) &&
+          /\b(iphone|galaxy|samsung|xiaomi|redmi|poco|huawei|honor|oppo|realme|vivo|motorola|nokia|pixel|oneplus|tcl|zte|alcatel|lenovo)\b/i.test(h))),
+  },
+  {
     id: "speaker",
     label: "Speaker / Earpiece",
     kind: "part",
     match: (h) =>
       /\b(earpiece|ear[\s-]?speaker|loud[\s-]?speaker|buzzer|ringer)\b/i.test(h) ||
-      (/\bspeaker\b/i.test(h) && !/\b(bluetooth|bt speaker|headset|earphone|tws|soundbar|portable)\b/i.test(h)),
+      (/\bspeaker\b/i.test(h) && !/\b(bluetooth|bt speaker|headset|earphone|headphone|tws|soundbar|portable)\b/i.test(h)),
   },
   {
     id: "fingerprint",

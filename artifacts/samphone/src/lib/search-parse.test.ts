@@ -92,6 +92,14 @@ describe("catalog taxonomy", () => {
     assert.equal(classifyCatalogProduct({ name: "iPhone 14 Pro Max Flash Light Flex" }).category, "parts");
     assert.equal(classifyCatalogProduct({ name: "iPhone 14 Pro Max Vibrater" }).category, "parts");
     assert.equal(classifyCatalogProduct({ name: "iPhone 14 Pro Max Vibrator" }).category, "parts");
+    assert.equal(classifyCatalogProduct({ name: "Samsung Galaxy A600 Headphone Jack" }).category, "parts");
+    assert.equal(classifyCatalogProduct({ name: "iPhone 13 Headphone Jack" }).category, "parts");
+    assert.equal(classifyCatalogProduct({ name: "Xiaomi Redmi Note 8 Audio Jack" }).category, "parts");
+    assert.equal(
+      classifyCatalogProduct({ name: "Iser Sk1062 Usb-c To 3.5mm Audio Jack Audio Adapter, 9cm" }).category,
+      "accessories",
+    );
+    assert.equal(classifyCatalogProduct({ name: "Ikrea Stereo Earbuds 3.5 Jack Wc3418 Black" }).category, "accessories");
     assert.equal(classifyCatalogProduct({ name: "Hoco Bluetooth Speaker" }).category, "accessories");
     assert.equal(classifyCatalogProduct({ name: "iPhone 17 Pro Max Battery Cover Black" }).category, "accessories");
     assert.equal(classifyCatalogProduct({ name: "Camera Lens 3 in 1 iPhone 17 Pro Max" }).category, "accessories");

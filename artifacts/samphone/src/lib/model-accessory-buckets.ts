@@ -68,6 +68,12 @@ function testCables(h: string): boolean {
 }
 
 function testAudio(h: string): boolean {
+  if (
+    /\b((head|ear)\s*phones?)\s*jack\b/i.test(h) &&
+    !/\b(adapter|adaptor|cable|cabo|earbuds?|headset)\b/i.test(h)
+  ) {
+    return false;
+  }
   return /\b(earphone|headphone|headset|airpods|speaker|audio|microphone|mic|neck\s*earphone|tws|buds)\b/i.test(h);
 }
 
