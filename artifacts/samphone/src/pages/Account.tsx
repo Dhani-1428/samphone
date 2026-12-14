@@ -1,9 +1,11 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { Link, useLocation, useSearch } from "wouter";
+import { shippingCountryName } from "@/components/RegisterAuthExtras";
 import { useAuth } from "@/contexts/AuthContext";
 import { useCart } from "@/contexts/CartContext";
 import { useLang } from "@/contexts/LanguageContext";
 import { Button } from "@/components/ui/button";
+import AppErrorBoundary from "@/components/AppErrorBoundary";
 import AccountSidebar from "@/components/account/AccountSidebar";
 import AccountDashboard from "@/components/account/AccountDashboard";
 import AccountSectionPanels from "@/components/account/AccountSectionPanels";
@@ -13,7 +15,7 @@ import {
   saveAccountData,
   type AccountData,
 } from "@/lib/account-store";
-import { listOrders, type StoredOrder } from "@/lib/orders";
+import { listOrders, productIdToCartKey, type StoredOrder } from "@/lib/orders";
 import {
   cancelCloudOrder,
   deleteCloudAccount,
@@ -24,13 +26,98 @@ import {
   fetchStockAlerts,
   patchCloudProfile,
   patchNotificationPrefs,
+  resolveReorderCartKey,
+  type CloudOrder,
 } from "@/lib/samphone-cloud";
 import { useToast } from "@/hooks/use-toast";
 import { hideStoreCart } from "@/lib/storefront-preview";
+import { loginHref } from "@/lib/safeRedirect";
+
+function cloudToStoredOrder(o: CloudOrder): StoredOrder {
+  const id = String(o?.id || "order");
+  const lines = Array.isArray(o?.lines) ? o.lines : [];
+  return {
+    id,
+    orderNumber: o?.orderNumber,
+    createdAt: typeof o?.createdAt === "string" && o.createdAt ? o.createdAt : new Date().toISOString(),
+    status: (o?.status as StoredOrder["status"]) || "processing",
+    lines: lines.map((l, i) => {
+      const productId = l?.productId != null ? String(l.productId) : undefined;
+      const fromProduct = productIdToCartKey(productId);
+      const qtyRaw = typeof l?.qty === "number" ? l.qty : Number(l?.qty);
+      return {
+        cartKey: fromProduct || `api:${id}:${i}`,
+        name: String(l?.name || "Item"),
+        qty: Number.isFinite(qtyRaw) && qtyRaw > 0 ? qtyRaw : 1,
+        productId,
+        price: typeof l?.price === "number" && Number.isFinite(l.price) ? l.price : undefined,
+        image: typeof l?.image === "string" ? l.image : null,
+        lineTotal:
+          typeof l?.lineTotal === "number" && Number.isFinite(l.lineTotal) ? l.lineTotal : undefined,
+      };
+    }),
+    stepIndex: 0,
+    totalEur: typeof o?.totalEur === "number" && Number.isFinite(o.totalEur) ? o.totalEur : undefined,
+    trackingNumber: o?.trackingNumber,
+    carrier: o?.carrier,
+    trackingUrl: o?.trackingUrl,
+    trackingTimeline: o?.trackingTimeline,
+    trackingProgress: o?.trackingProgress,
+    fullName: o?.fullName,
+    phone: o?.phone,
+    address: o?.address,
+    city: o?.city,
+    postalCode: o?.postalCode,
+    paymentMethod: o?.paymentMethod,
+  };
+}
+
+function AccountRouteFallback() {
+  return (
+    <div className="min-h-[75vh] bg-[#F4F6F8] py-8 md:py-10">
+      <div className="container mx-auto max-w-6xl px-4 md:px-6">
+        <div className="rounded-xl border border-black/[0.06] bg-white p-6 text-sm text-[#5B6B86] shadow-sm">
+          <p className="font-medium text-navy">My account</p>
+          <p className="mt-2">Something went wrong loading this page. Try again.</p>
+          <div className="mt-4 flex flex-wrap gap-3">
+            <Button
+              type="button"
+              className="bg-brand text-white hover:bg-brand-dark"
+              onClick={() => {
+                try {
+                  sessionStorage.removeItem("samphone-reload-once");
+                  sessionStorage.removeItem("samphone-chunk-reload");
+                  sessionStorage.removeItem("samphone-reload-account");
+                  sessionStorage.removeItem("samphone-debug-error");
+                } catch {
+                  /* ignore */
+                }
+                window.location.replace(`/account?_r=${Date.now()}`);
+              }}
+            >
+              Try again
+            </Button>
+            <Button type="button" variant="outline" asChild>
+              <Link href="/">Back to the shop</Link>
+            </Button>
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}
 
 export default function Account() {
+  return (
+    <AppErrorBoundary fallback={<AccountRouteFallback />}>
+      <AccountInner />
+    </AppErrorBoundary>
+  );
+}
+
+function AccountInner() {
   const { t, lang } = useLang();
-  const { user, logout } = useAuth();
+  const { user, logout, login, authReady } = useAuth();
   const { items, clearCart, increment } = useCart();
   const search = useSearch();
   const [, setLocation] = useLocation();
@@ -45,45 +132,120 @@ export default function Account() {
   const [orders, setOrders] = useState<StoredOrder[]>([]);
 
   useEffect(() => {
-    if (!user) return;
-    setAccountData(loadAccountData(user.email));
-    setOrders(listOrders());
+    if (!user?.email) return;
+    let cancelled = false;
+    let loaded;
+    try {
+      loaded = loadAccountData(user.email);
+    } catch {
+      loaded = {
+        address: {
+          street: "",
+          street2: "",
+          zip: "",
+          city: "",
+          country: "Portugal",
+          phone: "",
+          company: "",
+          useForDelivery: true,
+        },
+        fullName: "",
+        vatNumber: "",
+        twoFactorEnabled: false,
+        notifications: { orders: true, promotions: true, newArrivals: true, restock: true },
+        paymentMethods: [],
+        walletBalance: 0,
+        restockAlerts: [],
+        creditNotes: [],
+        warrantyReturns: [],
+      };
+    }
+    if (!loaded.address) {
+      loaded.address = {
+        street: "",
+        street2: "",
+        zip: "",
+        city: "",
+        country: "Portugal",
+        phone: "",
+        company: "",
+        useForDelivery: true,
+      };
+    }
+    if (user.country) loaded.address.country = shippingCountryName(user.country);
+    loaded.fullName = String(user.name || loaded.fullName || "").trim();
+    const vat = String(user.vatNumber || "").trim();
+    if (vat) loaded.vatNumber = vat;
+    setAccountData(loaded);
+    try {
+      setOrders(listOrders());
+    } catch {
+      setOrders([]);
+    }
     void fetchCloudOrders()
       .then((rows) => {
-        setOrders(
-          rows.map((o) => ({
-            id: o.id,
-            createdAt: o.createdAt,
-            status: (o.status as StoredOrder["status"]) || "processing",
-            lines: o.lines.map((l, i) => ({ cartKey: `api:${o.id}:${i}`, name: l.name, qty: l.qty })),
-            stepIndex: 0,
-            totalEur: o.totalEur,
-          })),
-        );
+        if (cancelled) return;
+        const list = Array.isArray(rows) ? rows : [];
+        setOrders(list.map(cloudToStoredOrder));
       })
       .catch(() => {
         /* keep local fallback */
       });
-    void Promise.all([fetchNotificationPrefs(), fetchStockAlerts()]).then(([prefs, rows]) => {
-      setAccountData((prev) => {
-        const base = prev ?? loadAccountData(user.email);
-        const next = {
-          ...base,
-          notifications: prefs
-            ? {
-                orders: prefs.orders ?? prefs.orderUpdates,
-                promotions: prefs.promotions,
-                newArrivals: prefs.newArrivals,
-                restock: prefs.restock,
-              }
-            : base.notifications,
-          restockAlerts: rows.map((r) => ({ productId: r.product_id, title: r.title || r.product_id })),
-        };
-        saveAccountData(user.email, next);
-        return next;
+    void Promise.all([fetchNotificationPrefs(), fetchStockAlerts()])
+      .then(([prefs, rows]) => {
+        if (cancelled) return;
+        setAccountData((prev) => {
+          let base = prev;
+          if (!base) {
+            try {
+              base = loadAccountData(user.email);
+            } catch {
+              return prev;
+            }
+          }
+          if (!base) return prev;
+          const notes = base.notifications ?? {
+            orders: true,
+            promotions: true,
+            newArrivals: true,
+            restock: true,
+          };
+          const alertRows = Array.isArray(rows) ? rows : [];
+          const next = {
+            ...base,
+            notifications: prefs
+              ? {
+                  orders: Boolean(prefs.orders ?? prefs.orderUpdates ?? notes.orders),
+                  promotions: Boolean(prefs.promotions ?? notes.promotions),
+                  newArrivals: Boolean(prefs.newArrivals ?? notes.newArrivals),
+                  restock: Boolean(prefs.restock ?? notes.restock),
+                }
+              : notes,
+            restockAlerts: alertRows
+              .filter((r): r is NonNullable<typeof r> => Boolean(r && typeof r === "object"))
+              .map((r, i) => {
+                const productId = String(
+                  (r as { product_id?: unknown; productId?: unknown }).product_id ??
+                    (r as { productId?: unknown }).productId ??
+                    `alert-${i}`,
+                );
+                const title = String(
+                  (r as { title?: unknown }).title || productId || "Product",
+                );
+                return { productId, title };
+              }),
+          };
+          saveAccountData(user.email, next);
+          return next;
+        });
+      })
+      .catch(() => {
+        /* keep local account data if prefs/alerts are down */
       });
-    });
-  }, [user]);
+    return () => {
+      cancelled = true;
+    };
+  }, [user?.email]);
 
   const navigateSection = useCallback(
     (id: AccountSectionId) => {
@@ -104,17 +266,25 @@ export default function Account() {
   const handleSave = () => {
     if (!accountData || !user) return;
     persist(accountData);
+    const savedName = accountData.fullName.trim() || user.name;
     void patchCloudProfile({
-      name: user.name,
+      name: savedName,
       phone: accountData.address.phone,
       address: accountData.address.street,
       city: accountData.address.city,
       postal_code: accountData.address.zip,
-      vat_number: accountData.vatNumber,
+      country: shippingCountryName(accountData.address.country),
+      vat_number: accountData.vatNumber.trim(),
       business_name: accountData.address.company,
       language: lang,
     }).catch(() => {
       /* local save still applied */
+    });
+    login({
+      ...user,
+      name: savedName,
+      vatNumber: accountData.vatNumber.trim(),
+      country: shippingCountryName(accountData.address.country),
     });
     void patchNotificationPrefs({
       orderUpdates: accountData.notifications.orders,
@@ -140,23 +310,24 @@ export default function Account() {
 
   const handleLogout = () => {
     clearCart();
-    logout();
-    setLocation("/");
+    void logout().then((result) => {
+      if (!result.serverRevoked) {
+        toast({
+          title: t("auth_logout"),
+          description:
+            result.error ||
+            "Signed out on this device. Server session revoke was unavailable — change your password if this device was shared.",
+        });
+      }
+      setLocation("/");
+    });
   };
 
   const refreshOrders = () => {
     void fetchCloudOrders()
       .then((rows) => {
-        setOrders(
-          rows.map((o) => ({
-            id: o.id,
-            createdAt: o.createdAt,
-            status: (o.status as StoredOrder["status"]) || "processing",
-            lines: o.lines.map((l, i) => ({ cartKey: `api:${o.id}:${i}`, name: l.name, qty: l.qty })),
-            stepIndex: 0,
-            totalEur: o.totalEur,
-          })),
-        );
+        const list = Array.isArray(rows) ? rows : [];
+        setOrders(list.map(cloudToStoredOrder));
       })
       .catch(() => setOrders(listOrders()));
   };
@@ -186,7 +357,8 @@ export default function Account() {
     try {
       await deleteCloudAccount();
       clearCart();
-      logout();
+      // Account delete already revoked server sessions; still clear local + Clerk.
+      void logout();
       setLocation("/");
     } catch (e) {
       toast({ title: e instanceof Error ? e.message : t("gdpr_delete") });
@@ -202,45 +374,94 @@ export default function Account() {
     }
   };
 
-  const handleReorder = (id: string) => {
+  const handleReorder = async (id: string) => {
     const order = orders.find((o) => o.id === id);
     if (!order) return;
-    const usable = order.lines.filter((l) => l.cartKey && !l.cartKey.startsWith("api:"));
-    if (usable.length === 0) {
+    const keys: { cartKey: string; qty: number }[] = [];
+    for (const line of order.lines) {
+      let cartKey: string | null = null;
+      if (line.productId) {
+        cartKey = await resolveReorderCartKey(line.productId);
+      } else if (line.cartKey && !line.cartKey.startsWith("api:")) {
+        cartKey = line.cartKey;
+      }
+      if (!cartKey) continue;
+      keys.push({ cartKey, qty: Math.max(1, line.qty || 1) });
+    }
+    if (keys.length === 0) {
       toast({ title: t("account_reorder_unavailable") });
       return;
     }
-    for (const line of usable) {
+    for (const line of keys) {
       for (let i = 0; i < line.qty; i += 1) increment(line.cartKey);
     }
+    toast({ title: t("account_reorder_added") });
     if (!hideStoreCart()) setLocation("/cart");
   };
 
   const cartItemCount = Object.values(items).filter((q) => q > 0).length;
 
+  if (!authReady) {
+    return (
+      <div className="min-h-[75vh] bg-[#F4F6F8] py-10">
+        <div className="container mx-auto max-w-6xl animate-pulse h-64 rounded-xl bg-white/80 px-4 md:px-6" />
+      </div>
+    );
+  }
+
   if (!user) {
     return (
-      <div className="container mx-auto px-4 py-16 text-center max-w-lg">
-        <p className="text-muted-foreground mb-6">{t("loginForPricing")}</p>
-        <Button asChild>
-          <Link href="/login">{t("login")}</Link>
-        </Button>
+      <div className="min-h-[75vh] bg-[#F4F6F8] py-16">
+        <div className="container mx-auto max-w-lg px-4 text-center">
+          <h1 className="font-display text-3xl font-bold text-navy mb-3">{t("account_title")}</h1>
+          <p className="mb-8 text-[#5B6B86]">{t("loginForPricing")}</p>
+          <Button asChild className="bg-brand text-white hover:bg-brand-dark">
+            <Link href={loginHref("/account")}>{t("login")}</Link>
+          </Button>
+        </div>
       </div>
     );
   }
 
   if (!accountData) {
     return (
-      <div className="bg-muted/30 min-h-[75vh] py-10">
-        <div className="container mx-auto px-4 md:px-6 max-w-6xl animate-pulse h-64 rounded-xl bg-muted" />
+      <div className="min-h-[75vh] bg-[#F4F6F8] py-10">
+        <div className="container mx-auto max-w-6xl animate-pulse h-64 rounded-xl bg-white/80 px-4 md:px-6" />
       </div>
     );
   }
 
+  const retryAccount = () => {
+    try {
+      sessionStorage.removeItem("samphone-reload-once");
+      sessionStorage.removeItem("samphone-chunk-reload");
+      sessionStorage.removeItem("samphone-reload-account");
+      sessionStorage.removeItem("samphone-debug-error");
+    } catch {
+      /* ignore */
+    }
+    window.location.replace(`/account?_r=${Date.now()}`);
+  };
+
+  const accountFallback = (
+    <div className="rounded-xl border border-black/[0.06] bg-white p-6 text-sm text-[#5B6B86] shadow-sm">
+      <p className="font-medium text-navy">{t("account_title")}</p>
+      <p className="mt-2">Something went wrong loading this section. Try again.</p>
+      <div className="mt-4 flex flex-wrap gap-3">
+        <Button type="button" className="bg-brand text-white hover:bg-brand-dark" onClick={retryAccount}>
+          Try again
+        </Button>
+        <Button type="button" variant="outline" onClick={() => setLocation("/")}>
+          Back to the shop
+        </Button>
+      </div>
+    </div>
+  );
+
   return (
-    <div className="bg-muted/30 min-h-[75vh] py-8 md:py-10">
-      <div className="container mx-auto px-4 md:px-6 max-w-6xl">
-        <h1 className="font-display text-3xl md:text-4xl font-bold text-foreground mb-8">
+    <div className="min-h-[75vh] bg-[#F4F6F8] py-8 md:py-10">
+      <div className="container mx-auto max-w-6xl px-4 md:px-6">
+        <h1 className="font-display text-3xl md:text-4xl font-bold text-navy mb-8">
           {t("account_title")}
         </h1>
 
@@ -253,29 +474,32 @@ export default function Account() {
           />
 
           <div className="min-w-0">
-            {section === "dashboard" ? (
-              <AccountDashboard
-                data={accountData}
-                orders={orders}
-                onAddressChange={(address) => persist({ ...accountData, address })}
-                onSaveAddress={handleSave}
-              />
-            ) : (
-              <AccountSectionPanels
-                section={section}
-                data={accountData}
-                orders={orders}
-                cartItemCount={cartItemCount}
-                onDataChange={persist}
-                onSave={handleSave}
-                onPlaceOrder={placeFromCart}
-                onExport={handleExport}
-                onDeleteAccount={handleDeleteAccount}
-                onCancelOrder={handleCancelOrder}
-                onReorder={handleReorder}
-                onRemoveRestockAlert={handleRemoveRestockAlert}
-              />
-            )}
+            <AppErrorBoundary fallback={accountFallback}>
+              {section === "dashboard" ? (
+                <AccountDashboard
+                  data={accountData}
+                  orders={orders}
+                  onAddressChange={(address) => persist({ ...accountData, address })}
+                  onIdentityChange={(next) => persist({ ...accountData, ...next })}
+                  onSaveAddress={handleSave}
+                />
+              ) : (
+                <AccountSectionPanels
+                  section={section}
+                  data={accountData}
+                  orders={Array.isArray(orders) ? orders : []}
+                  cartItemCount={cartItemCount}
+                  onDataChange={persist}
+                  onSave={handleSave}
+                  onPlaceOrder={placeFromCart}
+                  onExport={handleExport}
+                  onDeleteAccount={handleDeleteAccount}
+                  onCancelOrder={handleCancelOrder}
+                  onReorder={handleReorder}
+                  onRemoveRestockAlert={handleRemoveRestockAlert}
+                />
+              )}
+            </AppErrorBoundary>
           </div>
         </div>
       </div>
