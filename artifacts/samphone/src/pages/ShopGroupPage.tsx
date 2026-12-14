@@ -77,7 +77,13 @@ export default function ShopGroupPage({ forcedGroup }: { forcedGroup?: string } 
     };
   }, [fetchGroup, audience]);
 
-  const subtype = page?.subtypes.find((s) => s.label === typeParam) ?? null;
+  const subtype =
+    page?.subtypes.find((s) => s.label === typeParam) ??
+    // Old Smartwatch chip URL used "Smartwatch Accessories".
+    (page?.group === "Smartwatch" && typeParam === "Smartwatch Accessories"
+      ? page.subtypes.find((s) => s.label === "Accessories")
+      : null) ??
+    null;
   const copy = page ? accessoryPageCopy(page) : { blurb: t("home_accessories_sub"), typesLabel: t("home_accessories_title") };
 
   const visible = useMemo(() => {

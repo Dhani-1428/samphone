@@ -4,6 +4,13 @@ export type AccessorySubtype = {
   label: string;
   /** Match against product name + category names. */
   needles: string[];
+  /**
+   * Prefer exact Woo category name/slug hits.
+   * Avoids "smartwatch" substring matching "Smartwatch Accessories".
+   */
+  categoryExact?: string[];
+  /** If set with categoryExact, reject products that also sit in these categories. */
+  categoryExclude?: string[];
 };
 
 export type AccessoryNavPage = {
@@ -76,10 +83,37 @@ export const ACCESSORY_NAV_PAGES: AccessoryNavPage[] = [
     group: "Smartwatch",
     wooCategories: ["Smartwatches", "Smartwatch Accessories", "WATCH CHARGERS"],
     subtypes: [
-      { label: "Smartwatches", needles: ["smartwatch", "smart watch"] },
       {
-        label: "Smartwatch Accessories",
-        needles: ["smartwatch accessor", "watch strap", "watch band", "watch charger", "watch case", "watch charging", "iwatch"],
+        label: "Smartwatches",
+        // Exact category only — bare "smartwatch" also matches accessory cats.
+        categoryExact: ["Smartwatches", "smartwatches"],
+        categoryExclude: [
+          "Smartwatch Accessories",
+          "smartwatch-accessories",
+          "WATCH CHARGERS",
+          "watch-chargers",
+          "Accessories",
+        ],
+        needles: ["smart sports watch", "sports watch", "call version", "call verison", "amoled"],
+      },
+      {
+        label: "Accessories",
+        categoryExact: [
+          "Smartwatch Accessories",
+          "smartwatch-accessories",
+          "WATCH CHARGERS",
+          "watch-chargers",
+          "Accessories",
+        ],
+        needles: [
+          "smartwatch accessor",
+          "watch strap",
+          "watch band",
+          "watch charger",
+          "watch case",
+          "watch charging",
+          "watch glass",
+        ],
       },
     ],
   },
@@ -246,13 +280,45 @@ function haystack(p: WooProduct): string {
   return `${p.name} ${cats}`.toLowerCase();
 }
 
+function normCatToken(value: string): string {
+  return value.toLowerCase().trim().replace(/[_-]+/g, " ").replace(/\s+/g, " ");
+}
+
+function productCategoryTokens(p: WooProduct): string[] {
+  const out: string[] = [];
+  for (const c of p.categories ?? []) {
+    if (c.name) out.push(normCatToken(c.name));
+    if (c.slug) out.push(normCatToken(c.slug));
+  }
+  return out;
+}
+
+function categoryListHits(p: WooProduct, names: string[] | undefined): boolean {
+  if (!names?.length) return false;
+  const wanted = new Set(names.map(normCatToken));
+  return productCategoryTokens(p).some((token) => wanted.has(token));
+}
+
 export function productMatchesSubtype(p: WooProduct, subtype: AccessorySubtype): boolean {
+  if (subtype.categoryExact?.length) {
+    const inExact = categoryListHits(p, subtype.categoryExact);
+    if (inExact) {
+      if (subtype.categoryExclude?.length && categoryListHits(p, subtype.categoryExclude)) {
+        return false;
+      }
+      return true;
+    }
+  }
+
   const h = haystack(p);
+  // When categoryExact is configured, only use needles on the product title —
+  // never on category strings — so "smartwatch" cannot match accessory categories.
+  const titleOnly = (subtype.categoryExact?.length ? (p.name || "").toLowerCase() : h);
   return subtype.needles.some((n) => {
     const needle = n.toLowerCase();
     if (needle.length <= 3) {
-      return new RegExp(`(?:^|[^a-z0-9])${needle.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?:$|[^a-z0-9])`).test(h);
+      return new RegExp(`(?:^|[^a-z0-9])${needle.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?:$|[^a-z0-9])`).test(titleOnly);
     }
-    return h.includes(needle);
+    return titleOnly.includes(needle);
   });
 }
