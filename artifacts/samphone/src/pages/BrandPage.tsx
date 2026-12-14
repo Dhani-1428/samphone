@@ -22,6 +22,8 @@ import {
 import type { WooProduct } from "@/lib/woocommerce";
 import { fetchCloudProductsForModel, fetchCloudAllProducts, peekModelCatalogMemory } from "@/lib/samphone-cloud";
 import { modelSearchNames, productBelongsToModel, splitModelCatalog } from "@/lib/model-catalog";
+import { compareModelSerial } from "@/lib/model-sort";
+import { fetchCloudBrandModels } from "@/lib/samphone-cloud";
 import { filterCatalogForCustomer, pricingAudience, type PriceUser } from "@/lib/customer-price";
 import {
   familiesForBrandSlug,
@@ -117,7 +119,7 @@ function modelsFromProducts(products: WooProduct[], family: BrandNavFamily | nul
   }
   return [...counts.entries()]
     .map(([id, label]) => ({ id, label }))
-    .sort((a, b) => a.label.localeCompare(b.label));
+    .sort((a, b) => compareModelSerial(a.label, b.label));
 }
 
 function Ph({ text, ...rest }: { text: string } & InputHTMLAttributes<HTMLInputElement>) {
@@ -222,7 +224,7 @@ function Sidebar({
                 className="w-full rounded-md border border-black/[0.12] py-1.5 pl-8 pr-2 text-sm focus:outline-none focus:ring-1 focus:ring-sam"
               />
             </label>
-            <div className="mt-2 flex max-h-56 flex-col gap-1.5 overflow-y-auto pr-1">
+            <div className="mt-2 flex max-h-[min(70vh,36rem)] flex-col gap-1.5 overflow-y-auto pr-1">
               <label className="flex cursor-pointer items-center gap-2 rounded-lg border border-black/[0.08] bg-white px-3 py-1.5 text-sm">
                 <input
                   type="radio"
@@ -358,6 +360,7 @@ export default function BrandPage() {
   const [brandLoading, setBrandLoading] = useState(true);
   const [remoteModel, setRemoteModel] = useState<WooProduct[] | null>(null);
   const [modelLoading, setModelLoading] = useState(false);
+  const [apiModels, setApiModels] = useState<BrandNavModel[]>([]);
 
   const families = useMemo(() => familiesForBrandSlug(brandSlug), [brandSlug]);
   const activeFamily = useMemo(
@@ -411,6 +414,30 @@ export default function BrandPage() {
   }, [brandSlug, brandLabel, audience]);
 
   useEffect(() => {
+    let alive = true;
+    setApiModels([]);
+    void fetchCloudBrandModels(routeBrand)
+      .then((rows) => {
+        if (!alive) return;
+        const seen = new Set<string>();
+        const models: BrandNavModel[] = [];
+        for (const row of rows) {
+          const id = row.name.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "");
+          if (!id || seen.has(id)) continue;
+          seen.add(id);
+          models.push({ id, label: row.name });
+        }
+        setApiModels(models.sort((a, b) => compareModelSerial(a.label, b.label)));
+      })
+      .catch(() => {
+        if (alive) setApiModels([]);
+      });
+    return () => {
+      alive = false;
+    };
+  }, [routeBrand]);
+
+  useEffect(() => {
     if (!activeFamily || filters.model) return;
     let alive = true;
     const q = familySearchQuery(activeFamily);
@@ -437,8 +464,10 @@ export default function BrandPage() {
       const hit = family.models.find((m) => m.id === filters.model);
       if (hit) return hit;
     }
+    const fromApi = apiModels.find((m) => m.id === filters.model);
+    if (fromApi) return fromApi;
     return { id: filters.model, label: filters.model.replace(/-/g, " ") };
-  }, [filters.model, activeFamily, families]);
+  }, [filters.model, activeFamily, families, apiModels]);
 
   useEffect(() => {
     if (!selectedModel) {
@@ -495,8 +524,19 @@ export default function BrandPage() {
       : families.some((f) => f.models.length > 0)
         ? families.flatMap((f) => f.models)
         : modelsFromProducts(brandProducts, null);
-    return listed;
-  }, [activeFamily, families, brandProducts]);
+    const fromCatalog = modelsFromProducts(brandProducts, activeFamily);
+    const fromApi = activeFamily
+      ? apiModels.filter((model) => activeFamily.test(model.label.toLowerCase()))
+      : apiModels;
+    const seen = new Set<string>();
+    const merged: BrandNavModel[] = [];
+    for (const model of [...listed, ...fromApi, ...fromCatalog]) {
+      if (seen.has(model.id)) continue;
+      seen.add(model.id);
+      merged.push(model);
+    }
+    return merged.sort((a, b) => compareModelSerial(a.label, b.label));
+  }, [activeFamily, families, brandProducts, apiModels]);
 
   const filteredProducts = useMemo(() => {
     let list = brandProducts;

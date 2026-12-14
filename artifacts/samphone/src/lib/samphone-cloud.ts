@@ -132,6 +132,7 @@ function isPublicCatalogPath(path: string): boolean {
     p === "/banners" ||
     p === "/related" ||
     p === "/brands" ||
+    p.startsWith("/brands/") ||
     p === "/health"
   );
 }
@@ -513,6 +514,26 @@ export async function fetchCloudCategories(): Promise<WooCategory[]> {
       parent: typeof c.parent === "number" ? c.parent : 0,
       count: typeof c.count === "number" ? c.count : 0,
     }));
+}
+
+export async function fetchCloudBrandModels(brand: string): Promise<{ name: string; slug: string }[]> {
+  const key = brand.trim().toLowerCase();
+  if (!key) return [];
+  const data = await cloudFetchJson<unknown>(`/brands/${encodeURIComponent(key)}/models`);
+  const rows = Array.isArray(data) ? data : [];
+  const out: { name: string; slug: string }[] = [];
+  const seen = new Set<string>();
+  for (const row of rows) {
+    if (!row || typeof row !== "object") continue;
+    const name = String((row as { name?: string }).name || "").trim();
+    if (!name) continue;
+    const id = name.toLowerCase();
+    if (seen.has(id)) continue;
+    seen.add(id);
+    const slug = String((row as { slug?: string }).slug || "").trim();
+    out.push({ name, slug });
+  }
+  return out;
 }
 
 export async function fetchCloudBanners(): Promise<{ id: number; src: string; alt: string }[]> {

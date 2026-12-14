@@ -455,7 +455,10 @@ export function splitModelCatalog(products: WooProduct[]): { parts: WooProduct[]
   const parts: WooProduct[] = [];
   const accessories: WooProduct[] = [];
   for (const p of products) {
-    if (isRepairPartProduct(p)) parts.push(p);
+    const name = p.name || "";
+    const partHit = MODEL_PART_TYPES.some((bucket) => bucket.match(name));
+    const accessoryHit = MODEL_ACCESSORY_TYPES.some((bucket) => bucket.match(name));
+    if (isRepairPartProduct(p) || (partHit && !accessoryHit)) parts.push(p);
     else accessories.push(p);
   }
   return {

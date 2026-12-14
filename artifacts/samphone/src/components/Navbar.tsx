@@ -56,6 +56,9 @@ import {
 } from "@/data/nav-brand-models";
 import { useProductCatalog } from "@/contexts/ProductCatalogContext";
 import { buildWooBrandGroups, type NavBrandGroup } from "@/lib/woo-category-nav";
+import { compareModelSerial } from "@/lib/model-sort";
+import { fetchCloudBrandModels } from "@/lib/samphone-cloud";
+import { familiesForBrandSlug } from "@/data/brand-nav-families";
 import { useTheme } from "@/contexts/ThemeContext";
 import { useLang, LANG_OPTIONS } from "@/contexts/LanguageContext";
 import { useCart } from "@/contexts/CartContext";
@@ -163,14 +166,16 @@ function catalogBrandForModelRoutes(partsSlug: string): string {
 
 function makeFamilyChildren(brandPartsSlug: string, family: string, labels: string[]) {
   const brand = catalogBrandForModelRoutes(brandPartsSlug);
-  return labels.map((label) => {
-    const slug = slugifyModelLabel(label);
-    return {
-      label,
-      slug,
-      href: `/model/${brand}/${family}/${slug}`,
-    };
-  });
+  return [...labels]
+    .sort(compareModelSerial)
+    .map((label) => {
+      const slug = slugifyModelLabel(label);
+      return {
+        label,
+        slug,
+        href: `/model/${brand}/${family}/${slug}`,
+      };
+    });
 }
 
 const HONOR_MAGIC_MODELS = [
@@ -253,6 +258,43 @@ const HONOR_AUTRES_MODELS = [
 ];
 
 const HONOR_PAD_MODELS = TABLET_HUAWEI_MODELS.filter((label) => /honor/i.test(label));
+
+function mergeLiveModels(group: NavBrandGroup, names: string[]): NavBrandGroup {
+  const clean = names.map((name) => name.trim()).filter(Boolean);
+  if (!clean.length) return group;
+  const brand = catalogBrandForModelRoutes(group.brand.slug);
+  const familyTests = familiesForBrandSlug(brand);
+  const used = new Set<string>();
+  const items = group.items.map((item) => {
+    const kids = [...(item.children ?? [])];
+    for (const child of kids) used.add(child.label.trim().toLowerCase());
+    const fam = familyTests.find((family) => family.id === item.slug);
+    if (!fam || !item.children?.length) return item;
+    for (const name of clean) {
+      const key = name.toLowerCase();
+      if (used.has(key) || !fam.test(key)) continue;
+      used.add(key);
+      const slug = slugifyModelLabel(name);
+      kids.push({ label: name, slug, href: `/model/${brand}/${item.slug}/${slug}` });
+    }
+    kids.sort((a, b) => compareModelSerial(a.label, b.label));
+    return { ...item, children: kids };
+  });
+  const leftover = clean.filter((name) => !used.has(name.toLowerCase()));
+  if (leftover.length) {
+    items.push({
+      label: "More models",
+      slug: "more-models",
+      children: leftover
+        .map((label) => {
+          const slug = slugifyModelLabel(label);
+          return { label, slug, href: `/model/${brand}/more-models/${slug}` };
+        })
+        .sort((a, b) => compareModelSerial(a.label, b.label)),
+    });
+  }
+  return { ...group, items };
+}
 
 type NavFamily = NavBrandGroup["items"][number];
 
@@ -467,7 +509,7 @@ function OthersMegaPanel({ onClose }: { onClose: () => void }) {
               <div key={brand.slug} className="py-3">
                 <p className={megaHeadingClass}>{brand.name.toUpperCase()}</p>
                 <ul className="space-y-1.5">
-                  {brand.models.map((model) => {
+                  {[...brand.models].sort((a, b) => compareModelSerial(a.label, b.label)).map((model) => {
                     const slug = slugifyModelLabel(model.label);
                     return (
                       <li key={`${brand.slug}-${slug}`}>
@@ -504,6 +546,7 @@ export default function Navbar() {
   const { user } = useAuth();
   const { keys: wishlistKeys } = useWishlist();
   const { categories: wooCategories } = useProductCatalog();
+  const [liveModelNames, setLiveModelNames] = useState<Record<string, string[]>>({});
   const [activeBrandIdx, setActiveBrandIdx] = useState(0);
   const { theme, toggleTheme } = useTheme();
   const { lang, setLang, t } = useLang();
@@ -856,27 +899,50 @@ export default function Navbar() {
     });
   }, []);
 
+  useEffect(() => {
+    const slugs = [...new Set(fallbackBrandGroups.map((group) => catalogBrandForModelRoutes(group.brand.slug)))];
+    let alive = true;
+    void Promise.all(
+      slugs.map(async (slug) => {
+        try {
+          const rows = await fetchCloudBrandModels(slug);
+          return [slug, rows.map((row) => row.name)] as const;
+        } catch {
+          return [slug, [] as string[]] as const;
+        }
+      }),
+    ).then((pairs) => {
+      if (!alive) return;
+      const next: Record<string, string[]> = {};
+      for (const [slug, names] of pairs) {
+        if (names.length) next[slug] = names;
+      }
+      setLiveModelNames(next);
+    });
+    return () => {
+      alive = false;
+    };
+  }, [fallbackBrandGroups]);
+
   const brandGroups = useMemo(() => {
     const apiGroups = buildWooBrandGroups(wooCategories);
     const apiBySlug = new Map(apiGroups.map((g) => [g.brand.slug, g]));
     const apiByName = new Map(apiGroups.map((g) => [g.brand.label.toLowerCase(), g]));
 
-    // Keep brand list fixed (as requested), but pull live subcategories from API when available.
+    // Keep brand list fixed, then add every live catalog model in series order.
     return fallbackBrandGroups.map((fb) => {
       const fallbackNested = fb.items.some((item) => (item.children?.length ?? 0) > 0);
-      if (fallbackNested) return fb;
-
-      const bySlug = apiBySlug.get(fb.brand.slug);
-      if (bySlug && bySlug.items.length > 0) {
-        return { ...fb, items: bySlug.items };
+      let group = fb;
+      if (!fallbackNested) {
+        const bySlug = apiBySlug.get(fb.brand.slug);
+        const byName = apiByName.get(fb.brand.label.toLowerCase());
+        if (bySlug && bySlug.items.length > 0) group = { ...fb, items: bySlug.items };
+        else if (byName && byName.items.length > 0) group = { ...fb, items: byName.items };
       }
-      const byName = apiByName.get(fb.brand.label.toLowerCase());
-      if (byName && byName.items.length > 0) {
-        return { ...fb, items: byName.items };
-      }
-      return fb;
+      const names = liveModelNames[catalogBrandForModelRoutes(fb.brand.slug)] ?? [];
+      return names.length ? mergeLiveModels(group, names) : group;
     });
-  }, [wooCategories, fallbackBrandGroups]);
+  }, [wooCategories, fallbackBrandGroups, liveModelNames]);
 
   const activeBrand = brandGroups[activeBrandIdx] ?? brandGroups[0] ?? null;
 

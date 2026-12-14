@@ -386,11 +386,20 @@ class CatalogService:
         return rows
 
     def brand_models(self, brand: str) -> list[dict]:
+        from model_sort import model_rank
+
         models, _ = self._load_models()
         b = (brand or "").strip().lower()
-        if not b or b == "all":
-            return models
-        return [m for m in models if (m.get("brand") or "").strip().lower() == b]
+        if b and b != "all":
+            aliases = self._brand_aliases(brand)
+            models = [m for m in models if (m.get("brand") or "").strip().lower() in aliases]
+        items = []
+        for row in models:
+            item = dict(row)
+            item["count"] = int(row.get("count") or 0)
+            items.append(item)
+        items.sort(key=lambda m: (-model_rank(str(m.get("name") or "")), str(m.get("name") or "")))
+        return items
 
     def _row_to_product(self, row: dict, model_ids: dict[int, dict], *, include_description: bool = False) -> Optional[dict]:
         wc_id = int(row["wc_id"])

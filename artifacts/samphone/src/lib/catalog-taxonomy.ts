@@ -6,6 +6,7 @@ export type TaxonomyProduct = {
   partType?: string;
   catalogGroup?: string;
   subcategory?: string;
+  taxonomyTop?: string;
   specs?: Record<string, string>;
   categories?: { name: string }[];
 };
@@ -90,7 +91,7 @@ const ACCESSORY_RE =
 
 /** Internal repair hardware — never an accessory, even if the title starts with a phone model. */
 const PART_RE =
-  /\b(touch\s*\+|lcd|oled|incell|tft|digitizer|service pack|display assembly|replacement screen|\bscreen\b|battery(?!\s*cover)|front camera|rear camera|back camera|camera module|charging (flex|port|board)|charge flex|usb flex|dock flex|sim tray|sim reader|housing|chassis|middle frame|buzzer|ringer|vibrat(?:or|er|ion)|taptic|earpiece|ear[\s-]?speaker|loud[\s-]?speaker|\bspeaker\b|flashlight|flash[\s-]?light|flash (?:flex|lamp)|motherboard|logic board|mainboard|back glass|rear glass|(?:main|volume|power|antenna|fingerprint|finger)\s*flex|\bflex\b|proximity|\bmic\b|microphone|peças?)\b/i;
+  /\b(touch\s*\+|lcd|oled|incell|tft|digitizer|service pack|display assembly|replacement screen|\bscreen\b|battery(?!\s*cover)|front camera|rear camera|back camera|camera module|camera lens(?!\s*(?:3|complete))|charging (flex|port|board)|charge flex|usb flex|dock flex|sim tray|sim reader|housing|chassis|middle frame|sub[\s-]?board|charging coil|power button|volume button|home button|face id|buzzer|ringer|vibrat(?:or|er|ion)|taptic|earpiece|ear[\s-]?speaker|loud[\s-]?speaker|\bspeaker\b|flashlight|flash[\s-]?light|flash (?:flex|lamp)|motherboard|logic board|mainboard|back glass|rear glass|(?:main|volume|power|antenna|fingerprint|finger)\s*flex|\bflex\b|proximity|\bmic\b|microphone|peças?)\b/i;
 
 const AUDIO_ACCESSORY_RE =
   /\b(bluetooth\s*speaker|bt\s*speaker|portable\s*speaker|soundbar|earphones?|headset|earbuds|\btws\b|handsfree|neck earphone)\b/i;
@@ -268,17 +269,21 @@ export function classifyCatalogProduct(p: TaxonomyProduct): CatalogClassificatio
   const partNamed = isPartName(n) && !/\bpower bank\b/i.test(n);
   const finishedDevice = looksLikeFinishedDevice(n, h);
 
+  const apiTop = (p.taxonomyTop || "").trim().toLowerCase();
   let category: CatalogTopCategory;
   if (accessoryNamed && partNamed) {
-    category = /\b(lcd|oled|incell|digitizer|charging (port|flex)|back glass|rear glass|housing|frame|magnet|flash)\b/i.test(n)
+    category = /\b(lcd|oled|incell|digitizer|charging (port|flex)|back glass|rear glass|housing|frame|magnet|flash|camera lens)\b/i.test(n)
       ? "parts"
       : "accessories";
   } else if (partNamed && !finishedDevice) category = "parts";
   else if (accessoryNamed) category = "accessories";
+  else if (p.partType && isPartName(p.partType)) category = "parts";
   else if (finishedDevice) category = "accessories";
+  else if (apiTop === "parts") category = "parts";
   else if (PART_GROUP_RE.test(group) && !finishedDevice) category = "parts";
   else if (ACCESSORY_GROUP_RE.test(group) || DEVICE_GROUP_RE.test(group)) category = "accessories";
   else if (isPartName(h) && !isAccessoryName(h) && !finishedDevice) category = "parts";
+  else if (apiTop === "accessories") category = "accessories";
   else category = "accessories";
 
   const subcategory = category === "parts" ? partSub(h) : accessorySub(h);

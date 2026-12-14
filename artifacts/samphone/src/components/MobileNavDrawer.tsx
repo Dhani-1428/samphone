@@ -26,9 +26,8 @@ import { useCart } from "@/contexts/CartContext";
 import { useLang, LANG_OPTIONS } from "@/contexts/LanguageContext";
 import { NAV_OTHER_BRANDS } from "@/data/nav-others";
 import type { NavBrandGroup } from "@/lib/woo-category-nav";
+import { compareModelSerial } from "@/lib/model-sort";
 import { cn } from "@/lib/utils";
-
-const MODEL_PREVIEW = 5;
 
 const BRAND_ALIASES: Record<string, string[]> = {
   apple: ["apple", "iphone"],
@@ -86,23 +85,20 @@ function DrawerBrandModels({
   slug,
   brandGroups,
   onClose,
-  seeAllLabel,
 }: {
   browse: "brands" | "others";
   slug: string;
   brandGroups: NavBrandGroup[];
   onClose: () => void;
-  seeAllLabel: string;
 }) {
   if (browse === "others") {
     const brand = NAV_OTHER_BRANDS.find((b) => b.slug === slug);
     if (!brand) return null;
-    const preview = brand.models.slice(0, MODEL_PREVIEW);
-    const seeAllHref = brand.seeAllHref ?? `/brand/${brand.slug}`;
+    const models = [...brand.models].sort((a, b) => compareModelSerial(a.label, b.label));
     return (
-      <div className="mb-3 rounded-lg border border-black/[0.08] px-3 py-3 dark:border-white/15">
+      <div className="mb-3 max-h-[70vh] overflow-y-auto rounded-lg border border-black/[0.08] px-3 py-3 dark:border-white/15">
         <ul className="space-y-2">
-          {preview.map((model) => {
+          {models.map((model) => {
             const modelSlug = slugifyModelLabel(model.label);
             return (
               <li key={`${brand.slug}-${modelSlug}`}>
@@ -116,17 +112,6 @@ function DrawerBrandModels({
               </li>
             );
           })}
-          {brand.models.length > MODEL_PREVIEW ? (
-            <li>
-              <Link
-                href={seeAllHref}
-                onClick={onClose}
-                className="text-[14px] font-bold text-black"
-              >
-                {seeAllLabel}
-              </Link>
-            </li>
-          ) : null}
         </ul>
       </div>
     );
@@ -138,11 +123,10 @@ function DrawerBrandModels({
   const brandRoute = catalogBrandForModelRoutes(group.brand.slug);
 
   if (families.length === 0) {
-    const preview = group.items.slice(0, MODEL_PREVIEW);
     return (
-      <div className="mb-3 rounded-lg border border-black/[0.08] px-3 py-3 dark:border-white/15">
+      <div className="mb-3 max-h-[70vh] overflow-y-auto rounded-lg border border-black/[0.08] px-3 py-3 dark:border-white/15">
         <ul className="space-y-2">
-          {preview.map((item) => (
+          {group.items.map((item) => (
             <li key={item.slug}>
               <Link
                 href={item.href ?? `/category/${item.slug}`}
@@ -153,17 +137,6 @@ function DrawerBrandModels({
               </Link>
             </li>
           ))}
-          {group.items.length > MODEL_PREVIEW ? (
-            <li>
-              <Link
-                href={`/brand/${slug}`}
-                onClick={onClose}
-                className="text-[14px] font-bold text-black"
-              >
-                {seeAllLabel}
-              </Link>
-            </li>
-          ) : null}
         </ul>
       </div>
     );
@@ -443,7 +416,6 @@ export default function MobileNavDrawer({
             slug={expandedSlug}
             brandGroups={brandGroups}
             onClose={onClose}
-            seeAllLabel={t("nav_mega_see_all")}
           />
         ) : null}
 

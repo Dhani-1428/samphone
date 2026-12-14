@@ -1,3 +1,4 @@
+import { sortModelLabels } from "@/lib/model-sort";
 import {
   APPLE_IPHONE_MODELS,
   APPLE_IPAD_MODELS,
@@ -52,7 +53,7 @@ function slugify(label: string): string {
 }
 
 function modelsFrom(labels: string[]): BrandNavModel[] {
-  return labels.map((label) => ({ id: slugify(label), label }));
+  return sortModelLabels(labels).map((label) => ({ id: slugify(label), label }));
 }
 
 const APPLE_FAMILIES: BrandNavFamily[] = [
