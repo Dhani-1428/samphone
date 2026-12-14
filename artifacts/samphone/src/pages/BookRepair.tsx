@@ -19,7 +19,7 @@ import {
 } from "@/lib/repair-devices";
 import { openWhatsApp } from "@/lib/whatsapp";
 import { fetchCloudBrandModels, submitRepairLead } from "@/lib/samphone-cloud";
-import { isCatalogDeviceModel } from "@/lib/nav-model-menu";
+import { canonicalMenuLabel, isCatalogDeviceModel, menuLabelKey } from "@/lib/nav-model-menu";
 import { compareModelSerial } from "@/lib/model-sort";
 import { useToast } from "@/hooks/use-toast";
 
@@ -56,10 +56,11 @@ export default function BookRepair() {
     const seen = new Set<string>();
     const labels: string[] = [];
     for (const label of [...modelsForRepairBrand(brand), ...liveModels]) {
-      const key = label.trim().toLowerCase();
+      const shown = canonicalMenuLabel(label, brand);
+      const key = menuLabelKey(shown, brand);
       if (!key || seen.has(key)) continue;
       seen.add(key);
-      labels.push(label.trim());
+      labels.push(shown);
     }
     return labels.sort(compareModelSerial);
   }, [brand, liveModels]);

@@ -58,7 +58,7 @@ import { useProductCatalog } from "@/contexts/ProductCatalogContext";
 import { buildWooBrandGroups, type NavBrandGroup } from "@/lib/woo-category-nav";
 import { compareModelSerial } from "@/lib/model-sort";
 import { fetchCloudAllModels } from "@/lib/samphone-cloud";
-import { assignNavFamily, familyMenuLabel, isCatalogDeviceModel, menuBrandsForModel } from "@/lib/nav-model-menu";
+import { assignNavFamily, canonicalMenuLabel, familyMenuLabel, isCatalogDeviceModel, menuBrandsForModel, menuLabelKey } from "@/lib/nav-model-menu";
 import { useTheme } from "@/contexts/ThemeContext";
 import { useLang, LANG_OPTIONS } from "@/contexts/LanguageContext";
 import { useCart } from "@/contexts/CartContext";
@@ -266,15 +266,16 @@ function mergeLiveModels(group: NavBrandGroup, names: string[]): NavBrandGroup {
   const items = group.items.map((item) => ({ ...item, children: item.children ? [...item.children] : item.children }));
   const used = new Set<string>();
   for (const item of items) {
-    for (const child of item.children ?? []) used.add(child.label.trim().toLowerCase());
+    for (const child of item.children ?? []) used.add(menuLabelKey(child.label, brand));
   }
   for (const name of clean) {
-    const key = name.toLowerCase();
+    const label = canonicalMenuLabel(name, brand);
+    const key = menuLabelKey(label, brand);
     if (used.has(key)) continue;
     used.add(key);
-    const family = assignNavFamily(brand, name);
-    const slug = slugifyModelLabel(name);
-    const child = { label: name, slug, href: `/model/${brand}/${family}/${slug}` };
+    const family = assignNavFamily(brand, label);
+    const slug = slugifyModelLabel(label);
+    const child = { label, slug, href: `/model/${brand}/${family}/${slug}` };
     let item = items.find((row) => row.slug === family);
     if (!item) {
       item = { label: familyMenuLabel(family), slug: family, children: [] };

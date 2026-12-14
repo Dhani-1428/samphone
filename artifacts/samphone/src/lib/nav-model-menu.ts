@@ -28,6 +28,32 @@ export function isCatalogDeviceModel(name: string): boolean {
   return true;
 }
 
+/** "I PHONE 13 PRO MAX", "13 PRO MAX", and "iPhone 18 Pro MAx" all become one menu label. */
+export function canonicalMenuLabel(name: string, brand = ""): string {
+  const original = name.trim().replace(/\s+/g, " ");
+  const key = brand.trim().toLowerCase();
+  const looksIphone = /\bi\s*phones?\b/i.test(original) || /^(?:iphone\s+)?\d{1,2}s?(?:\s|$)/i.test(original);
+  if (!looksIphone || (key && key !== "iphone" && key !== "apple" && !/\bi\s*phones?\b/i.test(original))) {
+    return original;
+  }
+  let text = original.replace(/\bi\s*phones?\b/gi, "iPhone");
+  if (/^\d/.test(text)) text = `iPhone ${text}`;
+  text = text
+    .replace(/\bpro\s*max\b/gi, "Pro Max")
+    .replace(/\bpro\b/gi, "Pro")
+    .replace(/\bplus\b/gi, "Plus")
+    .replace(/\bmini\b/gi, "Mini")
+    .replace(/\bair\b/gi, "Air")
+    .replace(/\b(\d{2})\s*g\b/gi, "$1G")
+    .replace(/\b(\d{2})\s*e\b/gi, "$1E")
+    .replace(/\bse\b/gi, "SE");
+  return text.replace(/\s+/g, " ").trim();
+}
+
+export function menuLabelKey(name: string, brand = ""): string {
+  return canonicalMenuLabel(name, brand).toLowerCase();
+}
+
 function looksLikeBareIphone(h: string, stored: string): boolean {
   if (stored && stored !== "other" && stored !== "apple" && stored !== "iphone") return false;
   return /^(se\s*20\d{2}|\d{1,2}s?\s*(pro max|pro|plus|mini))$/.test(h);

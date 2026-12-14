@@ -23,8 +23,8 @@ import type { WooProduct } from "@/lib/woocommerce";
 import { fetchCloudProductsForModel, fetchCloudAllProducts, peekModelCatalogMemory } from "@/lib/samphone-cloud";
 import { modelSearchNames, productBelongsToModel, splitModelCatalog } from "@/lib/model-catalog";
 import { compareModelSerial } from "@/lib/model-sort";
-import { fetchCloudBrandModels } from "@/lib/samphone-cloud";
-import { assignNavFamily, isCatalogDeviceModel } from "@/lib/nav-model-menu";
+import { fetchCloudAllModels } from "@/lib/samphone-cloud";
+import { assignNavFamily, canonicalMenuLabel, isCatalogDeviceModel, menuBrandsForModel, menuLabelKey } from "@/lib/nav-model-menu";
 import { filterCatalogForCustomer, pricingAudience, type PriceUser } from "@/lib/customer-price";
 import {
   familiesForBrandSlug,
@@ -417,17 +417,20 @@ export default function BrandPage() {
   useEffect(() => {
     let alive = true;
     setApiModels([]);
-    void fetchCloudBrandModels(routeBrand)
+    void fetchCloudAllModels()
       .then((rows) => {
         if (!alive) return;
+        const want = routeBrand === "apple" ? "iphone" : routeBrand;
         const seen = new Set<string>();
         const models: BrandNavModel[] = [];
         for (const row of rows) {
+          if (!menuBrandsForModel(row.name, row.brand).includes(want)) continue;
           if (!isCatalogDeviceModel(row.name)) continue;
-          const id = row.name.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "");
+          const label = canonicalMenuLabel(row.name, want);
+          const id = menuLabelKey(label, want).replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "");
           if (!id || seen.has(id)) continue;
           seen.add(id);
-          models.push({ id, label: row.name });
+          models.push({ id, label });
         }
         setApiModels(models.sort((a, b) => compareModelSerial(a.label, b.label)));
       })

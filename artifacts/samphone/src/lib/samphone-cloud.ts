@@ -9,6 +9,7 @@ import {
   setStoredApiJwt,
 } from "@/config/samphone";
 import { hayMatchesModel, modelAliases, titleConflictsWithBrand } from "@/lib/model-aliases";
+import { canonicalMenuLabel, isCatalogDeviceModel, menuBrandsForModel, menuLabelKey } from "@/lib/nav-model-menu";
 import type { WooCategory, WooProduct } from "@/lib/woocommerce";
 import { WooCommerceFetchError, catalogHasRealImage, normalizeProductGallery, fillColorSwatchImages } from "@/lib/woocommerce";
 import { parseAccountDiscountPercent, parsePersonalPricing } from "@/lib/customer-price";
@@ -552,6 +553,7 @@ export async function fetchCloudAllModels(): Promise<CloudModelRow[]> {
 export async function fetchCloudBrandModels(brand: string): Promise<{ name: string; slug: string; brand: string }[]> {
   const key = brand.trim().toLowerCase();
   if (!key) return [];
+  const want = key === "apple" ? "iphone" : key;
   const keys =
     key === "honor"
       ? ["honor", "huawei"]
@@ -560,17 +562,30 @@ export async function fetchCloudBrandModels(brand: string): Promise<{ name: stri
         : key === "iphone" || key === "apple"
           ? [key, key === "iphone" ? "apple" : "iphone"]
           : [key];
-  const batches = await Promise.all(keys.map((item) => fetchBrandModelRows(item).catch(() => [] as CloudModelRow[])));
+  const [batches, catalog] = await Promise.all([
+    Promise.all(keys.map((item) => fetchBrandModelRows(item).catch(() => [] as CloudModelRow[]))),
+    fetchCloudAllModels().catch(() => [] as CloudModelRow[]),
+  ]);
   const seen = new Set<string>();
   const out: CloudModelRow[] = [];
+  const push = (row: CloudModelRow) => {
+    const label = canonicalMenuLabel(row.name, want);
+    if (!isCatalogDeviceModel(label) && !isCatalogDeviceModel(row.name)) return;
+    const id = menuLabelKey(label, want);
+    if (!id || seen.has(id)) return;
+    seen.add(id);
+    out.push({ ...row, name: label });
+  };
   for (const batch of batches) {
     for (const row of batch) {
       if (key === "honor" && !/\bhonor\b/i.test(row.name) && row.brand.toLowerCase() !== "honor") continue;
-      const id = row.name.toLowerCase();
-      if (seen.has(id)) continue;
-      seen.add(id);
-      out.push(row);
+      if (!menuBrandsForModel(row.name, row.brand || want).includes(want) && key !== "honor") continue;
+      push(row);
     }
+  }
+  for (const row of catalog) {
+    if (!menuBrandsForModel(row.name, row.brand).includes(want)) continue;
+    push(row);
   }
   return out;
 }

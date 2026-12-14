@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { assignNavFamily, isCatalogDeviceModel, menuBrandsForModel } from "./nav-model-menu.ts";
+import { assignNavFamily, canonicalMenuLabel, isCatalogDeviceModel, menuBrandsForModel } from "./nav-model-menu.ts";
 
 describe("catalog model menus", () => {
   it("drops category buckets that are not devices", () => {
@@ -27,5 +27,17 @@ describe("catalog model menus", () => {
     assert.deepEqual(menuBrandsForModel("One Plus 13R", "Other"), ["oneplus"]);
     assert.deepEqual(menuBrandsForModel("Lenovo Tab M10", "Other"), ["tablets", "lenovo"]);
     assert.deepEqual(menuBrandsForModel("Samsung Batteries", "Samsung"), []);
+  });
+
+  it("keeps iPhone 13 Pro Max and the 18 series even when the catalog name is odd", () => {
+    assert.equal(canonicalMenuLabel("I PHONE 13 PRO MAX", "iphone"), "iPhone 13 Pro Max");
+    assert.equal(canonicalMenuLabel("13 PRO", "iphone"), "iPhone 13 Pro");
+    assert.equal(canonicalMenuLabel("13 PRO MAX", "iphone"), "iPhone 13 Pro Max");
+    assert.equal(canonicalMenuLabel("iPhone 18 Pro MAx", "iphone"), "iPhone 18 Pro Max");
+    assert.equal(canonicalMenuLabel("iPhone 18", "apple"), "iPhone 18");
+    assert.equal(assignNavFamily("iphone", "iPhone 18 Pro Max"), "iphones");
+    assert.ok(isCatalogDeviceModel("iPhone 18"));
+    assert.deepEqual(menuBrandsForModel("I PHONE 13 PRO MAX", "Other"), ["iphone"]);
+    assert.deepEqual(menuBrandsForModel("iPhone 18 Pro MAx", "Apple"), ["iphone"]);
   });
 });
