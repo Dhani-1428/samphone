@@ -61,7 +61,7 @@ const APPLE_FAMILIES: BrandNavFamily[] = [
     id: "iphones",
     label: "iPhone",
     test: (h) => /\biphone\b/.test(h),
-    models: modelsFrom(APPLE_IPHONE_MODELS),
+    models: modelsFrom(APPLE_IPHONE_MODELS, undefined, false),
   },
   {
     id: "ipad",
