@@ -1,6 +1,6 @@
 import type { ReactNode } from "react";
 import { Link, useLocation } from "wouter";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import CatalogLoading from "@/components/CatalogLoading";
 import { resolveCatalogProduct } from "@/data/catalog";
 import { useAuth } from "@/contexts/AuthContext";
@@ -8,18 +8,33 @@ import { useLang } from "@/contexts/LanguageContext";
 import { useRecentlyViewed } from "@/contexts/RecentlyViewedContext";
 import { useProductCatalog } from "@/contexts/ProductCatalogContext";
 import { useCustomerProductPrice } from "@/contexts/CustomerPricingContext";
-import { buildProductGallery, productSupports360View } from "@/data/product-media";
-import { fetchProductById, fetchRelatedProducts, mapSwatchImageUrls, resolveSwatchImage, wooCartKey, catalogInStock, catalogMaxQty, type WooProduct } from "@/lib/woocommerce";
+import { useVatDisplayCountries } from "@/hooks/useVatDisplayCountries";
+import { toDisplayedCatalogPrice, vatShelfNoteKey } from "@/lib/vat-display";
+import { buildProductGallery } from "@/data/product-media";
+import { fetchProductById, fetchRelatedProducts, swatchesWithOwnPhoto, wooCartKey, colorCartSlug, catalogInStock, catalogMaxQty, type WooProduct } from "@/lib/woocommerce";
 import { normalizeCatalogImageUrl } from "@/config/samphone";
-import { catalogCompareAtPrice, pricingAudience, seesWholesalePrices } from "@/lib/customer-price";
-import { buildProductCopy } from "@/lib/product-copy";
+import {
+  catalogCompareAtPrice,
+  formatEuroTight,
+  isStoreAdmin,
+  pricingAudience,
+  retailCatalogAmount,
+  seesWholesalePrices,
+  wholesaleCatalogAmount,
+} from "@/lib/customer-price";
+import { isAdminUser, isStoreAdminSession } from "@/lib/admin-access";
+import { buildProductCopy, productBrandIsDeviceFamily } from "@/lib/product-copy";
+import { applySeo } from "@/components/SeoHead";
+import { absoluteUrl, productJsonLd } from "@/lib/seo";
+import AdminCardPrices from "@/components/AdminCardPrices";
 import ColorSwatches from "@/components/wc/ColorSwatches";
 import PeopleAlsoBought from "@/components/PeopleAlsoBought";
 import ProductMoreSections from "@/components/product/ProductMoreSections";
 import ProductDetailLayout from "@/components/product/ProductDetailLayout";
 import type { ProductCrumb } from "@/components/product/ProductDetailLayout";
-import Product360Viewer from "@/components/product/Product360Viewer";
+import TranslatedText from "@/components/TranslatedText";
 import { isTopCategory, SUBCATEGORY_LABELS, TOP_CATEGORY_LABELS, type TopCategory } from "@/lib/product-taxonomy";
+import { readStorefrontHome } from "@/lib/storefront-home";
 
 function parseProductCartKey(pathname: string): string | null {
   const segs = pathname.split("/").filter(Boolean);
@@ -35,11 +50,22 @@ function normalizePathname(location: string): string {
   return location.startsWith(base) ? location.slice(base.length) || "/" : location;
 }
 
+function cachedWooPreview(id: number): WooProduct | null {
+  const home = readStorefrontHome();
+  if (!home) return null;
+  const lists = [home.best, home.fresh, home.featured, ...home.sections.map((section) => section.items)];
+  for (const list of lists) {
+    const hit = list.find((product) => product.id === id);
+    if (hit) return hit;
+  }
+  return null;
+}
+
 function formatEuro(value: string | number | null | undefined): string | null {
   if (value == null || value === "") return null;
   const n = typeof value === "number" ? value : Number.parseFloat(value);
   if (!Number.isFinite(n) || n <= 0) return null;
-  return new Intl.NumberFormat("pt-PT", { style: "currency", currency: "EUR" }).format(n);
+  return formatEuroTight(n);
 }
 
 function groupHref(group?: string | null, taxonomyTop?: string | null): string | undefined {
@@ -63,6 +89,8 @@ export default function ProductPage() {
   const { t, lang } = useLang();
   const { recordView } = useRecentlyViewed();
   const { products: wooCatalogProducts } = useProductCatalog();
+  const { accountCountry, deliveryCountry } = useVatDisplayCountries();
+  const shelfOpts = { accountCountry, deliveryCountry };
 
   const cartKey = parseProductCartKey(normalizePathname(location));
   const product = cartKey ? resolveCatalogProduct(cartKey) : null;
@@ -72,39 +100,51 @@ export default function ProductPage() {
     const id = Number(cartKey.split(":")[1]);
     return Number.isFinite(id) && id > 0 ? id : null;
   }, [cartKey, isWooProduct]);
-  const [wooProduct, setWooProduct] = useState<WooProduct | null>(null);
-  const [wooLoading, setWooLoading] = useState(() => Boolean(isWooProduct));
+  const [wooProduct, setWooProduct] = useState<WooProduct | null>(() => (wooId ? cachedWooPreview(wooId) : null));
+  const [wooLoading, setWooLoading] = useState(() => Boolean(isWooProduct && !(wooId && cachedWooPreview(wooId))));
   const [related, setRelated] = useState<WooProduct[]>([]);
   const [colorIdx, setColorIdx] = useState(0);
+  const catalogRef = useRef(wooCatalogProducts);
+  catalogRef.current = wooCatalogProducts;
+  const fetchedFor = useRef<number | null>(null);
 
   useEffect(() => {
     if (cartKey) recordView(cartKey);
   }, [cartKey, recordView]);
 
   useEffect(() => {
+    if (!wooId || fetchedFor.current === wooId) return;
+    const cached = catalogRef.current.find((p) => p.id === wooId);
+    if (!cached) return;
+    setWooProduct((prev) => (prev?.id === wooId ? prev : cached));
+    setWooLoading(false);
+  }, [wooId, wooCatalogProducts]);
+
+  useEffect(() => {
     if (!wooId) {
+      fetchedFor.current = null;
       setWooProduct(null);
       setWooLoading(false);
       return;
     }
     let alive = true;
-    const cached = wooCatalogProducts.find((p) => p.id === wooId) ?? null;
-    if (cached) {
-      setWooProduct(cached);
-      setWooLoading(false);
-    } else {
-      setWooLoading(true);
-      setWooProduct(null);
-    }
+    const cached = catalogRef.current.find((p) => p.id === wooId) ?? cachedWooPreview(wooId);
+    if (!cached) setWooLoading(true);
+    else setWooLoading(false);
     void fetchProductById(wooId)
       .then((p) => {
         if (!alive) return;
+        fetchedFor.current = wooId;
         if (p) {
-          const cachedHasColorPhoto = Boolean(cached?.colorSwatches?.some((s) => s.image));
-          const fetchedHasColorPhoto = Boolean(p.colorSwatches?.some((s) => s.image));
+          const latest = catalogRef.current.find((row) => row.id === wooId) ?? cached;
+          const distinct = (swatches?: { image?: string | null }[]) =>
+            new Set((swatches ?? []).map((s) => (s.image || "").trim()).filter(Boolean)).size;
+          const cachedPhotos = distinct(latest?.colorSwatches);
+          const fetchedPhotos = distinct(p.colorSwatches);
+          // Keep whichever side has more distinct color photos so dots actually switch images.
           setWooProduct(
-            cached && cachedHasColorPhoto && !fetchedHasColorPhoto
-              ? { ...p, colorSwatches: cached.colorSwatches, images: p.images?.length ? p.images : cached.images }
+            latest && cachedPhotos > fetchedPhotos
+              ? { ...p, colorSwatches: latest.colorSwatches, images: p.images?.length ? p.images : latest.images }
               : p,
           );
           setColorIdx(0);
@@ -114,7 +154,7 @@ export default function ProductPage() {
         const id = p?.cloudId || cached?.cloudId;
         if (id) {
           void fetchRelatedProducts(id).then((rows) => {
-            if (alive) setRelated(rows.filter((p) => p.stock_status !== "outofstock"));
+            if (alive) setRelated(rows.filter((row) => row.stock_status !== "outofstock"));
           });
         }
       })
@@ -128,7 +168,7 @@ export default function ProductPage() {
     return () => {
       alive = false;
     };
-  }, [wooId, wooCatalogProducts, audience]);
+  }, [wooId, audience]);
 
   if (isWooProduct) {
     if (wooLoading) {
@@ -167,6 +207,16 @@ export default function ProductPage() {
     );
   }
 
+  const catalogShape = {
+    name: product.name,
+    catalogGroup: product.subtitle || "",
+    partType: product.subtitle || "",
+    categories: product.subtitle ? [{ id: 0, name: product.subtitle, slug: "" }] : [],
+    subcategory: "",
+  };
+  const shownPrice = toDisplayedCatalogPrice(product.price, catalogShape, shelfOpts);
+  const shownOld =
+    product.oldPrice != null ? toDisplayedCatalogPrice(product.oldPrice, catalogShape, shelfOpts) : null;
   const copy = buildProductCopy(
     {
       name: product.name,
@@ -178,7 +228,6 @@ export default function ProductPage() {
     lang === "pt" ? "pt" : "en",
   );
   const gallery = buildProductGallery(product.img);
-  const show360 = productSupports360View(cartKey, product.name);
 
   return (
     <ProductDetailLayout
@@ -199,31 +248,23 @@ export default function ProductPage() {
       gallery={gallery}
       cartKey={cartKey}
       inStock
-      priceLabel={formatEuro(product.price)}
-      oldPriceLabel={!seesWholesalePrices(user) && product.oldPrice != null ? formatEuro(product.oldPrice) : null}
-      vatNote
+      priceLabel={formatEuro(shownPrice)}
+      oldPriceLabel={!seesWholesalePrices(user) && shownOld != null ? formatEuro(shownOld) : null}
+      vatNote={vatShelfNoteKey(shelfOpts)}
       descriptionHtml={copy.html}
-      below={
-        <>
-          {show360 ? (
-            <section className="mt-8 rounded-2xl border border-black/[0.08] bg-white p-5">
-              <Product360Viewer imageSrc={product.img} productName={product.name} />
-            </section>
-          ) : null}
-          <PeopleAlsoBought cartKey={cartKey} />
-        </>
-      }
+      below={<PeopleAlsoBought cartKey={cartKey} />}
     />
   );
 }
 
 function specLabel(
   key: string,
-  t: (k: "pdp_condition" | "pdp_brand" | "woo_sku" | "pdp_type" | "pdp_model" | "woo_categories_label") => string,
+  t: (k: "pdp_condition" | "pdp_brand" | "pdp_for_brand" | "woo_sku" | "pdp_type" | "pdp_model" | "woo_categories_label") => string,
+  opts?: { brandIsDeviceFamily?: boolean },
 ): string {
   const k = key.toLowerCase();
   if (k === "condition") return t("pdp_condition");
-  if (k === "brand") return t("pdp_brand");
+  if (k === "brand") return opts?.brandIsDeviceFamily ? t("pdp_for_brand") : t("pdp_brand");
   if (k === "sku") return t("woo_sku");
   if (k === "type" || k === "product type") return t("pdp_type");
   if (k === "model") return t("pdp_model");
@@ -248,25 +289,61 @@ function WooProductView({
 }) {
   const { t, lang } = useLang();
   const { user } = useAuth();
-  const { displayFormatted } = useCustomerProductPrice(wooProduct);
-  const swatches = wooProduct.colorSwatches ?? [];
-  const swatchImages = mapSwatchImageUrls(swatches, wooProduct.images);
-  const preferredSrc = resolveSwatchImage(swatches, wooProduct.images, colorIdx);
-  const colorPhotos = [...new Set(swatchImages.filter(Boolean))];
-  const extraShots = (wooProduct.images ?? [])
-    .map((img) => normalizeCatalogImageUrl(img.src) || img.src)
-    .filter((src): src is string => Boolean(src) && !/woocommerce-placeholder/i.test(src) && !colorPhotos.includes(src));
+  const { displayFormatted, displayCents } = useCustomerProductPrice(wooProduct);
+  const { accountCountry, deliveryCountry } = useVatDisplayCountries();
+  const shelfOpts = { accountCountry, deliveryCountry };
+  const adminUser = isAdminUser(user) || isStoreAdmin(user) || isStoreAdminSession();
+  const adminDual = adminUser ? (
+    <AdminCardPrices
+      productId={String(wooProduct.cloudId || wooProduct.id)}
+      b2b={wholesaleCatalogAmount(wooProduct)}
+      b2c={retailCatalogAmount(wooProduct)}
+      unavailableLabel={t("woo_price_na")}
+    />
+  ) : null;
+  const swatches = swatchesWithOwnPhoto(wooProduct.colorSwatches);
+  const safeColorIdx = swatches.length ? Math.min(colorIdx, swatches.length - 1) : 0;
+  const preferredSrc = swatches[safeColorIdx]?.image || null;
+  const colorPhotos = swatches.map((swatch) => swatch.image).filter((src): src is string => Boolean(src));
+  // When color dots exist, gallery is ONLY those color photos — never mix in
+  // leftover pack shots from a different cover style (MagSafe vs Soft Jelly, etc.).
   const gallery = (
-    swatches.length > 0
-      ? [...(preferredSrc ? [preferredSrc] : []), ...colorPhotos.filter((src) => src !== preferredSrc), ...extraShots]
+    colorPhotos.length > 0
+      ? [preferredSrc, ...colorPhotos.filter((src) => src !== preferredSrc)]
       : (wooProduct.images ?? []).map((img) => normalizeCatalogImageUrl(img.src) || img.src)
-  ).filter(
-    (src, i, all): src is string =>
-      typeof src === "string" && src.length > 0 && !/woocommerce-placeholder/i.test(src) && all.indexOf(src) === i,
-  );
-  const catalogPrice = displayFormatted;
-  const compareAt = catalogCompareAtPrice(wooProduct, user);
+  ).filter((src, i, all): src is string => typeof src === "string" && Boolean(src) && !/woocommerce-placeholder/i.test(src) && all.indexOf(src) === i);
+  const catalogPrice = displayCents > 0 ? formatEuroTight(displayCents / 100) : displayFormatted;
+  const compareAtRaw = catalogCompareAtPrice(wooProduct, user);
+  const compareAt = toDisplayedCatalogPrice(compareAtRaw, wooProduct, shelfOpts);
   const inStock = catalogInStock(wooProduct);
+
+  useEffect(() => {
+    const path = typeof window !== "undefined" ? window.location.pathname : `/product/woo/${wooProduct.id}`;
+    const image = gallery[0] || null;
+    const description =
+      (wooProduct.short_description || wooProduct.description || "")
+        .replace(/<[^>]+>/g, " ")
+        .replace(/\s+/g, " ")
+        .trim()
+        .slice(0, 280) || `${wooProduct.name} at SAMPHONE Lisbon.`;
+    applySeo({
+      path,
+      title: wooProduct.name,
+      description,
+      image: image || undefined,
+      type: "product",
+      jsonLd: productJsonLd({
+        name: wooProduct.name,
+        description,
+        image,
+        url: absoluteUrl(path),
+        price: displayCents > 0 ? displayCents / 100 : null,
+        brand: wooProduct.brand || wooProduct.partType || null,
+        sku: wooProduct.sku || String(wooProduct.id),
+        inStock,
+      }),
+    });
+  }, [wooProduct, displayCents, inStock, gallery]);
   const primaryCat = wooProduct.categories?.[0];
   const copy = useMemo(() => buildProductCopy(wooProduct, lang === "pt" ? "pt" : "en"), [wooProduct, lang]);
 
@@ -280,8 +357,10 @@ function WooProductView({
   };
 
   const specs = wooProduct.specs ?? {};
+  const brandForDevice = productBrandIsDeviceFamily(wooProduct) || Boolean(specs.For);
+  const brandValue = wooProduct.brand || specs.For || specs.Brand;
   push(t("pdp_condition"), specs.Condition || specs.condition || t("pdp_new"));
-  push(t("pdp_brand"), wooProduct.brand || specs.Brand);
+  push(brandForDevice ? t("pdp_for_brand") : t("pdp_brand"), brandValue);
   push(t("woo_sku"), wooProduct.sku || specs.SKU);
   push(t("pdp_type"), wooProduct.partType || specs.Type || primaryCat?.name);
   push(t("pdp_model"), wooProduct.modelLabel || specs.Model);
@@ -290,7 +369,7 @@ function WooProductView({
       t("woo_categories_label"),
       primaryCat.slug ? (
         <Link href={`/category/${primaryCat.slug}`} className="text-[#111111] hover:underline">
-          {primaryCat.name}
+          <TranslatedText text={primaryCat.name} />
         </Link>
       ) : (
         primaryCat.name
@@ -299,7 +378,9 @@ function WooProductView({
   }
   for (const [k, v] of Object.entries(specs)) {
     if (!v) continue;
-    push(specLabel(k, t), v);
+    // Already shown as For/Brand above — avoid duplicate rows.
+    if (k.toLowerCase() === "brand" || k.toLowerCase() === "for") continue;
+    push(specLabel(k, t, { brandIsDeviceFamily: brandForDevice }), v);
   }
   for (const a of wooProduct.attributes ?? []) {
     if (a.visible === false || !a.name || !a.options?.length) continue;
@@ -356,18 +437,23 @@ function WooProductView({
       compatibility={compatibility}
       gallery={gallery}
       preferredSrc={preferredSrc}
-      cartKey={wooCartKey(wooProduct.id, swatches[colorIdx]?.label)}
+      productId={wooProduct.cloudId || String(wooProduct.id)}
+      spinVariant={swatches[safeColorIdx]?.label ? colorCartSlug(swatches[safeColorIdx].label) : null}
+      cartKey={wooCartKey(wooProduct.id, swatches[safeColorIdx]?.label)}
       inStock={inStock}
+      newArrival={Boolean(wooProduct.newArrival)}
       maxQty={catalogMaxQty(wooProduct)}
       restockProductId={wooProduct.cloudId || String(wooProduct.id)}
-      priceLabel={catalogPrice || null}
-      oldPriceLabel={user && compareAt != null ? formatEuro(compareAt) : null}
-      vatNote
+      priceLabel={adminDual || catalogPrice || null}
+      oldPriceLabel={!adminDual && user && compareAt != null ? formatEuro(compareAt) : null}
+      vatNote={vatShelfNoteKey(shelfOpts)}
       swatches={
         swatches.length > 0 ? (
           <div className="mt-4 space-y-2">
-            <p className="text-sm font-medium text-navy">{swatches[colorIdx]?.label}</p>
-            <ColorSwatches swatches={swatches} selected={colorIdx} onSelect={setColorIdx} max={16} size="md" />
+            <p className="text-sm font-medium text-navy">
+              {swatches[safeColorIdx]?.label ? <TranslatedText text={swatches[safeColorIdx].label} /> : null}
+            </p>
+            <ColorSwatches swatches={swatches} selected={safeColorIdx} onSelect={setColorIdx} max={16} size="md" />
           </div>
         ) : null
       }

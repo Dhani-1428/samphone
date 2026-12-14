@@ -58,16 +58,26 @@ from localization import normalize_language, tr
 from woocommerce_client import get_woo_db
 from security_hardening import (
     SecurityHeadersMiddleware,
+    assert_safe_image_bytes,
+    assert_token_not_revoked,
     auth_attempt_limit,
+    client_ip,
     cors_origins,
     login_lockout,
+    log_security_event,
+    mark_webhook_once,
     production_mode,
     rate_limit,
     reject_honeypot,
+    revoke_jti,
+    revoke_ttl_seconds_from_claims,
+    revoke_user_sessions,
     safe_http_error,
 )
 from order_pricing import recalculate_line_items
+from shipping_rates import quote_shipping
 from shipments_api import register_shipment_routes
+import redis_cache
 
 USE_MEMORY = os.environ.get("USE_MEMORY", "0") == "1"
 USE_APP_MYSQL = os.environ.get("USE_APP_MYSQL", "0") == "1"
@@ -287,9 +297,18 @@ class UserCreate(BaseModel):
     address: Optional[str] = ""
     city: Optional[str] = ""
     postal_code: Optional[str] = ""
+    country: Optional[str] = ""
     language: Optional[str] = "en"
     # Honeypot — bots fill this; humans leave empty
     website: Optional[str] = ""
+    recaptcha_token: Optional[str] = ""
+    marketing_opt_in: Optional[bool] = False
+
+
+class PreviewUnlockBody(BaseModel):
+    password: str = Field(min_length=1, max_length=128)
+    website: Optional[str] = ""
+    recaptcha_token: Optional[str] = ""
 
 
 class UserProfileUpdate(BaseModel):
@@ -324,6 +343,15 @@ class UserLogin(BaseModel):
     email: EmailStr
     password: str = Field(min_length=1, max_length=128)
     website: Optional[str] = ""
+    recaptcha_token: Optional[str] = ""
+
+
+class OrderTrackBody(BaseModel):
+    """Guest order tracking — order number + email used on the order."""
+    order_number: str = Field(min_length=1, max_length=64)
+    email: EmailStr
+    website: Optional[str] = ""
+    recaptcha_token: Optional[str] = ""
 
 
 class ClerkSyncBody(BaseModel):
@@ -331,7 +359,8 @@ class ClerkSyncBody(BaseModel):
     clerk_token: str = Field(min_length=20)
     name: Optional[str] = ""
     email: Optional[str] = ""
-    account_type: Optional[str] = "b2c"
+    # None = omit / infer. Never default to b2c — that demotes pending B2B signups.
+    account_type: Optional[str] = None
     business_name: Optional[str] = ""
     vat_number: Optional[str] = ""
     company_address: Optional[str] = ""
@@ -380,6 +409,21 @@ class OrderCreate(BaseModel):
     payment_method: str  # "delivery" | "store" | "card" | "mbway" | "multibanco"
     stripe_payment_intent_id: Optional[str] = None
     stripe_checkout_session_id: Optional[str] = None
+    # Channel: samphone.eu | mobile-app | website (samphone.pt)
+    source: Optional[str] = None
+    # Selected DPD Pickup (Ponto) when shipping_method == dpd_ponto
+    dpd_ponto: Optional[dict] = None
+
+
+def _normalize_order_channel(raw: Optional[str], *, order_id: str = "") -> str:
+    """Canonical order channel for admin: website | mobile-app | samphone.eu."""
+    src = str(raw or "").strip().lower()
+    oid = str(order_id or "").strip().lower()
+    if src in {"website", "samphone.pt", "woocommerce", "wc"} or oid.startswith("wc-") or oid.startswith("wp-"):
+        return "website"
+    if src in {"mobile-app", "expo", "app"}:
+        return "mobile-app"
+    return "samphone.eu"
 
 
 class StripeLineItem(BaseModel):
@@ -394,11 +438,20 @@ class StripePaymentIntentCreate(BaseModel):
     order_ref: str = Field(default="", max_length=120)
     # Preferred method for PaymentIntent: card | mbway | multibanco/bank (optional)
     payment_method: Optional[str] = ""
+    shipping_method: Optional[str] = ""
+    country: Optional[str] = ""
+    full_name: Optional[str] = ""
+    phone: Optional[str] = ""
+    address: Optional[str] = ""
+    city: Optional[str] = ""
+    postal_code: Optional[str] = ""
     success_url: Optional[str] = ""
     cancel_url: Optional[str] = ""
     return_url: Optional[str] = ""
     # Checkout fallback only: hosted = checkout.stripe.com; elements/embedded = clientSecret
     ui_mode: Optional[str] = "hosted"
+    # Delivery country for VAT shelf rules (non-PT account + non-PT delivery → ex-VAT)
+    country: Optional[str] = ""
     # Legacy field — ignored if present (clients must not set charge amount)
     amount: Optional[float] = None
 
@@ -443,6 +496,10 @@ class AdminProductEdit(BaseModel):
     clear_image: bool = False
     taxonomy_top: Optional[str] = Field(default=None, max_length=32)
     taxonomy_sub: Optional[str] = Field(default=None, max_length=64)
+    new_arrival: Optional[bool] = None
+    name: Optional[str] = Field(default=None, max_length=400)
+    description: Optional[str] = Field(default=None, max_length=8000)
+    short_description: Optional[str] = Field(default=None, max_length=4000)
 
 
 class AdminProductCreate(BaseModel):
@@ -468,16 +525,6 @@ class TranslateBody(BaseModel):
     target: str = "pt"
 
 
-class PricingResolveBody(BaseModel):
-    customerEmail: Optional[str] = None
-    customerId: Optional[str] = None
-    wooProductId: Optional[int] = None
-    productId: Optional[str] = None
-    basePriceCents: int = 0
-    categoryIds: Optional[List[str]] = None
-    quantity: Optional[int] = 1
-
-
 class SavedCartItem(BaseModel):
     product_id: str
     title: str = ""
@@ -490,6 +537,18 @@ class SavedCartItem(BaseModel):
 class SavedCartUpsert(BaseModel):
     items: List[SavedCartItem]
     subtotal: float = 0
+
+
+class EngagementItem(BaseModel):
+    product_id: str = ""
+    title: str = ""
+    image: str = ""
+
+
+class EngagementUpsert(BaseModel):
+    """Wishlist + recently viewed from website or Expo app (for reminder emails)."""
+    wishlist: Optional[List[EngagementItem]] = None
+    viewed: Optional[List[EngagementItem]] = None
 
 
 # ---------------- Auth utils ----------------
@@ -507,8 +566,18 @@ def verify_password(pw: str, hashed: str) -> bool:
 
 
 def create_token(email: str) -> str:
-    expire = datetime.now(timezone.utc) + timedelta(minutes=ACCESS_TOKEN_EXPIRE_MINUTES)
-    return jwt.encode({"sub": email, "exp": expire}, JWT_SECRET, algorithm=JWT_ALGORITHM)
+    now = datetime.now(timezone.utc)
+    expire = now + timedelta(minutes=ACCESS_TOKEN_EXPIRE_MINUTES)
+    return jwt.encode(
+        {
+            "sub": email,
+            "exp": expire,
+            "iat": now,
+            "jti": str(uuid.uuid4()),
+        },
+        JWT_SECRET,
+        algorithm=JWT_ALGORITHM,
+    )
 
 
 def _clerk_issuer() -> str:
@@ -516,6 +585,86 @@ def _clerk_issuer() -> str:
         os.environ.get("CLERK_JWT_ISSUER", "").strip().rstrip("/")
         or "https://positive-perch-42.clerk.accounts.dev"
     )
+
+
+def _clerk_issuer_candidates() -> list[str]:
+    """Prefer the configured issuer, then known working Clerk hosts (custom domain TLS can break)."""
+    primary = _clerk_issuer()
+    fallbacks = [
+        os.environ.get("CLERK_JWT_ISSUER_FALLBACK", "").strip().rstrip("/"),
+        "https://positive-perch-42.clerk.accounts.dev",
+    ]
+    out: list[str] = []
+    for host in [primary, *fallbacks]:
+        if host and host not in out:
+            out.append(host)
+    return out
+
+
+_jwks_cache: dict[str, tuple[float, dict]] = {}
+_jwks_fail_until: dict[str, float] = {}
+_JWKS_TTL_SEC = 3600.0
+_JWKS_FAIL_COOLDOWN_SEC = 45.0
+
+
+def _fetch_clerk_jwks() -> dict:
+    """Fetch + cache Clerk JWKS. Circuit-break failed hosts so auth storms cannot pile up."""
+    import requests
+
+    now = time.time()
+    last_exc: Exception | None = None
+    for issuer in _clerk_issuer_candidates():
+        cached = _jwks_cache.get(issuer)
+        if cached and cached[0] > now:
+            return cached[1]
+        if now < _jwks_fail_until.get(issuer, 0):
+            if cached:
+                return cached[1]
+            continue
+        try:
+            jwks_resp = requests.get(
+                f"{issuer}/.well-known/jwks.json",
+                timeout=5,
+                headers={"User-Agent": "samphone-backend/1.0"},
+            )
+            jwks_resp.raise_for_status()
+            jwks = jwks_resp.json()
+            if not isinstance(jwks, dict) or not jwks.get("keys"):
+                raise ValueError("JWKS missing keys")
+            _jwks_cache[issuer] = (now + _JWKS_TTL_SEC, jwks)
+            _jwks_fail_until.pop(issuer, None)
+            return jwks
+        except Exception as exc:
+            last_exc = exc
+            _jwks_fail_until[issuer] = now + _JWKS_FAIL_COOLDOWN_SEC
+            if cached:
+                return cached[1]
+            continue
+    raise safe_http_error(
+        503,
+        "Authentication service unavailable",
+        last_exc or RuntimeError("Clerk JWKS unreachable"),
+        log_msg="Clerk JWKS",
+    )
+
+
+def _try_acquire_bg_job_lock(name: str) -> bool:
+    """Only one uvicorn worker should run catalog sync / title sync loops."""
+    import fcntl
+
+    lock_dir = ROOT_DIR / ".cache"
+    try:
+        lock_dir.mkdir(parents=True, exist_ok=True)
+        fh = open(lock_dir / f"{name}.lock", "a+", encoding="utf-8")
+        fcntl.flock(fh.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+        fh.seek(0)
+        fh.truncate()
+        fh.write(f"{os.getpid()}\n")
+        fh.flush()
+        globals()[f"_bg_lock_{name}"] = fh  # keep file handle open for process life
+        return True
+    except OSError:
+        return False
 
 
 def _clerk_secret() -> str:
@@ -617,14 +766,21 @@ def _clerk_admin_row(clerk_user: dict) -> Optional[dict]:
         return None
     unsafe = clerk_user.get("unsafe_metadata") if isinstance(clerk_user.get("unsafe_metadata"), dict) else {}
     public = clerk_user.get("public_metadata") if isinstance(clerk_user.get("public_metadata"), dict) else {}
-    account = str(unsafe.get("accountType") or public.get("accountType") or "b2c").strip().lower()
-    if account not in {"b2b", "b2c"}:
-        account = "b2c"
+    account = str(
+        unsafe.get("accountType")
+        or unsafe.get("account_type")
+        or public.get("accountType")
+        or public.get("account_type")
+        or ""
+    ).strip().lower()
     first = (clerk_user.get("first_name") or "").strip()
     last = (clerk_user.get("last_name") or "").strip()
     name = f"{first} {last}".strip() or email.split("@")[0]
     business_name = str(unsafe.get("businessName") or unsafe.get("business_name") or "")
     vat_number = str(unsafe.get("vatNumber") or unsafe.get("vat_number") or "")
+    meta_status = str(
+        unsafe.get("wholesaleStatus") or unsafe.get("wholesale_status") or ""
+    ).strip().lower()
     from wholesale import match_temporary_clerk_b2c
 
     guest = match_temporary_clerk_b2c(email=email, phone=phone)
@@ -632,14 +788,33 @@ def _clerk_admin_row(clerk_user: dict) -> Optional[dict]:
         account = "b2c"
         business_name = ""
         vat_number = ""
+        meta_status = ""
         if guest.get("email"):
             email = str(guest["email"]).strip().lower()
         if guest.get("name") and not (first or last):
             name = str(guest["name"])
+    elif account not in {"b2b", "b2c"}:
+        if business_name or vat_number or meta_status in {
+            "pending",
+            "approved",
+            "rejected",
+            "suspended",
+        }:
+            account = "b2b"
+        else:
+            account = "b2c"
     created = clerk_user.get("created_at")
     created_iso = ""
     if isinstance(created, (int, float)) and created > 0:
         created_iso = datetime.fromtimestamp(float(created) / 1000.0, tz=timezone.utc).isoformat()
+    wholesale_status = None
+    if account == "b2b":
+        wholesale_status = meta_status if meta_status in {
+            "pending",
+            "approved",
+            "rejected",
+            "suspended",
+        } else "pending"
     return {
         "id": clerk_user.get("id") or email,
         "clerk_id": clerk_user.get("id"),
@@ -650,17 +825,30 @@ def _clerk_admin_row(clerk_user: dict) -> Optional[dict]:
         "accountType": account,
         "businessName": business_name,
         "vatNumber": vat_number,
-        "wholesaleStatus": None if account == "b2c" else (unsafe.get("wholesaleStatus") or "pending"),
-        "isWholesale": False,
+        "wholesaleStatus": wholesale_status,
+        "isWholesale": wholesale_status == "approved",
         "source": "clerk",
         "created_at": created_iso,
         "createdAt": created_iso,
     }
 
 
+_clerk_users_disabled_until = 0.0
+_CLERK_USERS_DISABLE_SEC = 300.0
+_admin_users_list_cache: tuple[float, list] | None = None
+_ADMIN_USERS_LIST_TTL = 30.0
+
+
 def _clerk_list_admin_users(max_users: int = 1500) -> list[dict]:
+    """Best-effort Clerk directory merge. Fail fast — never block the admin panel."""
+    import time as _time
+
     import requests
 
+    global _clerk_users_disabled_until
+    now = _time.monotonic()
+    if now < _clerk_users_disabled_until:
+        return []
     secret = os.environ.get("CLERK_SECRET_KEY", "").strip()
     if not secret:
         return []
@@ -673,13 +861,22 @@ def _clerk_list_admin_users(max_users: int = 1500) -> list[dict]:
                 "https://api.clerk.com/v1/users",
                 headers=_clerk_headers(),
                 params={"limit": page, "offset": offset, "order_by": "-created_at"},
-                timeout=20,
+                timeout=3,
             )
         except Exception:
-            logger.exception("Clerk list users failed")
+            logger.warning("Clerk list users failed; skipping for %ss", int(_CLERK_USERS_DISABLE_SEC))
+            _clerk_users_disabled_until = _time.monotonic() + _CLERK_USERS_DISABLE_SEC
             break
         if resp.status_code >= 400:
-            logger.warning("Clerk list users HTTP %s: %s", resp.status_code, (resp.text or "")[:240])
+            logger.warning(
+                "Clerk list users HTTP %s: %s — skipping for %ss",
+                resp.status_code,
+                (resp.text or "")[:240],
+                int(_CLERK_USERS_DISABLE_SEC),
+            )
+            # 401/403/404 mean the Backend API key cannot list users — stop hammering.
+            if resp.status_code in {401, 403, 404}:
+                _clerk_users_disabled_until = _time.monotonic() + _CLERK_USERS_DISABLE_SEC
             break
         raw = resp.json()
         if isinstance(raw, list):
@@ -723,13 +920,13 @@ def _merge_admin_users(app_users: list[dict], clerk_users: list[dict]) -> list[d
                 merged["wholesaleStatus"] = merged.get("wholesaleStatus") or clerk.get("wholesaleStatus")
             elif not str(merged.get("accountType") or "").strip():
                 merged["accountType"] = clerk.get("accountType") or "b2c"
-            merged["source"] = merged.get("source") or "clerk"
+            merged["source"] = merged.get("source") or "samphone.eu"
             by_email[email] = merged
         elif email:
-            merged.setdefault("source", "app")
+            merged.setdefault("source", "samphone.eu")
             by_email[email] = merged
         else:
-            merged.setdefault("source", "app")
+            merged.setdefault("source", "samphone.eu")
             by_email[str(merged.get("id") or len(by_email))] = merged
     rows = list(by_email.values())
     rows = [r for r in rows if not _is_placeholder_admin_user(r)]
@@ -790,31 +987,38 @@ def _verify_clerk_session_token(token: str) -> dict:
     import requests
     from jose import jwt as jose_jwt
 
-    issuer = _clerk_issuer()
-    try:
-        jwks_resp = requests.get(
-            f"{issuer}/.well-known/jwks.json",
-            timeout=10,
-            headers={"User-Agent": "samphone-backend/1.0"},
-        )
-        jwks_resp.raise_for_status()
-        jwks = jwks_resp.json()
-    except Exception as exc:
-        raise safe_http_error(503, "Authentication service unavailable", exc, log_msg="Clerk JWKS") from exc
-
     try:
         headers = jose_jwt.get_unverified_header(token)
+    except Exception as exc:
+        raise safe_http_error(401, "Invalid session", exc, log_msg="Clerk JWT header") from exc
+    # App JWTs are HS256. Only RS256 + kid tokens are Clerk sessions — skip JWKS otherwise.
+    if str(headers.get("alg") or "").upper() != "RS256" or not headers.get("kid"):
+        raise HTTPException(status_code=401, detail="Invalid token")
+
+    jwks = _fetch_clerk_jwks()
+    issuer_candidates = _clerk_issuer_candidates()
+    try:
         kid = headers.get("kid")
         key = next((k for k in jwks.get("keys") or [] if k.get("kid") == kid), None)
         if not key:
             raise HTTPException(status_code=401, detail="Invalid Clerk token key")
-        claims = jose_jwt.decode(
-            token,
-            key,
-            algorithms=["RS256"],
-            issuer=issuer,
-            options={"verify_aud": False},
-        )
+        claims = None
+        last_decode_exc: Exception | None = None
+        for issuer in issuer_candidates:
+            try:
+                claims = jose_jwt.decode(
+                    token,
+                    key,
+                    algorithms=["RS256"],
+                    issuer=issuer,
+                    options={"verify_aud": False},
+                )
+                break
+            except Exception as exc:
+                last_decode_exc = exc
+                continue
+        if claims is None:
+            raise last_decode_exc or HTTPException(status_code=401, detail="Invalid session")
     except HTTPException:
         raise
     except Exception as exc:
@@ -934,13 +1138,63 @@ async def _attach_active_discounts(user: Optional[dict]) -> Optional[dict]:
 
 _admin_user_cache: dict[str, tuple[float, dict]] = {}
 _ADMIN_USER_CACHE_TTL = 45.0
+# Keep admin sessions usable longer while Hostinger MySQL quota is exhausted.
+_ADMIN_USER_CACHE_TTL_QUOTA = 900.0
+
+
+def _is_mysql_quota_error(exc: BaseException) -> bool:
+    msg = str(exc)
+    return (
+        "max_connections_per_hour" in msg
+        or "1226" in msg
+        or "connect paused after Hostinger" in msg
+    )
+
+
+def _admin_public_fallback(email: str, *, name: str = "Admin") -> dict:
+    """Admin identity that does not need App MySQL (orders still load from live Woo)."""
+    email_n = (email or "").strip().lower()
+    public = _elevate_clerk_admin(
+        {
+            "id": f"admin:{email_n}",
+            "email": email_n,
+            "name": name or "Admin",
+            "role": "admin",
+            "accountType": "b2b",
+            "isWholesale": True,
+            "wholesaleStatus": "approved",
+        }
+    )
+    return user_public_wholesale(public)
+
+
+def _cache_admin_user(public: dict, *, ttl: float | None = None) -> dict:
+    email_key = str(public.get("email") or "").strip().lower()
+    if email_key and public.get("role") == "admin":
+        _admin_user_cache[email_key] = (time.time(), public)
+        if ttl is not None:
+            # Stamp a synthetic longer TTL by backdating less aggressively — store
+            # absolute expiry alongside via negative offset trick is messy; instead
+            # callers use _ADMIN_USER_CACHE_TTL_QUOTA in the read path for quota hits.
+            pass
+    return public
 
 
 def _email_from_access_token(token: str) -> str:
     try:
         payload = jwt.decode(token, JWT_SECRET, algorithms=[JWT_ALGORITHM])
+        assert_token_not_revoked(payload)
         return str(payload.get("sub") or "").strip().lower()
+    except HTTPException:
+        raise
     except JWTError:
+        # Avoid Clerk JWKS lookups for obvious non-Clerk tokens (keeps /account usable under load).
+        try:
+            header = jwt.get_unverified_header(token)
+        except Exception as exc:
+            raise HTTPException(status_code=401, detail="Invalid token") from exc
+        if str(header.get("alg") or "").upper() != "RS256" or not header.get("kid"):
+            raise HTTPException(status_code=401, detail="Invalid token")
         clerk = _verify_clerk_session_token(token)
         return str(clerk.get("email") or "").strip().lower()
 
@@ -958,16 +1212,32 @@ async def get_current_user(creds: Optional[HTTPAuthorizationCredentials] = Depen
         raise HTTPException(status_code=401, detail="Invalid token")
     email_key = (email or "").strip().lower()
     cached = _admin_user_cache.get(email_key)
-    if cached and (time.time() - cached[0]) < _ADMIN_USER_CACHE_TTL and cached[1].get("role") == "admin":
-        return cached[1]
+    if cached and cached[1].get("role") == "admin":
+        age = time.time() - cached[0]
+        # Prefer cache only after a live pending-state verification (fail closed).
+        if age < _ADMIN_USER_CACHE_TTL_QUOTA:
+            from session_security import (
+                AUTH_DB_UNAVAILABLE_DETAIL,
+                raise_if_session_security_pending,
+                require_session_security_schema,
+            )
+
+            try:
+                require_session_security_schema()
+                live = await _load_user_by_email(email)
+                if not live:
+                    raise HTTPException(status_code=503, detail=AUTH_DB_UNAVAILABLE_DETAIL)
+                raise_if_session_security_pending(live)
+            except HTTPException:
+                raise
+            except Exception as exc:
+                raise HTTPException(status_code=503, detail=AUTH_DB_UNAVAILABLE_DETAIL) from exc
+            return cached[1]
     try:
         user = await _load_user_by_email(email)
     except Exception as exc:
-        msg = str(exc)
-        if "max_connections_per_hour" in msg or "1226" in msg:
-            # Serve cached admin identity during Hostinger quota blips.
-            if cached and cached[1].get("role") == "admin":
-                return cached[1]
+        if _is_mysql_quota_error(exc):
+            # Fail closed: never return cached/fallback admin without verified pending state.
             raise HTTPException(
                 status_code=503,
                 detail="Database temporarily unavailable (Hostinger hourly connection quota). Try again later.",
@@ -975,35 +1245,51 @@ async def get_current_user(creds: Optional[HTTPAuthorizationCredentials] = Depen
         raise
     if not user:
         if is_admin_email(email):
+            from session_security import AUTH_DB_UNAVAILABLE_DETAIL
+
             try:
                 pwd_hash = hash_password(ADMIN_PASSWORD or secrets.token_urlsafe(24))
                 user = await data_store.seed_admin_user(email, pwd_hash, db)
-            except Exception:
-                user = None
+            except Exception as exc:
+                raise HTTPException(status_code=503, detail=AUTH_DB_UNAVAILABLE_DETAIL) from exc
         if not user:
             raise HTTPException(status_code=401, detail="User not found")
+    from session_security import raise_if_session_security_pending
+
+    raise_if_session_security_pending(user)
     public = user_public_wholesale(user)
     if is_admin_email(email):
         public = _elevate_clerk_admin({**public, "email": email})
     # Admin polls don't need personal-discount lookups (extra MySQL round-trips).
     if public.get("role") == "admin":
-        _admin_user_cache[email_key] = (time.time(), public)
-        return public
+        return _cache_admin_user(public)
     return await _attach_active_discounts(public)
 
 
 async def get_optional_user(creds: Optional[HTTPAuthorizationCredentials] = Depends(security)):
+    """Never fail the request — bad/expired JWT or DB blips fall back to public catalog."""
     if creds is None:
         return None
     try:
         payload = jwt.decode(creds.credentials, JWT_SECRET, algorithms=[JWT_ALGORITHM])
+        assert_token_not_revoked(payload)
         email = payload.get("sub")
-    except JWTError:
+    except Exception:
         return None
-    user = await _load_user_by_email(email)
-    if not user:
+    if not email:
         return None
-    return await _attach_active_discounts(user_public_wholesale(user))
+    try:
+        user = await _load_user_by_email(email)
+        if not user:
+            return None
+        from session_security import is_session_security_pending
+
+        if is_session_security_pending(user):
+            return None
+        return await _attach_active_discounts(user_public_wholesale(user))
+    except Exception as exc:
+        logger.warning("get_optional_user failed for %s: %s", email, exc)
+        return None
 
 
 async def require_wholesale_approval(current=Depends(get_current_user)):
@@ -1144,6 +1430,9 @@ def _send_login_email_task(user: dict) -> None:
 
 def _is_business_signup(body: UserCreate) -> bool:
     account = (body.account_type or "").strip().lower()
+    # Personal accounts may store a NIF. That must not open a B2B application.
+    if account == "b2c":
+        return False
     return account == "b2b" or bool((body.business_name or "").strip() or (body.vat_number or "").strip())
 
 
@@ -1166,7 +1455,9 @@ def _build_user_from_register(body: UserCreate) -> dict:
         "address": (body.address or "").strip(),
         "city": (body.city or "").strip(),
         "postal_code": (body.postal_code or "").strip(),
+        "country": (body.country or "").strip(),
         "language": normalize_language(body.language),
+        "source": "samphone.eu",
     }
     if has_business:
         user["accountType"] = "b2b"
@@ -1213,6 +1504,19 @@ def is_admin_email(email: str | None) -> bool:
     return (email or "").strip().lower() in ADMIN_EMAILS
 
 
+async def _admin_password_matches(email: str, password: str) -> bool:
+    """ADMIN_PASSWORD env, or bcrypt hash on the seeded admin row."""
+    pwd = (password or "").strip()
+    if not pwd:
+        return False
+    if ADMIN_PASSWORD and pwd == ADMIN_PASSWORD:
+        return True
+    user = await data_store.find_user(email.strip().lower(), db)
+    if user and user.get("hashed_password"):
+        return verify_password(pwd, user["hashed_password"])
+    return False
+
+
 def _elevate_clerk_admin(user: dict) -> dict:
     """Elevate the allowlisted admin inbox to a full admin account."""
     if not is_admin_email(user.get("email")):
@@ -1227,17 +1531,96 @@ def _elevate_clerk_admin(user: dict) -> dict:
     return user
 
 
+@api_router.get("/security/public-config")
+async def security_public_config():
+    """Non-secret client config (reCAPTCHA site key, site-lock flag)."""
+    from recaptcha import enabled as recaptcha_enabled, site_key_public
+
+    lock_on = (os.environ.get("PRIVATE_PREVIEW") or "1").strip().lower() in {"1", "true", "yes"}
+    # Prefer env; frontend also keeps PRIVATE_PREVIEW for UX bootstrapping
+    return {
+        "recaptcha_enabled": recaptcha_enabled(),
+        "recaptcha_site_key": site_key_public() if recaptcha_enabled() else "",
+        "site_lock_enabled": lock_on or True,
+    }
+
+
+@api_router.get("/shipping/dpd-pontos")
+async def list_dpd_pontos(
+    request: Request,
+    address: str = "",
+    postal_code: str = "",
+    city: str = "",
+    country: str = "PT",
+    limit: int = 10,
+    _user=Depends(get_current_user),
+):
+    """Nearby DPD Pickup (Ponto) locations for checkout selection."""
+    rate_limit(request, "dpd_pontos", limit=30, window_sec=60)
+    from integrations.dpd.pickup_points import search_pickup_points
+
+    try:
+        items = await search_pickup_points(
+            address=(address or "").strip(),
+            postal_code=(postal_code or "").strip(),
+            city=(city or "").strip(),
+            country=(country or "PT").strip() or "PT",
+            limit=limit,
+        )
+    except Exception as exc:
+        raise safe_http_error(
+            502, "Could not load DPD Pickup points", exc, log_msg="dpd pontos"
+        ) from exc
+    return {"items": items, "count": len(items)}
+
+
+@api_router.post("/preview/unlock")
+async def preview_unlock(body: PreviewUnlockBody, request: Request):
+    """Server-side white-cover unlock — password never ships in the JS bundle."""
+    from recaptcha import verify_recaptcha
+
+    reject_honeypot(body.website)
+    # Tight limit + lockout: brute-force against the white cover.
+    rate_limit(request, "preview_unlock", limit=8, window_sec=60)
+    ip = client_ip(request)
+    lock_key = f"preview:{ip}"
+    login_lockout.assert_allowed(lock_key)
+    await verify_recaptcha(body.recaptcha_token, request, action="preview_unlock")
+    expected = (os.environ.get("SITE_LOCK_PASSWORD") or "").strip()
+    if not expected:
+        raise HTTPException(status_code=503, detail="Site lock is not configured")
+    import hmac as _hmac
+
+    submitted = (body.password or "").strip()
+    # Length check first — compare_digest requires equal-length inputs.
+    password_ok = (
+        0 < len(submitted) <= 200
+        and len(submitted) == len(expected)
+        and _hmac.compare_digest(submitted, expected)
+    )
+    if not password_ok:
+        login_lockout.record_failure(lock_key)
+        raise HTTPException(status_code=401, detail="Incorrect password")
+    login_lockout.clear(lock_key)
+    return {"ok": True, "unlocked": True}
+
+
 @api_router.post("/auth/register")
 async def register(body: UserCreate, request: Request, background_tasks: BackgroundTasks):
+    from recaptcha import verify_recaptcha
+
     reject_honeypot(body.website)
+    await verify_recaptcha(body.recaptcha_token, request, action="register")
     email = body.email.lower()
     auth_attempt_limit(request, email, bucket="auth_register", per_account=5, per_ip=40)
+    # Uniform reject message — do not distinguish reserved vs already-registered (enumeration).
+    register_reject = "Unable to register with this email"
     if email == ADMIN_EMAIL:
-        raise HTTPException(status_code=400, detail="This email is reserved for admin login")
+        raise HTTPException(status_code=400, detail=register_reject)
     existing = await data_store.find_user(email, db)
     if existing:
         # Never overwrite password for an existing account (account-takeover vector).
-        raise HTTPException(status_code=400, detail="Email already registered")
+        raise HTTPException(status_code=400, detail=register_reject)
 
     user = _build_user_from_register(body)
     await data_store.insert_user(user, db)
@@ -1251,8 +1634,11 @@ async def register(body: UserCreate, request: Request, background_tasks: Backgro
 
 @api_router.post("/auth/login")
 async def login(body: UserLogin, request: Request, background_tasks: BackgroundTasks):
+    from recaptcha import verify_recaptcha
+
     global ADMIN_EMAIL, ADMIN_PASSWORD, ADMIN_EMAILS
     reject_honeypot(body.website)
+    await verify_recaptcha(body.recaptcha_token, request, action="login")
     ADMIN_EMAIL, ADMIN_PASSWORD, ADMIN_EMAILS = _reload_admin_credentials()
     email = body.email.strip().lower()
     from wholesale import match_temporary_clerk_b2c
@@ -1272,18 +1658,30 @@ async def login(body: UserLogin, request: Request, background_tasks: BackgroundT
         login_lockout.assert_allowed(lock_key)
 
     # Single admin inbox — same credentials as /auth/admin-login.
-    if email == ADMIN_EMAIL and ADMIN_PASSWORD:
-        if password != ADMIN_PASSWORD:
+    if email == ADMIN_EMAIL:
+        if not await _admin_password_matches(email, password):
             login_lockout.record_failure(lock_key)
             raise HTTPException(status_code=400, detail="Incorrect email or password")
         login_lockout.clear(lock_key)
-        user = await data_store.seed_admin_user(email, hash_password(ADMIN_PASSWORD), db)
+        from session_security import (
+            AUTH_DB_UNAVAILABLE_DETAIL,
+            raise_if_pending_blocks_login,
+        )
+
+        seed_pwd = ADMIN_PASSWORD or password
+        try:
+            user = await data_store.seed_admin_user(email, hash_password(seed_pwd), db)
+        except Exception as exc:
+            logger.warning("Admin seed on login deferred (DB): %s", exc)
+            raise HTTPException(status_code=503, detail=AUTH_DB_UNAVAILABLE_DETAIL) from exc
         if not user:
-            raise HTTPException(status_code=500, detail="Admin user not available")
+            raise HTTPException(status_code=503, detail=AUTH_DB_UNAVAILABLE_DETAIL)
         user = {**user, "role": "admin", "email": email}
+        raise_if_pending_blocks_login(user)
         background_tasks.add_task(_send_login_email_task, dict(user))
         token = create_token(email)
-        return {"access_token": token, "user": user_public(user)}
+        public = _cache_admin_user(user_public(user))
+        return {"access_token": token, "user": public}
 
     user = await data_store.find_user(email, db)
     authenticated = bool(user and verify_password(password, user["hashed_password"]))
@@ -1296,37 +1694,127 @@ async def login(body: UserLogin, request: Request, background_tasks: BackgroundT
         from wp_auth import authenticate_wp_user, wp_profile_to_app_user
 
         wp_profile = await asyncio.to_thread(authenticate_wp_user, email, password)
-        if not wp_profile:
-            wp_profile = await asyncio.to_thread(authenticate_wp_user, body.email.strip(), password)
         if wp_profile:
+            if (wp_profile.get("email") or "").strip().lower() != email:
+                wp_profile = None
+        if wp_profile:
+            from wp_auth import _wp_account_classification
+
             bcrypt_hash = hash_password(password)
+            account_type, um_status, um_approved = _wp_account_classification(wp_profile)
             if user:
-                updates = {"hashed_password": bcrypt_hash}
+                # Never overwrite app password from WP login (ATO / password-clobber vector).
+                # Wholesale flags come only from PT approval sync below — not from WP login.
+                updates: dict = {"source": "website"}
                 if not (user.get("name") or "").strip():
                     updates["name"] = wp_profile.get("name") or user.get("name") or ""
                 if not (user.get("phone") or "").strip() and wp_profile.get("phone"):
                     updates["phone"] = wp_profile["phone"]
-                if wp_profile.get("is_wholesale_role") and user.get("accountType") != "b2b":
-                    updates["accountType"] = "b2b"
-                    updates["businessName"] = user.get("businessName") or wp_profile.get("businessName") or ""
-                    if not user.get("wholesaleStatus"):
-                        updates["wholesaleStatus"] = "pending"
-                        updates["isWholesale"] = False
-                        became_wholesale_pending = True
-                user = await data_store.update_user(email, updates, db) or {**user, **updates}
+                if wp_profile.get("businessName") and not (user.get("businessName") or "").strip():
+                    updates["businessName"] = wp_profile.get("businessName") or ""
+                if wp_profile.get("vatNumber") and not (user.get("vatNumber") or "").strip():
+                    updates["vatNumber"] = wp_profile.get("vatNumber") or ""
+                if len(updates) > 1:
+                    user = await data_store.update_user(email, updates, db) or {**user, **updates}
             else:
                 user = wp_profile_to_app_user(wp_profile, hashed_password=bcrypt_hash)
-                user["email"] = email or user["email"]
+                user["email"] = email
                 await data_store.insert_user(user, db)
                 user = await data_store.find_user(user["email"], db) or user
                 is_new_signup = True
+                if (user.get("wholesaleStatus") or "").strip().lower() == "pending":
+                    became_wholesale_pending = True
             authenticated = True
 
     if not authenticated or not user:
         login_lockout.record_failure(lock_key)
         raise HTTPException(status_code=400, detail="Incorrect email or password")
 
+    if (user.get("role") or "") != "admin":
+        try:
+            from wp_auth import pt_account_for_email
+
+            pt_account = await asyncio.to_thread(pt_account_for_email, user.get("email") or email)
+        except Exception:
+            logger.warning("Could not read samphone.pt approval during login", exc_info=True)
+            pt_account = None
+        if pt_account:
+            account_type, um_status, um_approved = pt_account
+            current_status = str(user.get("wholesaleStatus") or "").strip().lower() or None
+            eu_approved = current_status == "approved" or bool(user.get("isWholesale"))
+            # Promote PT approved onto EU; never demote an EU admin approval.
+            if eu_approved:
+                pass
+            elif um_approved and um_status == "approved":
+                updates = {
+                    "accountType": account_type or "b2b",
+                    "wholesaleStatus": "approved",
+                    "isWholesale": True,
+                    "source": "website",
+                }
+                user = await data_store.update_user(email, updates, db) or {**user, **updates}
+            elif (
+                (user.get("accountType") or "") != account_type
+                or current_status != (um_status or None)
+                or bool(user.get("isWholesale")) != bool(um_approved)
+            ) and not eu_approved:
+                updates = {
+                    "accountType": account_type,
+                    "wholesaleStatus": um_status or None,
+                    "isWholesale": um_approved,
+                    "source": "website",
+                }
+                user = await data_store.update_user(email, updates, db) or {**user, **updates}
+
     login_lockout.clear(lock_key)
+
+    # Durable session-security recovery: password proven → revoke → clear pending.
+    from session_security import (
+        clear_session_security_pending,
+        is_clerk_sync_pending,
+        is_session_security_pending,
+        set_clerk_sync_pending,
+    )
+
+    if is_session_security_pending(user):
+        try:
+            revoke_user_sessions(email)
+        except HTTPException as exc:
+            if exc.status_code == 503:
+                raise HTTPException(
+                    status_code=403,
+                    detail=(
+                        "Account temporarily locked while session security is recovered. "
+                        "Try again shortly or POST /auth/session-security/recover."
+                    ),
+                ) from exc
+            raise
+        await clear_session_security_pending(email, data_store=data_store, db=db)
+        user = await data_store.find_user(email, db) or user
+
+    if is_clerk_sync_pending(user):
+        try:
+            import requests
+
+            synced = False
+            for row in _clerk_find_users_by_email(email) or []:
+                uid = str(row.get("id") or "").strip()
+                if not uid:
+                    continue
+                resp = requests.patch(
+                    f"https://api.clerk.com/v1/users/{uid}",
+                    headers=_clerk_headers(),
+                    json={"password": password},
+                    timeout=15,
+                )
+                if resp.status_code < 400:
+                    synced = True
+            if synced:
+                await set_clerk_sync_pending(email, data_store=data_store, db=db, pending=False)
+                user = await data_store.find_user(email, db) or user
+        except Exception as exc:
+            logger.debug("Clerk sync on login deferred: %s", exc)
+
     elevated = _elevate_clerk_admin(user)
     if elevated.get("role") != user.get("role") or elevated.get("wholesaleStatus") != user.get("wholesaleStatus"):
         user = await data_store.update_user(
@@ -1376,28 +1864,31 @@ async def admin_login(body: UserLogin, request: Request):
     lock_key = f"admin_login:{email}"
     if not is_admin_email(email):
         login_lockout.assert_allowed(lock_key)
-    if not ADMIN_PASSWORD:
-        raise HTTPException(status_code=503, detail="Admin login is not configured (ADMIN_PASSWORD)")
     if email != ADMIN_EMAIL:
         login_lockout.record_failure(lock_key)
-        raise HTTPException(
-            status_code=400,
-            detail=f"Wrong admin email. Use: {ADMIN_EMAIL}",
-        )
-    if password != ADMIN_PASSWORD:
+        raise HTTPException(status_code=400, detail="Incorrect email or password")
+    if not await _admin_password_matches(email, password):
         login_lockout.record_failure(lock_key)
-        raise HTTPException(status_code=400, detail="Incorrect admin password")
+        raise HTTPException(status_code=400, detail="Incorrect email or password")
     login_lockout.clear(lock_key)
+    from session_security import (
+        AUTH_DB_UNAVAILABLE_DETAIL,
+        raise_if_pending_blocks_login,
+    )
+
     try:
-        user = await data_store.seed_admin_user(email, hash_password(ADMIN_PASSWORD), db)
+        seed_pwd = ADMIN_PASSWORD or password.strip()
+        user = await data_store.seed_admin_user(email, hash_password(seed_pwd), db)
     except Exception as exc:
-        logger.exception("Admin seed failed for %s: %s", email, exc)
-        raise HTTPException(status_code=500, detail="Admin user not available") from exc
+        logger.warning("Admin seed on admin-login deferred (DB): %s", exc)
+        raise HTTPException(status_code=503, detail=AUTH_DB_UNAVAILABLE_DETAIL) from exc
     if not user:
-        raise HTTPException(status_code=500, detail="Admin user not available")
+        raise HTTPException(status_code=503, detail=AUTH_DB_UNAVAILABLE_DETAIL)
     user = {**user, "role": "admin", "email": email}
+    raise_if_pending_blocks_login(user)
     token = create_token(email)
-    return {"access_token": token, "user": user_public(user)}
+    public = _cache_admin_user(user_public(user))
+    return {"access_token": token, "user": public}
 
 
 @api_router.post("/auth/clerk-sync")
@@ -1415,14 +1906,19 @@ async def clerk_sync(body: ClerkSyncBody, request: Request, background_tasks: Ba
 
     # Allowlisted admin inbox — Clerk already verified the email (incl. Google OAuth).
     if is_admin_email(email):
+        from session_security import (
+            AUTH_DB_UNAVAILABLE_DETAIL,
+            raise_if_pending_blocks_login,
+        )
+
         pwd_hash = hash_password(ADMIN_PASSWORD or secrets.token_urlsafe(24))
         try:
             user = await data_store.seed_admin_user(email, pwd_hash, db)
         except Exception as exc:
-            logger.exception("Admin seed via clerk-sync failed for %s: %s", email, exc)
-            raise HTTPException(status_code=500, detail="Admin user not available") from exc
+            logger.warning("Admin seed via clerk-sync deferred for %s: %s", email, exc)
+            raise HTTPException(status_code=503, detail=AUTH_DB_UNAVAILABLE_DETAIL) from exc
         if not user:
-            raise HTTPException(status_code=500, detail="Admin user not available")
+            raise HTTPException(status_code=503, detail=AUTH_DB_UNAVAILABLE_DETAIL)
         user = {
             **user,
             "role": "admin",
@@ -1446,22 +1942,28 @@ async def clerk_sync(body: ClerkSyncBody, request: Request, background_tasks: Ba
             ) or user
         except Exception:
             pass
+        raise_if_pending_blocks_login(user)
         token = create_token(email)
-        return {"access_token": token, "user": user_public(user)}
+        public = _cache_admin_user(user_public(user))
+        return {"access_token": token, "user": public}
 
     meta = clerk.get("unsafe_metadata") or {}
+    if not isinstance(meta, dict):
+        meta = {}
     phone = (body.phone or clerk.get("phone") or meta.get("phone") or "").strip()
-    from wholesale import match_temporary_clerk_b2c
+    from wholesale import is_business_account, match_temporary_clerk_b2c, preserve_business_account_type
 
     guest = match_temporary_clerk_b2c(email=email, phone=phone) or match_temporary_clerk_b2c(
         email=str(body.email or "").strip().lower(),
         phone=phone,
     )
+    existing = await data_store.find_user(email, db)
     if guest:
         login_lockout.clear(f"login:{email}")
         if guest.get("email"):
             login_lockout.clear(f"login:{guest['email']}")
             email = str(guest["email"]).strip().lower()
+            existing = await data_store.find_user(email, db) or existing
         if guest.get("phone"):
             phone = str(guest["phone"])
         account_type = "b2c"
@@ -1476,8 +1978,15 @@ async def clerk_sync(body: ClerkSyncBody, request: Request, background_tasks: Ba
             or email.split("@")[0]
         )
     else:
-        account_type = (body.account_type or meta.get("accountType") or "b2c")
-        account_type = str(account_type).strip().lower()
+        raw_type = (
+            body.account_type
+            or meta.get("accountType")
+            or meta.get("account_type")
+            or ""
+        )
+        account_type = str(raw_type).strip().lower()
+        if account_type not in {"b2b", "b2c"}:
+            account_type = ""
         business_name = (body.business_name or meta.get("businessName") or "").strip()
         vat_number = (body.vat_number or meta.get("vatNumber") or "").strip()
         business_type = (body.business_type or meta.get("businessType") or "").strip()
@@ -1487,9 +1996,17 @@ async def clerk_sync(body: ClerkSyncBody, request: Request, background_tasks: Ba
             or clerk.get("name")
             or email.split("@")[0]
         )
-        has_business = account_type == "b2b" or bool(business_name or vat_number)
+        # Existing B2B / pending dealers must never be rewritten as personal B2C.
+        if existing and is_business_account(existing):
+            account_type = "b2b"
+        elif account_type != "b2c" and (
+            account_type == "b2b" or business_name or vat_number
+        ):
+            account_type = "b2b"
+        elif not account_type:
+            account_type = "b2c"
+        has_business = account_type == "b2b" or bool(business_name or (vat_number and account_type != "b2c"))
 
-    existing = await data_store.find_user(email, db)
     send_pending = False
     is_new_signup = False
     if existing:
@@ -1503,6 +2020,8 @@ async def clerk_sync(body: ClerkSyncBody, request: Request, background_tasks: Ba
             updates["city"] = body.city.strip()
         if (body.postal_code or "").strip():
             updates["postal_code"] = body.postal_code.strip()
+        if (body.country or "").strip():
+            updates["country"] = body.country.strip()
         if has_business:
             status = (existing.get("wholesaleStatus") or "").strip().lower()
             updates["accountType"] = "b2b"
@@ -1525,6 +2044,14 @@ async def clerk_sync(body: ClerkSyncBody, request: Request, background_tasks: Ba
                     "businessType": "",
                 }
             )
+        elif is_business_account(existing):
+            # Repair wrongly stored B2C rows that still sit in the wholesale queue.
+            updates["accountType"] = preserve_business_account_type(existing, "b2b")
+            if not (existing.get("wholesaleStatus") or "").strip():
+                updates["wholesaleStatus"] = "pending"
+                updates["isWholesale"] = False
+        elif vat_number:
+            updates["vatNumber"] = vat_number
         elevated = _elevate_clerk_admin({**existing, **updates})
         if elevated.get("role") == "admin":
             updates.update(
@@ -1549,6 +2076,7 @@ async def clerk_sync(body: ClerkSyncBody, request: Request, background_tasks: Ba
             company_address=(body.company_address or "").strip(),
             business_type=business_type,
             phone=phone,
+            country=(body.country or "").strip(),
         )
         user = _build_user_from_register(fake_body)
         await data_store.insert_user(user, db)
@@ -1570,88 +2098,26 @@ async def clerk_sync(body: ClerkSyncBody, request: Request, background_tasks: Ba
         if _clerk_login_email_due(clerk.get("sid") or "", email):
             background_tasks.add_task(_send_login_email_task, dict(user))
 
+    from session_security import raise_if_pending_blocks_login
+
+    raise_if_pending_blocks_login(user)
     token = create_token(user["email"])
     return {"access_token": token, "user": user_public(user)}
 
 
 @api_router.get("/auth/clerk-email-status")
-async def clerk_email_status(email: str):
-    """
-    Check whether an email already has a real Clerk User on this Development instance.
-    Incomplete client signups can block create-account even when Users is empty — this tells them apart.
-    """
-    email = (email or "").strip().lower()
-    if not email or "@" not in email:
-        raise HTTPException(status_code=400, detail="Valid email required")
-    try:
-        users = _clerk_find_users_by_email(email)
-    except HTTPException:
-        raise
-    except Exception as exc:
-        raise safe_http_error(503, "Authentication service unavailable", exc, log_msg="Clerk email status") from exc
-    return {
-        "email": email,
-        "exists": len(users) > 0,
-        "instance": _clerk_issuer(),
-        "user_count": len(users),
-    }
+async def clerk_email_status(request: Request, email: str = ""):
+    """Disabled: previously allowed unauthenticated Clerk email enumeration."""
+    rate_limit(request, "auth_clerk_email_status", limit=10, window_sec=60)
+    raise HTTPException(status_code=404, detail="Not found")
 
 
 @api_router.post("/auth/clerk-bootstrap")
-async def clerk_bootstrap(body: ClerkBootstrapBody):
-    """
-    Create a Clerk user via Backend API when frontend signup reports email taken
-    but no User exists (stuck incomplete SignUp reservation).
-    Client should then sign in with the same password.
-    """
-    import requests
-
-    email = str(body.email).strip().lower()
-    password = (body.password or "").strip()
-    if email == ADMIN_EMAIL:
-        raise HTTPException(status_code=400, detail="This email is reserved for admin login")
-    if len(password) < 8:
-        raise HTTPException(status_code=400, detail="Password must be at least 8 characters")
-
-    existing = _clerk_find_users_by_email(email)
-    if existing:
-        return {"created": False, "exists": True, "email": email}
-
-    display = (body.name or "").strip() or email.split("@")[0]
-    parts = display.split(None, 1)
-    first = parts[0][:50] if parts else "User"
-    last = parts[1][:50] if len(parts) > 1 else ""
-    payload = {
-        "email_address": [email],
-        "password": password,
-        "first_name": first,
-        "last_name": last,
-        "skip_password_checks": False,
-        "skip_password_requirement": False,
-    }
-    if isinstance(body.unsafe_metadata, dict) and body.unsafe_metadata:
-        payload["unsafe_metadata"] = body.unsafe_metadata
-
-    resp = requests.post(
-        "https://api.clerk.com/v1/users",
-        headers=_clerk_headers(),
-        json=payload,
-        timeout=20,
-    )
-    if resp.status_code >= 400:
-        detail = resp.text[:400]
-        try:
-            detail = resp.json()
-        except Exception:
-            pass
-        raise HTTPException(status_code=400, detail=detail)
-    data = resp.json()
-    return {
-        "created": True,
-        "exists": False,
-        "email": email,
-        "clerk_id": data.get("id"),
-    }
+async def clerk_bootstrap(request: Request, body: ClerkBootstrapBody):
+    """Disabled: unauthenticated Clerk user creation enabled account takeover (VULN-001)."""
+    rate_limit(request, "auth_clerk_bootstrap", limit=5, window_sec=60)
+    log_security_event("clerk_bootstrap_blocked", path="/auth/clerk-bootstrap")
+    raise HTTPException(status_code=404, detail="Not found")
 
 
 @api_router.get("/auth/me")
@@ -1681,13 +2147,21 @@ async def export_account(current=Depends(get_current_user)):
 
 @api_router.delete("/auth/account")
 async def delete_account(current=Depends(get_current_user)):
-    """Real account delete: anonymise user, drop Clerk + push tokens, keep orders."""
+    """Real account delete: anonymise user, drop Clerk + push tokens, keep orders.
+
+    Revoke sessions **before** mutating the account. If Redis revocation fails,
+    the account is left intact and the client can retry. If revocation succeeds
+    but a later step fails, old JWTs stay dead (fail-secure for session theft).
+    """
     if (current.get("role") or "") == "admin":
         raise HTTPException(status_code=403, detail="Admin accounts cannot be deleted this way")
     email = (current.get("email") or "").strip().lower()
     user_id = current.get("id")
     if not email or not user_id:
         raise HTTPException(status_code=400, detail="Account is incomplete")
+
+    # Fail before mutation when session kill cannot be persisted.
+    revoke_user_sessions(email)
 
     clerk_deleted = 0
     try:
@@ -1705,7 +2179,35 @@ async def delete_account(current=Depends(get_current_user)):
     if not anonymized:
         raise HTTPException(status_code=404, detail="User not found")
     _admin_user_cache.pop(email, None)
+    log_security_event("account_deleted", email_domain=(email.split("@")[-1] if "@" in email else ""))
     return {"ok": True, "deleted": True, "clerk_deleted": clerk_deleted}
+
+
+@api_router.post("/auth/logout")
+async def logout(creds: Optional[HTTPAuthorizationCredentials] = Depends(security)):
+    """Invalidate the current app JWT (secure logout / session kill)."""
+    if creds is None:
+        return {"ok": True}
+    try:
+        payload = jwt.decode(
+            creds.credentials,
+            JWT_SECRET,
+            algorithms=[JWT_ALGORITHM],
+            options={"verify_exp": False},
+        )
+    except JWTError:
+        return {"ok": True}
+    jti = str(payload.get("jti") or "").strip()
+    email = str(payload.get("sub") or "").strip().lower()
+    # TTL from JWT exp remaining lifetime (not ACCESS_TOKEN_EXPIRE_MINUTES).
+    ttl = revoke_ttl_seconds_from_claims(payload)
+    if jti:
+        revoke_jti(jti, ttl_sec=ttl)
+    elif email:
+        revoke_user_sessions(email, ttl_sec=ttl)
+    if email:
+        _admin_user_cache.pop(email, None)
+    return {"ok": True}
 
 
 @api_router.patch("/auth/profile")
@@ -1726,6 +2228,8 @@ async def update_profile(
         updates["city"] = body.city.strip()
     if body.postal_code is not None:
         updates["postal_code"] = body.postal_code.strip()
+    if body.country is not None:
+        updates["country"] = body.country.strip()
     if body.business_name is not None:
         updates["businessName"] = body.business_name.strip()
     if body.vat_number is not None:
@@ -1737,18 +2241,19 @@ async def update_profile(
     if body.language is not None:
         updates["language"] = normalize_language(body.language)
 
-    # Promote personal → business when business fields are supplied.
+    # A company name turns a personal account into a business application.
+    # A NIF on a personal account stays personal and keeps retail prices.
     prev_status = (current.get("wholesaleStatus") or "").strip().lower()
     next_business = (updates.get("businessName") if "businessName" in updates else current.get("businessName")) or ""
     next_vat = (updates.get("vatNumber") if "vatNumber" in updates else current.get("vatNumber")) or ""
     became_pending = False
-    if (next_business or next_vat) and current.get("accountType") != "b2b":
+    if str(next_business).strip() and current.get("accountType") != "b2b":
         updates["accountType"] = "b2b"
         if current.get("wholesaleStatus") not in {"approved", "suspended"}:
             updates["wholesaleStatus"] = "pending"
             updates["isWholesale"] = False
             became_pending = prev_status != "pending"
-    elif (next_business or next_vat) and current.get("accountType") == "b2b":
+    elif (str(next_business).strip() or next_vat) and current.get("accountType") == "b2b":
         if current.get("wholesaleStatus") not in {"approved", "suspended"} and prev_status != "pending":
             updates["wholesaleStatus"] = "pending"
             updates["isWholesale"] = False
@@ -2025,21 +2530,33 @@ async def list_products(
     started = time.perf_counter()
     if q:
         rate_limit(request, "products_search", limit=60, window_sec=60)
-    logger.info(
-        "Request received GET /products limit=%s offset=%s q=%r brand=%r category=%r group=%r leaf=%r min=%s max=%s",
-        limit,
-        offset,
-        q,
-        brand,
-        category,
-        category_group,
-        leaf_category,
-        min_price,
-        max_price,
-    )
+    # Phase-1 Redis: public list pages only (never free-text search).
+    redis_list_parts = None
+    if not q and redis_cache.public_price_bucket(viewer) == "public":
+        redis_list_parts = redis_cache.products_list_key_parts(
+            limit=limit,
+            offset=offset,
+            q="",
+            category=category or "",
+            brand=brand or "",
+            subcategory=subcategory or "",
+            model=model or "",
+            model_wc_id=model_wc_id or "",
+            leaf_category=leaf_category or "",
+            category_group=category_group or "",
+            best_seller=best_seller,
+            new_arrival=new_arrival,
+            min_price=min_price,
+            max_price=max_price,
+            sort=sort or "date_desc",
+        )
+        cached_page, redis_status = await redis_cache.get_json("products", *redis_list_parts)
+        if cached_page is not None:
+            headers = redis_cache.cache_headers(redis_status)
+            headers["X-Catalog-Cache"] = "redis"
+            return JSONResponse(content=cached_page, headers=headers)
     if _woo_catalog_enabled():
         woo = get_woo_db()
-        route_started = time.perf_counter()
         try:
             result = await asyncio.to_thread(
                 woo.filter_products,
@@ -2067,33 +2584,44 @@ async def list_products(
                 raise
         else:
             globals()["_CATALOG_MYSQL_LIVE"] = True
-            logger.info(
-                "WooCommerce filter finished in %sms",
-                int((time.perf_counter() - route_started) * 1000),
-            )
             from catalog_pagination import ensure_product_page
 
-            ser_started = time.perf_counter()
             page = ensure_product_page(
                 result,
                 limit=limit,
                 offset=offset,
                 model_query=model_wc_id is not None or bool(model),
             )
-            logger.info(
-                "Serialization done in %sms items=%s total=%s has_more=%s total_request_ms=%s",
-                int((time.perf_counter() - ser_started) * 1000),
-                len(page.get("items") or []),
-                page.get("total"),
-                page.get("has_more"),
-                int((time.perf_counter() - started) * 1000),
-            )
+            total_ms = int((time.perf_counter() - started) * 1000)
+            if total_ms >= 800:
+                logger.warning(
+                    "Slow GET /products %sms items=%s total=%s q=%r brand=%r group=%r",
+                    total_ms,
+                    len(page.get("items") or []),
+                    page.get("total"),
+                    q,
+                    brand,
+                    category_group,
+                )
             accept = (request.headers.get("accept") or "").lower()
             if "text/html" in accept and "application/json" not in accept:
                 from catalog_html import render_products_page
 
                 return HTMLResponse(render_products_page(page))
-            return page
+            # Public catalog pages (Cards/Tools/home) — allow short browser/CDN cache.
+            # Vary on Authorization so a guest response is not reused for an admin.
+            headers = {"Vary": "Authorization"}
+            if not viewer and not q:
+                headers["Cache-Control"] = "public, max-age=60, stale-while-revalidate=120"
+                headers["X-Catalog-Cache"] = "list"
+            else:
+                headers["Cache-Control"] = "private, no-store"
+            if redis_list_parts is not None:
+                await redis_cache.set_json(
+                    "products", page, redis_cache.TTL_PRODUCT_LIST, *redis_list_parts
+                )
+                headers["X-Redis-Cache"] = "MISS"
+            return JSONResponse(content=page, headers=headers)
     if USE_MEMORY:
         return memory_store.filter_products_page(
             q=q,
@@ -2175,10 +2703,22 @@ async def list_products(
 
 
 @api_router.get("/brands/{brand}/models")
-async def list_brand_models(brand: str):
-    if _woo_catalog_enabled():
-        return await asyncio.to_thread(get_woo_db().brand_models, brand)
-    return memory_store.brand_models(brand)
+async def list_brand_models(brand: str, _viewer=Depends(get_optional_user)):
+    brand_key = (brand or "").strip().lower()
+
+    async def _load():
+        if _woo_catalog_enabled():
+            return await asyncio.to_thread(get_woo_db().brand_models, brand)
+        return memory_store.brand_models(brand)
+
+    payload, redis_status = await redis_cache.get_or_set_public(
+        _viewer,
+        "brand-models",
+        redis_cache.TTL_BRAND_MODELS,
+        ("public", brand_key),
+        _load,
+    )
+    return JSONResponse(content=payload, headers=redis_cache.cache_headers(redis_status))
 
 
 @api_router.get("/products-search")
@@ -2221,93 +2761,105 @@ async def search_products(
 
 @api_router.get("/products/{product_id}")
 async def get_product(product_id: str, viewer=Depends(get_optional_user)):
-    if _woo_catalog_enabled():
-        woo = get_woo_db()
+    async def _load():
+        if _woo_catalog_enabled():
+            woo = get_woo_db()
 
-        def _load():
+            def _fetch():
+                try:
+                    return woo.get_product_by_uuid(product_id, enrich=True, user=viewer)
+                except TypeError:
+                    doc = woo.get_product_by_uuid(product_id, enrich=True)
+                    return sanitize_product(doc, viewer) if doc else None
+
             try:
-                return woo.get_product_by_uuid(product_id, enrich=True, user=viewer)
-            except TypeError:
-                doc = woo.get_product_by_uuid(product_id, enrich=True)
-                return sanitize_product(doc, viewer) if doc else None
+                doc = await asyncio.to_thread(_fetch)
+            except Exception as exc:
+                if _is_catalog_connectivity_error(exc):
+                    _enable_memory_catalog_fallback(str(exc))
+                    doc = memory_store.get_product(product_id, viewer)
+                    if doc:
+                        return doc
+                    raise HTTPException(status_code=404, detail="Product not found") from exc
+                raise
+            if doc:
+                return doc
+            doc = memory_store.get_product(product_id, viewer)
+            if doc:
+                return doc
+            raise HTTPException(status_code=404, detail="Product not found")
+        if USE_MEMORY:
+            doc = memory_store.get_product(product_id, viewer)
+        else:
+            doc = await db.products.find_one({"id": product_id}, {"_id": 0})
+            if doc:
+                from stock import normalize_stock
 
-        try:
-            doc = await asyncio.to_thread(_load)
-        except Exception as exc:
-            if _is_catalog_connectivity_error(exc):
-                _enable_memory_catalog_fallback(str(exc))
-                doc = memory_store.get_product(product_id, viewer)
-                if doc:
-                    return doc
-                raise HTTPException(status_code=404, detail="Product not found") from exc
-            raise
-        if doc:
-            return doc
-        doc = memory_store.get_product(product_id, viewer)
-        if doc:
-            return doc
-        raise HTTPException(status_code=404, detail="Product not found")
-    if USE_MEMORY:
-        doc = memory_store.get_product(product_id, viewer)
-    else:
-        doc = await db.products.find_one({"id": product_id}, {"_id": 0})
-        if doc:
-            from stock import normalize_stock
+                doc = sanitize_product(normalize_stock(dict(doc)), viewer)
+        if not doc:
+            raise HTTPException(status_code=404, detail="Product not found")
+        return doc
 
-            doc = sanitize_product(normalize_stock(dict(doc)), viewer)
-    if not doc:
-        raise HTTPException(status_code=404, detail="Product not found")
-    return doc
+    payload, redis_status = await redis_cache.get_or_set_public(
+        viewer,
+        "product",
+        redis_cache.TTL_PRODUCT_DETAIL,
+        ("public", str(product_id)),
+        _load,
+    )
+    return JSONResponse(content=payload, headers=redis_cache.cache_headers(redis_status))
 
 
 @api_router.get("/categories")
 async def list_categories(_viewer=Depends(get_optional_user)):
-    if _woo_catalog_enabled():
-        woo = get_woo_db()
-        if hasattr(woo, "list_categories"):
-            return {"items": await asyncio.to_thread(woo.list_categories)}
-        raise HTTPException(status_code=501, detail="Categories require catalog MySQL")
-    if USE_MEMORY:
-        return {"items": memory_store.list_categories()}
-    raise HTTPException(status_code=503, detail="Catalog MySQL not configured")
+    async def _load():
+        if _woo_catalog_enabled():
+            woo = get_woo_db()
+            if hasattr(woo, "list_categories"):
+                return {"items": await asyncio.to_thread(woo.list_categories)}
+            raise HTTPException(status_code=501, detail="Categories require catalog MySQL")
+        if USE_MEMORY:
+            return {"items": memory_store.list_categories()}
+        raise HTTPException(status_code=503, detail="Catalog MySQL not configured")
+
+    payload, redis_status = await redis_cache.get_or_set_public(
+        _viewer, "categories", redis_cache.TTL_CATEGORIES, ("public",), _load
+    )
+    return JSONResponse(content=payload, headers=redis_cache.cache_headers(redis_status))
 
 
 @api_router.get("/brands")
 async def list_brands(_viewer=Depends(get_optional_user)):
-    if _woo_catalog_enabled():
-        woo = get_woo_db()
-        if hasattr(woo, "list_brands"):
-            return {"items": await asyncio.to_thread(woo.list_brands)}
-        raise HTTPException(status_code=501, detail="Brands require catalog MySQL")
-    if USE_MEMORY:
-        return {"items": memory_store.list_brands()}
-    raise HTTPException(status_code=503, detail="Catalog MySQL not configured")
+    async def _load():
+        if _woo_catalog_enabled():
+            woo = get_woo_db()
+            if hasattr(woo, "list_brands"):
+                return {"items": await asyncio.to_thread(woo.list_brands)}
+            raise HTTPException(status_code=501, detail="Brands require catalog MySQL")
+        if USE_MEMORY:
+            return {"items": memory_store.list_brands()}
+        raise HTTPException(status_code=503, detail="Catalog MySQL not configured")
+
+    payload, redis_status = await redis_cache.get_or_set_public(
+        _viewer, "brands", redis_cache.TTL_BRANDS, ("public",), _load
+    )
+    return JSONResponse(content=payload, headers=redis_cache.cache_headers(redis_status))
 
 
-@api_router.get("/banners")
-async def list_banners(limit: int = 8, _viewer=Depends(get_optional_user)):
-    """Home header / hero carousel. APK calls this on launch."""
+def _curated_banner_items(limit: int = 8) -> list[dict]:
+    from seed_data import get_banners
+
     lim = max(1, min(int(limit or 8), 12))
-    if _woo_catalog_enabled():
-        woo = get_woo_db()
-        if hasattr(woo, "list_banners"):
-            items = await asyncio.to_thread(woo.list_banners, limit=lim)
-            return JSONResponse(
-                content={"items": items, "banners": items},
-                headers={"Cache-Control": "public, max-age=30, must-revalidate"},
-            )
-    from seed_data import BANNERS
-
-    items = []
-    for i, raw in enumerate(BANNERS[:lim], start=1):
+    items: list[dict] = []
+    for i, raw in enumerate(get_banners()[:lim], start=1):
         url = str(raw or "").strip()
         if not url:
             continue
         items.append(
             {
                 "id": f"seed-{i}",
-                "wc_id": 0,
-                "title": "",
+                "wc_id": i,
+                "title": "SAMPHONE",
                 "image": url,
                 "image_url": url,
                 "src": url,
@@ -2315,58 +2867,238 @@ async def list_banners(limit: int = 8, _viewer=Depends(get_optional_user)):
                 "link": "",
             }
         )
-    return JSONResponse(
-        content={"items": items, "banners": items},
-        headers={"Cache-Control": "public, max-age=30, must-revalidate"},
+    return items
+
+
+@api_router.get("/banners")
+async def list_banners(limit: int = 8, _viewer=Depends(get_optional_user)):
+    """Home header / hero carousel. Website + APK share the same curated slides."""
+    lim = max(1, min(int(limit or 8), 12))
+
+    async def _load():
+        if _woo_catalog_enabled():
+            woo = get_woo_db()
+            if hasattr(woo, "list_banners"):
+                items = await asyncio.to_thread(woo.list_banners, limit=lim)
+                if items:
+                    return {"items": items, "banners": items}
+        items = _curated_banner_items(lim)
+        return {"items": items, "banners": items}
+
+    payload, redis_status = await redis_cache.get_or_set_public(
+        _viewer, "banners", redis_cache.TTL_BANNERS, ("public", str(lim)), _load
     )
+    headers = redis_cache.cache_headers(redis_status)
+    headers["Cache-Control"] = "public, max-age=30, must-revalidate"
+    return JSONResponse(content=payload, headers=headers)
+
+
+@api_router.post("/admin/banners/publish")
+async def admin_publish_banners(_admin=Depends(get_current_admin)):
+    """Optionally push curated banners to samphone.pt (no-op unless SAMPHONE_PUSH_TO_PT=1)."""
+    from live_mysql import push_home_banners_to_site
+    from platform_sync import push_to_pt_enabled
+    from seed_data import BANNERS
+
+    urls = [str(u).strip() for u in BANNERS if str(u).strip()]
+    if not push_to_pt_enabled():
+        return {
+            "ok": True,
+            "skipped": True,
+            "reason": "SAMPHONE_PUSH_TO_PT off — banners stay on samphone.eu only",
+            "items": _curated_banner_items(len(urls)),
+        }
+    result = await asyncio.to_thread(push_home_banners_to_site, urls)
+    if not result.get("ok"):
+        raise HTTPException(status_code=502, detail=str(result.get("error") or result.get("reason") or "banner publish failed"))
+    try:
+        await redis_cache.bump_catalog_generation()
+    except Exception:
+        pass
+    return {"ok": True, **result, "items": _curated_banner_items(len(urls))}
 
 
 @api_router.get("/featured")
 async def featured_products(limit: int = 50, viewer=Depends(get_optional_user)):
-    if _woo_catalog_enabled():
-        woo = get_woo_db()
-        if hasattr(woo, "featured_products"):
-            return await asyncio.to_thread(woo.featured_products, limit=limit, user=viewer)
-        return await asyncio.to_thread(woo.filter_products, best_seller=True, limit=limit, offset=0, user=viewer)
-    if USE_MEMORY:
-        return memory_store.filter_products_page(best_seller=True, limit=limit, offset=0, user=viewer)
-    page = await _mongo_products_page({"best_seller": True}, limit=limit, offset=0, viewer=viewer)
-    if page and page.get("items"):
-        return page
-    page = await _mongo_products_page({}, limit=limit, offset=0, viewer=viewer)
-    if page:
-        return page
-    raise HTTPException(status_code=503, detail="Catalog MySQL not configured")
+    lim = max(1, min(int(limit or 50), 100))
+
+    async def _load():
+        if _woo_catalog_enabled():
+            woo = get_woo_db()
+            if hasattr(woo, "featured_products"):
+                return await asyncio.to_thread(woo.featured_products, limit=lim, user=viewer)
+            return await asyncio.to_thread(woo.filter_products, best_seller=True, limit=lim, offset=0, user=viewer)
+        if USE_MEMORY:
+            return memory_store.filter_products_page(best_seller=True, limit=lim, offset=0, user=viewer)
+        page = await _mongo_products_page({"best_seller": True}, limit=lim, offset=0, viewer=viewer)
+        if page and page.get("items"):
+            return page
+        page = await _mongo_products_page({}, limit=lim, offset=0, viewer=viewer)
+        if page:
+            return page
+        raise HTTPException(status_code=503, detail="Catalog MySQL not configured")
+
+    payload, redis_status = await redis_cache.get_or_set_public(
+        viewer, "featured", redis_cache.TTL_FEATURED, ("public", str(lim)), _load
+    )
+    return JSONResponse(content=payload, headers=redis_cache.cache_headers(redis_status))
+
+_new_arrivals_cache: dict[str, tuple[float, dict]] = {}
+_NEW_ARRIVALS_TTL_SEC = 120.0
 
 
 @api_router.get("/new-arrivals")
 async def new_arrivals(limit: int = 100, viewer=Depends(get_optional_user)):
+    """Admin-curated New Arrivals only — never auto-fill from newest catalog updates."""
     cap = max(1, min(int(limit or 100), 200))
-    if _woo_catalog_enabled():
-        woo = get_woo_db()
-        if hasattr(woo, "new_arrivals"):
-            return await asyncio.to_thread(woo.new_arrivals, limit=cap, user=viewer)
-        return await asyncio.to_thread(woo.filter_products, sort="date_desc", limit=cap, offset=0, user=viewer)
-    if USE_MEMORY:
-        return memory_store.filter_products_page(limit=cap, offset=0, user=viewer)
-    page = await _mongo_products_page({}, limit=cap, offset=0, viewer=viewer)
-    if page and page.get("items"):
-        return page
-    page = await _mongo_products_page({}, limit=cap, offset=0, viewer=viewer)
-    if page:
-        return page
-    raise HTTPException(status_code=503, detail="Catalog MySQL not configured")
+    bucket = _home_rails_cache_bucket(viewer)
+    cache_key = f"{cap}:{bucket}"
+    now = time.time()
+
+    async def _load_new_arrivals():
+        mem = _new_arrivals_cache.get(cache_key)
+        if mem and now - mem[0] < _NEW_ARRIVALS_TTL_SEC:
+            return mem[1]
+        if _woo_catalog_enabled():
+            woo = get_woo_db()
+            if hasattr(woo, "new_arrivals"):
+                payload = await asyncio.to_thread(woo.new_arrivals, limit=cap, user=viewer)
+            else:
+                payload = {"items": [], "total": 0, "limit": cap, "offset": 0, "has_more": False}
+        else:
+            payload = {"items": [], "total": 0, "limit": cap, "offset": 0, "has_more": False}
+        _new_arrivals_cache[cache_key] = (time.time(), payload)
+        if len(_new_arrivals_cache) > 24:
+            oldest = min(_new_arrivals_cache.items(), key=lambda kv: kv[1][0])[0]
+            _new_arrivals_cache.pop(oldest, None)
+        return payload
+
+    if bucket == "public":
+        payload, redis_status = await redis_cache.get_or_set_public(
+            viewer,
+            "new-arrivals",
+            redis_cache.TTL_NEW_ARRIVALS,
+            ("public", str(cap)),
+            _load_new_arrivals,
+        )
+        headers = redis_cache.cache_headers(redis_status)
+        return JSONResponse(content=payload, headers=headers)
+
+    payload = await _load_new_arrivals()
+    headers = {
+        "Vary": "Authorization",
+        "Cache-Control": "private, no-cache",
+    }
+    return JSONResponse(content=payload, headers=headers)
 
 
 _home_rails_cache: dict[str, tuple[float, dict]] = {}
+_home_rails_refreshing: set[str] = set()
+_HOME_RAILS_DISK = ROOT_DIR / ".cache" / "home-rails-public.json"
+_HOME_RAILS_FRESH_SEC = 180.0
+_HOME_RAILS_STALE_SEC = 86400.0
+
+
+def _read_public_home_rails_disk() -> Optional[dict]:
+    try:
+        data = json.loads(_HOME_RAILS_DISK.read_text(encoding="utf-8"))
+    except Exception:
+        return None
+    if not isinstance(data, dict) or not isinstance(data.get("sections"), list):
+        return None
+    return data
+
+
+def _write_public_home_rails_disk(payload: dict) -> None:
+    try:
+        _HOME_RAILS_DISK.parent.mkdir(parents=True, exist_ok=True)
+        tmp = _HOME_RAILS_DISK.with_suffix(".json.tmp")
+        tmp.write_text(json.dumps(payload, ensure_ascii=False), encoding="utf-8")
+        tmp.replace(_HOME_RAILS_DISK)
+    except Exception:
+        logger.warning("Could not persist home rails cache", exc_info=True)
+
+
+def _remember_home_rails(cache_key: str, payload: dict) -> None:
+    _home_rails_cache[cache_key] = (time.time(), payload)
+    if cache_key == "woo:all:18:public":
+        _write_public_home_rails_disk(payload)
+        now = time.time()
+        for part_key in ("priority", "sections"):
+            _home_rails_cache[f"woo:{part_key}:18:public"] = (now, payload)
+
+
+def _schedule_home_rails_refresh(cache_key: str, part_key: str, lim: int, viewer: Optional[dict]) -> None:
+    if cache_key in _home_rails_refreshing:
+        return
+    _home_rails_refreshing.add(cache_key)
+
+    async def _refresh() -> None:
+        try:
+            if not _woo_catalog_enabled():
+                return
+            payload = await asyncio.to_thread(
+                get_woo_db().home_rails, part=part_key, limit=lim, user=viewer
+            )
+            _remember_home_rails(cache_key, payload)
+        except Exception:
+            logger.warning("Home rails refresh failed", exc_info=True)
+        finally:
+            _home_rails_refreshing.discard(cache_key)
+
+    asyncio.create_task(_refresh())
+
+
+def _seed_public_home_rails_from_disk() -> None:
+    payload = _read_public_home_rails_disk()
+    if not payload:
+        return
+    # Age 0 forces a background refresh while the saved rails still render immediately.
+    # Old enough to refresh in the background, still inside the serve window.
+    _home_rails_cache.setdefault(
+        "woo:all:18:public",
+        (time.time() - _HOME_RAILS_FRESH_SEC - 1, payload),
+    )
+
+
+def _clear_home_rails_cache() -> None:
+    """Drop Home rails + catalog list caches after an admin price or catalog edit.
+
+    Also drop new-arrivals cache so admin flags show up quickly. The disk
+    snapshot is removed too. Otherwise the next guest request seeds the old
+    B2B/public price and keeps showing it until a later refresh.
+    """
+    _new_arrivals_cache.clear()
+    _home_rails_cache.clear()
+    try:
+        _HOME_RAILS_DISK.unlink(missing_ok=True)
+    except Exception:
+        logger.warning("Could not drop home rails disk cache", exc_info=True)
+    try:
+        if _woo_catalog_enabled():
+            woo = get_woo_db()
+            if hasattr(woo, "clear_list_cache"):
+                woo.clear_list_cache()
+    except Exception:
+        pass
+    try:
+        redis_cache.bump_catalog_generation_sync()
+    except Exception:
+        logger.warning("Redis catalog invalidation failed", exc_info=True)
 
 
 def _home_rails_cache_bucket(viewer: Optional[dict]) -> str:
     if not viewer:
         return "public"
-    if is_wholesale_approved(viewer) or (viewer.get("role") or "") == "admin":
+    if (viewer.get("role") or "") == "admin":
+        return "admin"
+    if is_wholesale_approved(viewer):
         return "b2b"
-    return "user"
+    # Pending and personal accounts see the same public prices. Rebuilding
+    # rails per user made the homepage and product pages wait several seconds.
+    if viewer.get("_active_discounts"):
+        return f"user:{viewer.get('id') or 'x'}"
+    return "public"
 
 
 @api_router.api_route("/home-rails", methods=["GET", "HEAD"])
@@ -2377,21 +3109,63 @@ async def home_rails(
     viewer=Depends(get_optional_user),
 ):
     """Cached Home rails — one response instead of 7 /products calls."""
+    part_key = (part or "all").strip().lower()
+    if part_key not in {"all", "priority", "sections"}:
+        part_key = "all"
+    lim = max(1, min(int(limit or 8), 24))
+    bucket = _home_rails_cache_bucket(viewer)
+    cache_key = f"{'mem' if not _woo_catalog_enabled() else 'woo'}:{part_key}:{lim}:{bucket}"
+    now = time.time()
+    redis_status = "skip"
+
+    # Shared Redis layer across workers (public guest prices only).
+    if bucket == "public":
+        redis_payload, redis_status = await redis_cache.get_json(
+            "home-rails", "public", part_key, str(lim)
+        )
+        if redis_payload is not None:
+            _remember_home_rails(cache_key, redis_payload)
+            headers = {
+                "Cache-Control": "public, max-age=0, must-revalidate",
+                "Vary": "Authorization",
+                "X-Home-Rails-Cache": "REDIS",
+                "X-Redis-Cache": "HIT",
+            }
+            return JSONResponse(content=redis_payload, headers=headers)
+
+    if bucket == "public" and cache_key not in _home_rails_cache:
+        _seed_public_home_rails_from_disk()
+    cached = _home_rails_cache.get(cache_key)
+    if cached:
+        age = now - cached[0]
+        if age >= _HOME_RAILS_FRESH_SEC:
+            _schedule_home_rails_refresh(cache_key, part_key, lim, None if bucket == "public" else viewer)
+        if bucket == "public" and age < _HOME_RAILS_FRESH_SEC:
+            await redis_cache.set_json(
+                "home-rails", cached[1], redis_cache.TTL_HOME_RAILS, "public", part_key, str(lim)
+            )
+        headers = {
+            "Cache-Control": "private, no-cache" if bucket != "public" else "public, max-age=0, must-revalidate",
+            "Vary": "Authorization",
+            "X-Home-Rails-Cache": "HIT" if age < _HOME_RAILS_FRESH_SEC else "STALE",
+            "X-Redis-Cache": redis_status.upper(),
+        }
+        return JSONResponse(content=cached[1], headers=headers)
+
     if not _woo_catalog_enabled():
         if USE_MEMORY:
-            payload = memory_store.home_rails(part=part, limit=limit, user=viewer)
-            return JSONResponse(content=payload, headers={"Cache-Control": "public, max-age=30"})
-        part_key = (part or "all").strip().lower()
-        if part_key not in {"all", "priority", "sections"}:
-            part_key = "all"
-        lim = max(1, min(int(limit or 8), 24))
-        best = await _mongo_products_page({"best_seller": True}, limit=lim, offset=0, viewer=viewer)
-        if not best or not best.get("items"):
-            best = await _mongo_products_page({}, limit=lim, offset=0, viewer=viewer)
-        fresh = await _mongo_products_page({"new_arrival": True}, limit=lim, offset=0, viewer=viewer)
-        best_items = (best or {}).get("items") or []
-        fresh_items = (fresh or {}).get("items") or best_items
-        if best_items or fresh_items:
+            payload = await asyncio.to_thread(
+                memory_store.home_rails, part=part_key, limit=lim, user=viewer
+            )
+        else:
+            best = await _mongo_products_page({"best_seller": True}, limit=lim, offset=0, viewer=viewer)
+            if not best or not best.get("items"):
+                best = await _mongo_products_page({}, limit=lim, offset=0, viewer=viewer)
+            fresh = await _mongo_products_page({"new_arrival": True}, limit=lim, offset=0, viewer=viewer)
+            best_items = (best or {}).get("items") or []
+            fresh_items = (fresh or {}).get("items") or best_items
+            if not (best_items or fresh_items):
+                raise HTTPException(status_code=503, detail="Catalog MySQL not configured")
             payload = {
                 "part": part_key,
                 "limit": lim,
@@ -2399,44 +3173,51 @@ async def home_rails(
                 "fresh": fresh_items if part_key in {"all", "priority"} else [],
                 "sections": [],
             }
-            return JSONResponse(content=payload, headers={"Cache-Control": "public, max-age=30"})
-        raise HTTPException(status_code=503, detail="Catalog MySQL not configured")
-    part_key = (part or "all").strip().lower()
-    if part_key not in {"all", "priority", "sections"}:
-        part_key = "all"
-    lim = max(1, min(int(limit or 8), 24))
-    bucket = _home_rails_cache_bucket(viewer)
-    ttl = 60.0 if bucket != "public" else 180.0
-    cache_key = f"{part_key}:{lim}:{bucket}"
-    now = time.time()
-    cached = _home_rails_cache.get(cache_key)
-    if cached and now - cached[0] < ttl:
-        payload = cached[1]
     else:
         woo = get_woo_db()
         payload = await asyncio.to_thread(woo.home_rails, part=part_key, limit=lim, user=viewer)
-        _home_rails_cache[cache_key] = (now, payload)
-        if len(_home_rails_cache) > 24:
-            stale = sorted(_home_rails_cache.items(), key=lambda kv: kv[1][0])
-            for key, _ in stale[:12]:
-                _home_rails_cache.pop(key, None)
+
+    _remember_home_rails(cache_key, payload)
+    if bucket == "public":
+        await redis_cache.set_json(
+            "home-rails", payload, redis_cache.TTL_HOME_RAILS, "public", part_key, str(lim)
+        )
+    if len(_home_rails_cache) > 24:
+        stale = sorted(_home_rails_cache.items(), key=lambda kv: kv[1][0])
+        for key, _ in stale[:12]:
+            _home_rails_cache.pop(key, None)
     headers = {
-        "Cache-Control": f"{'private' if bucket != 'public' else 'public'}, max-age={int(ttl)}"
+        "Cache-Control": "private, no-cache" if bucket != "public" else "public, max-age=0, must-revalidate",
+        "Vary": "Authorization",
+        "X-Home-Rails-Cache": "MISS",
+        "X-Redis-Cache": "MISS" if bucket == "public" else "SKIP",
     }
     return JSONResponse(content=payload, headers=headers)
 
 
 @api_router.get("/related/{product_id}")
 async def related_products(product_id: str, limit: int = 12, viewer=Depends(get_optional_user)):
-    if _woo_catalog_enabled():
-        woo = get_woo_db()
-        if hasattr(woo, "related_products"):
-            items = await asyncio.to_thread(woo.related_products, product_id, limit=limit, user=viewer)
-            return {"items": items}
-        raise HTTPException(status_code=501, detail="Related products require catalog MySQL")
-    if USE_MEMORY:
-        return {"items": memory_store.related_products(product_id, limit=limit, user=viewer)}
-    raise HTTPException(status_code=503, detail="Catalog MySQL not configured")
+    lim = max(1, min(int(limit or 12), 48))
+
+    async def _load():
+        if _woo_catalog_enabled():
+            woo = get_woo_db()
+            if hasattr(woo, "related_products"):
+                items = await asyncio.to_thread(woo.related_products, product_id, limit=lim, user=viewer)
+                return {"items": items}
+            raise HTTPException(status_code=501, detail="Related products require catalog MySQL")
+        if USE_MEMORY:
+            return {"items": memory_store.related_products(product_id, limit=lim, user=viewer)}
+        raise HTTPException(status_code=503, detail="Catalog MySQL not configured")
+
+    payload, redis_status = await redis_cache.get_or_set_public(
+        viewer,
+        "related",
+        redis_cache.TTL_RELATED,
+        ("public", str(product_id), str(lim)),
+        _load,
+    )
+    return JSONResponse(content=payload, headers=redis_cache.cache_headers(redis_status))
 
 
 class B2CPriceBody(BaseModel):
@@ -2450,6 +3231,7 @@ class B2CMarkupBody(BaseModel):
 
 @api_router.post("/admin/products/{product_id}/b2c-price")
 async def admin_set_b2c_price(product_id: str, body: B2CPriceBody, _admin=Depends(get_current_admin)):
+    """Set EU-app B2C/public price only. samphone.pt (B2B) is updated via B2B/regular_price edits."""
     from repositories.product_repository import get_product_repository
 
     woo = get_woo_db()
@@ -2458,7 +3240,8 @@ async def admin_set_b2c_price(product_id: str, body: B2CPriceBody, _admin=Depend
         raise HTTPException(status_code=404, detail="Product not found")
     repo = get_product_repository()
     await asyncio.to_thread(repo.upsert_b2c_price, int(doc["wc_id"]), body.b2c_price, body.markup)
-    return await asyncio.to_thread(woo.get_product_by_uuid, product_id, True, _admin)
+    _clear_home_rails_cache()
+    return await asyncio.to_thread(woo.get_admin_product, product_id)
 
 
 @api_router.post("/admin/pricing/markup")
@@ -2467,13 +3250,14 @@ async def admin_set_default_markup(body: B2CMarkupBody, _admin=Depends(get_curre
 
     repo = get_product_repository()
     await asyncio.to_thread(repo.set_default_markup, float(body.markup))
+    _clear_home_rails_cache()
     return {"ok": True, "markup": float(body.markup)}
 
 
 @api_router.get("/admin/pricing/public-bands")
 async def admin_public_price_bands(_admin=Depends(get_current_admin)):
     from repositories.product_repository import get_product_repository
-    from wholesale import PUBLIC_PRICE_BANDS
+    from wholesale import PARTS_PUBLIC_PRICE_BANDS, PUBLIC_PRICE_BANDS
 
     repo = get_product_repository()
     try:
@@ -2485,7 +3269,17 @@ async def admin_public_price_bands(_admin=Depends(get_current_admin)):
             {"cost_min": lo, "cost_max": hi, "public_price": pub, "sort_order": i}
             for i, (lo, hi, pub) in enumerate(PUBLIC_PRICE_BANDS)
         ]
-    return {"items": rows, "applies_to": "accessories_public_only"}
+    parts = [
+        {"cost_min": lo, "cost_max": hi, "public_price": pub, "sort_order": i}
+        for i, (lo, hi, pub) in enumerate(PARTS_PUBLIC_PRICE_BANDS)
+    ]
+    return {
+        "items": rows,
+        "parts_items": parts,
+        "applies_to": "guests_and_personal_accounts",
+        "accessories_note": "Accessories, Hoco, glass, covers, repairing tools",
+        "parts_note": "Phone repair parts on brand/model pages",
+    }
 
 
 @api_router.post("/admin/pricing/sync-public-prices")
@@ -2509,26 +3303,27 @@ def _woo_or_503():
 
 
 @api_router.get("/woo/health")
-def woo_health():
+async def woo_health(_admin=Depends(get_current_admin)):
     return get_woo_db().health()
 
 
 @api_router.post("/woo/warm")
-def woo_warm_cache():
+async def woo_warm_cache(_admin=Depends(get_current_admin)):
+    """Admin-only: public warm was a cheap DoS / catalog-load amplifier."""
     woo = _woo_or_503()
     try:
-        return woo.warm_catalog()
+        return await asyncio.to_thread(woo.warm_catalog)
     except Exception as exc:
-        raise HTTPException(status_code=502, detail=str(exc))
+        raise safe_http_error(502, "Catalog warm failed", exc, log_msg="woo warm") from exc
 
 
 @api_router.get("/woo/stats")
-def woo_stats():
+async def woo_stats(_admin=Depends(get_current_admin)):
     woo = _woo_or_503()
     try:
         return woo.stats()
     except Exception as exc:
-        raise HTTPException(status_code=502, detail=str(exc))
+        raise safe_http_error(502, "Catalog stats failed", exc, log_msg="woo stats") from exc
 
 
 @api_router.get("/woo/categories")
@@ -2617,8 +3412,8 @@ def woo_get_product(wc_id: int, viewer=Depends(get_optional_user)):
 
 
 @api_router.post("/stock/purchase")
-async def purchase_stock(body: StockPurchase, request: Request, current=Depends(get_current_user)):
-    """Decrement stock — authenticated only. Prefer /orders which also decrements."""
+async def purchase_stock(body: StockPurchase, request: Request, _admin=Depends(get_current_admin)):
+    """Decrement stock — admin only. Customer checkout uses POST /orders."""
     rate_limit(request, "stock_purchase", limit=10, window_sec=60)
     lines = [i.model_dump() if hasattr(i, "model_dump") else i.dict() for i in body.items]
     if not lines:
@@ -2646,28 +3441,71 @@ async def admin_list_products(
     limit: int = 80,
     offset: int = 0,
     sort: str = "date_desc",
+    in_stock: Optional[bool] = None,
+    new_arrival: Optional[bool] = None,
     _admin=Depends(get_current_admin),
 ):
-    def _list_admin_catalog():
-        if _woo_catalog_enabled():
-            fn = getattr(get_woo_db(), "list_admin_products", None)
-            if callable(fn):
-                try:
-                    return fn(q=q, limit=limit, offset=offset, sort=sort or "date_desc")
-                except TypeError:
-                    return fn(q=q, limit=limit, offset=offset)
-            return get_woo_db().filter_products(
+    """List admin products. Pass in_stock=false for exact Woo out-of-stock rows."""
+
+    def _list_admin_memory():
+        try:
+            return memory_store.list_admin_products(
                 q=q,
                 limit=limit,
                 offset=offset,
                 sort=sort or "date_desc",
-                user={"role": "admin", "accountType": "b2b", "isWholesale": True, "wholesaleStatus": "approved"},
+                in_stock=in_stock,
+                new_arrival=new_arrival,
             )
-        if USE_MEMORY:
+        except TypeError:
+            return memory_store.list_admin_products(q=q, limit=limit, offset=offset)
+
+    def _list_admin_catalog():
+        if _woo_catalog_enabled():
             try:
-                return memory_store.list_admin_products(q=q, limit=limit, offset=offset, sort=sort or "date_desc")
-            except TypeError:
-                return memory_store.list_admin_products(q=q, limit=limit, offset=offset)
+                fn = getattr(get_woo_db(), "list_admin_products", None)
+                if callable(fn):
+                    try:
+                        return fn(
+                            q=q,
+                            limit=limit,
+                            offset=offset,
+                            sort=sort or "date_desc",
+                            in_stock=in_stock,
+                            new_arrival=new_arrival,
+                        )
+                    except TypeError:
+                        try:
+                            return fn(
+                                q=q,
+                                limit=limit,
+                                offset=offset,
+                                sort=sort or "date_desc",
+                                in_stock=in_stock,
+                            )
+                        except TypeError:
+                            return fn(q=q, limit=limit, offset=offset)
+                return get_woo_db().filter_products(
+                    q=q,
+                    limit=limit,
+                    offset=offset,
+                    sort=sort or "date_desc",
+                    in_stock=in_stock,
+                    new_arrival=new_arrival,
+                    user={
+                        "role": "admin",
+                        "accountType": "b2b",
+                        "isWholesale": True,
+                        "wholesaleStatus": "approved",
+                    },
+                )
+            except Exception as exc:
+                if _is_mysql_quota_error(exc) or _is_catalog_connectivity_error(exc):
+                    _enable_memory_catalog_fallback(str(exc))
+                    return _list_admin_memory()
+                raise
+        if USE_MEMORY:
+            return _list_admin_memory()
         raise HTTPException(status_code=501, detail="Admin stock requires WooCommerce or USE_MEMORY=1")
 
     return await asyncio.to_thread(_list_admin_catalog)
@@ -2728,6 +3566,7 @@ async def admin_update_stock(
         if not updated:
             raise HTTPException(status_code=404, detail="Product not found")
         _queue_restock_if_available(background_tasks, product_id, updated)
+        _clear_home_rails_cache()
         return updated
     if body.stock_quantity is None and body.in_stock is None:
         raise HTTPException(status_code=400, detail="No product fields to update")
@@ -2787,6 +3626,10 @@ async def admin_edit_product(
             clear_image=body.clear_image,
             taxonomy_top=body.taxonomy_top,
             taxonomy_sub=body.taxonomy_sub,
+            new_arrival=body.new_arrival,
+            name=body.name,
+            description=body.description,
+            short_description=body.short_description,
         )
     except Exception as exc:
         raise HTTPException(status_code=502, detail=str(exc)) from exc
@@ -2794,7 +3637,43 @@ async def admin_edit_product(
         raise HTTPException(status_code=404, detail="Product not found")
     if body.stock_quantity is not None:
         _queue_restock_if_available(background_tasks, product_id, updated)
+    _clear_home_rails_cache()
     return updated
+
+
+class AdminNewArrivalBody(BaseModel):
+    new_arrival: bool
+
+
+@api_router.put("/admin/products/{product_id}/new-arrival")
+async def admin_set_new_arrival(
+    product_id: str,
+    body: AdminNewArrivalBody,
+    _admin=Depends(get_current_admin),
+):
+    """Toggle admin-curated New Arrivals flag (controls /new + home carousel)."""
+    if not _woo_catalog_enabled():
+        raise HTTPException(status_code=501, detail="Catalog MySQL required")
+    woo = get_woo_db()
+    if not hasattr(woo, "update_product_admin"):
+        raise HTTPException(status_code=501, detail="Catalog service missing update_product_admin")
+    try:
+        updated = await asyncio.to_thread(
+            woo.update_product_admin,
+            product_id,
+            new_arrival=bool(body.new_arrival),
+        )
+    except Exception as exc:
+        raise HTTPException(status_code=502, detail=str(exc)) from exc
+    if not updated:
+        raise HTTPException(status_code=404, detail="Product not found")
+    _clear_home_rails_cache()
+    return {
+        "id": updated.get("id") or product_id,
+        "wc_id": updated.get("wc_id"),
+        "new_arrival": bool(updated.get("new_arrival")),
+        "title": updated.get("title") or updated.get("name") or "",
+    }
 
 
 @api_router.post("/admin/products")
@@ -2848,7 +3727,11 @@ async def admin_upload_product_image(
     file: UploadFile = File(...),
     _admin=Depends(get_current_admin),
 ):
-    """Upload a product image override (served from /uploads/products/)."""
+    """Upload a product image override (served from /uploads/products/).
+
+    Uploads are normalized to a white-background 1080×1080 JPEG to match
+    existing catalogue images.
+    """
     if not _woo_catalog_enabled():
         raise HTTPException(status_code=501, detail="Catalog MySQL required")
     woo = get_woo_db()
@@ -2856,42 +3739,61 @@ async def admin_upload_product_image(
     if not doc or not doc.get("wc_id"):
         raise HTTPException(status_code=404, detail="Product not found")
 
-    content_type = (file.content_type or "").lower()
-    ext = ".jpg"
-    if "png" in content_type:
-        ext = ".png"
-    elif "webp" in content_type:
-        ext = ".webp"
-    elif "gif" in content_type:
-        ext = ".gif"
-    elif "jpeg" in content_type or "jpg" in content_type:
-        ext = ".jpg"
-    else:
-        name = (file.filename or "").lower()
-        if name.endswith(".png"):
-            ext = ".png"
-        elif name.endswith(".webp"):
-            ext = ".webp"
-        elif name.endswith(".gif"):
-            ext = ".gif"
-
     data = await file.read()
-    if not data:
-        raise HTTPException(status_code=400, detail="Empty file")
-    if len(data) > 8 * 1024 * 1024:
-        raise HTTPException(status_code=400, detail="Image too large (max 8MB)")
+    # Reject non-images / polyglots before Pillow processing.
+    assert_safe_image_bytes(data, max_bytes=8 * 1024 * 1024)
+
+    from product_image_process import process_product_upload_safe
+
+    # Admin crop UI uploads finished squares named product-crop-*.jpg — keep framing.
+    fname_hint = (file.filename or "").lower()
+    preserve_crop = "product-crop" in fname_hint or (request.query_params.get("preserve_crop") or "") in {
+        "1",
+        "true",
+        "yes",
+    }
+    processed = await asyncio.to_thread(process_product_upload_safe, data, preserve_crop=preserve_crop)
+    if processed.get("processed"):
+        data = processed["data"]
+        ext = processed["ext"]
+    else:
+        ext = assert_safe_image_bytes(data, max_bytes=8 * 1024 * 1024)
 
     upload_dir = ROOT_DIR / "uploads" / "products"
     upload_dir.mkdir(parents=True, exist_ok=True)
     fname = f"{int(doc['wc_id'])}_{int(time.time())}{ext}"
-    dest = upload_dir / fname
+    dest = (upload_dir / fname).resolve()
+    if not str(dest).startswith(str(upload_dir.resolve())):
+        raise HTTPException(status_code=400, detail="Invalid upload path")
     dest.write_bytes(data)
 
-    base = str(request.base_url).rstrip("/")
-    image_url = f"{base}/uploads/products/{fname}"
-    await asyncio.to_thread(woo.update_product_admin, product_id, image_url=image_url)
-    updated = await asyncio.to_thread(woo.get_product_by_uuid, product_id, True, _admin)
-    return {"ok": True, "image_url": image_url, "product": updated}
+    # Public absolute URL so samphone.pt can sideload the file into Woo media.
+    public_base = (
+        os.environ.get("PUBLIC_SITE_URL")
+        or os.environ.get("SITE_URL")
+        or os.environ.get("WC_SITE_URL")
+        or "https://www.samphone.eu"
+    ).strip().rstrip("/")
+    if "127.0.0.1" in public_base or "localhost" in public_base:
+        public_base = "https://www.samphone.eu"
+    if public_base.startswith("http://"):
+        public_base = "https://" + public_base[len("http://") :]
+    if "://" in public_base and "www.samphone.eu" not in public_base and "samphone.eu" in public_base:
+        public_base = public_base.replace("://samphone.eu", "://www.samphone.eu")
+    image_url = f"{public_base}/uploads/products/{fname}"
+    try:
+        await asyncio.to_thread(woo.update_product_admin, product_id, image_url=image_url)
+    except RuntimeError as exc:
+        raise HTTPException(status_code=502, detail=str(exc)[:300]) from exc
+    updated = await asyncio.to_thread(woo.get_admin_product, product_id)
+    return {
+        "ok": True,
+        "image_url": image_url,
+        "product": updated,
+        "processed": bool(processed.get("processed")),
+        "size": "1080x1080",
+        "pushed_to_pt": True,
+    }
 
 
 @api_router.get("/admin/stats")
@@ -2941,7 +3843,7 @@ async def admin_list_orders(
                 raw_app = await data_store.list_all_orders(limit=fetch_limit, mongo_db=db)
                 for o in raw_app:
                     row = dict(o)
-                    row.setdefault("source", "app")
+                    row["source"] = _normalize_order_channel(row.get("source"), order_id=str(row.get("id") or ""))
                     app_rows.append(row)
             except Exception as exc:
                 logger.warning("Failed to load app orders: %s", exc)
@@ -2954,9 +3856,8 @@ async def admin_list_orders(
             if woo.configured():
                 website_rows = await asyncio.to_thread(woo.list_woocommerce_orders, fetch_limit)
                 for row in website_rows:
-                    # Normalize for the Admin Orders UI filter tabs.
-                    if row.get("source") in {"woocommerce", "wc"}:
-                        row["source"] = "website"
+                    # WooCommerce live shop = samphone.pt
+                    row["source"] = "website"
         except Exception as exc:
             logger.warning("Failed to load website orders: %s", exc)
 
@@ -2980,7 +3881,14 @@ async def admin_list_orders(
         return dt
 
     merged.sort(key=_sort_key, reverse=True)  # newest → oldest
-    items = merged[:fetch_limit]
+    # Safety: never show unfinished WooCommerce checkouts on the real Orders page.
+    draft_statuses = {"checkout_draft", "checkout-draft", "wc-checkout-draft"}
+    items = [
+        o
+        for o in merged
+        if str(o.get("status") or "").strip().lower() not in draft_statuses
+        and str(o.get("wc_status") or "").strip().lower() not in draft_statuses
+    ][:fetch_limit]
     return {
         "items": items,
         "counts": {
@@ -2992,6 +3900,35 @@ async def admin_list_orders(
     }
 
 
+@api_router.get("/admin/checkout-drafts")
+async def admin_list_checkout_drafts(
+    limit: int = 200,
+    _admin=Depends(get_current_admin),
+):
+    """Abandoned / unfinished WooCommerce checkouts — not real paid orders."""
+    fetch_limit = max(1, min(int(limit or 200), 1000))
+    items: list[dict] = []
+    try:
+        woo = get_woo_db()
+        if woo.configured() and hasattr(woo, "list_woocommerce_checkout_drafts"):
+            items = await asyncio.to_thread(woo.list_woocommerce_checkout_drafts, fetch_limit)
+            for row in items:
+                row["source"] = "website"
+                row["kind"] = "checkout_draft"
+                row["status"] = "checkout_draft"
+    except Exception as exc:
+        logger.warning("Failed to load checkout drafts: %s", exc)
+    return {
+        "items": items,
+        "counts": {"checkout_drafts": len(items)},
+        "title": "Abandoned checkouts",
+        "description": (
+            "Customers started checkout on the website but did not finish payment. "
+            "These are not confirmed orders."
+        ),
+    }
+
+
 @api_router.get("/admin/orders/{order_id}")
 async def admin_get_order(order_id: str, _admin=Depends(get_current_admin)):
     raw_id = (order_id or "").strip()
@@ -2999,7 +3936,7 @@ async def admin_get_order(order_id: str, _admin=Depends(get_current_admin)):
         doc = await data_store.get_admin_order(raw_id, db)
         if doc:
             row = dict(doc)
-            row.setdefault("source", "app")
+            row["source"] = _normalize_order_channel(row.get("source"), order_id=str(row.get("id") or raw_id))
             return row
 
     # WooCommerce website orders use ids like wc-50903
@@ -3008,8 +3945,7 @@ async def admin_get_order(order_id: str, _admin=Depends(get_current_admin)):
         if woo.configured():
             wc_doc = await asyncio.to_thread(woo.get_woocommerce_order, raw_id)
             if wc_doc:
-                if wc_doc.get("source") in {"woocommerce", "wc"}:
-                    wc_doc["source"] = "website"
+                wc_doc["source"] = "website"
                 return wc_doc
     except Exception as exc:
         logger.warning("Failed to load website order %s: %s", raw_id, exc)
@@ -3017,23 +3953,286 @@ async def admin_get_order(order_id: str, _admin=Depends(get_current_admin)):
     raise HTTPException(status_code=404, detail="Order not found")
 
 
-@api_router.get("/admin/users")
-async def admin_list_users(_admin=Depends(get_current_admin)):
-    app_users: list[dict] = []
+class AdminOrderEdit(BaseModel):
+    status: Optional[str] = Field(default=None, max_length=64)
+    customer_email: Optional[str] = Field(default=None, max_length=255)
+    customer_name: Optional[str] = Field(default=None, max_length=255)
+    full_name: Optional[str] = Field(default=None, max_length=255)
+    phone: Optional[str] = Field(default=None, max_length=64)
+    address: Optional[str] = Field(default=None, max_length=512)
+    city: Optional[str] = Field(default=None, max_length=128)
+    postal_code: Optional[str] = Field(default=None, max_length=32)
+    country: Optional[str] = Field(default=None, max_length=8)
+    shipping_method: Optional[str] = Field(default=None, max_length=64)
+    shipping_cost: Optional[float] = Field(default=None, ge=0)
+    total: Optional[float] = Field(default=None, ge=0)
+    subtotal: Optional[float] = Field(default=None, ge=0)
+    notes: Optional[str] = Field(default=None, max_length=4000)
+    company_name: Optional[str] = Field(default=None, max_length=255)
+    fatura_number: Optional[str] = Field(default=None, max_length=64)
+    fatura_date: Optional[str] = Field(default=None, max_length=32)
+    items: Optional[list[dict]] = None
+    vat_number: Optional[str] = Field(default=None, max_length=64)
+    payment_method: Optional[str] = Field(default=None, max_length=64)
+    tracking_number: Optional[str] = Field(default=None, max_length=128)
+    carrier: Optional[str] = Field(default=None, max_length=64)
+
+
+def _normalize_admin_order_edit_fields(fields: dict) -> dict:
+    """Keep line items fatura-ready and keep total in sync with lines + shipping."""
+    out = dict(fields)
+    items = out.get("items")
+    if isinstance(items, list):
+        normalized: list[dict] = []
+        goods = 0.0
+        for raw in items:
+            if not isinstance(raw, dict):
+                continue
+            title = str(raw.get("title") or raw.get("name") or "Item").strip() or "Item"
+            try:
+                qty = max(1, int(float(raw.get("quantity") or raw.get("qty") or 1)))
+            except (TypeError, ValueError):
+                qty = 1
+            try:
+                unit = float(raw.get("price") or raw.get("unit_price") or 0)
+            except (TypeError, ValueError):
+                unit = 0.0
+            line_total = round(unit * qty, 2)
+            goods += line_total
+            item_id = raw.get("order_item_id")
+            normalized.append(
+                {
+                    "order_item_id": str(item_id).strip() if item_id not in (None, "") else "",
+                    "title": title,
+                    "name": title,
+                    "quantity": qty,
+                    "qty": qty,
+                    "price": round(unit, 2),
+                    "line_total": line_total,
+                }
+            )
+        out["items"] = normalized
+        out["subtotal"] = round(goods, 2)
+        try:
+            ship = float(out["shipping_cost"]) if out.get("shipping_cost") is not None else 0.0
+        except (TypeError, ValueError):
+            ship = 0.0
+        # Line edits must move the panel total — ignore a stale typed total from the form.
+        out["total"] = round(goods + max(0.0, ship), 2)
+    return out
+
+
+@api_router.put("/admin/orders/{order_id}")
+async def admin_edit_order(
+    order_id: str,
+    body: AdminOrderEdit,
+    _admin=Depends(get_current_admin),
+):
+    """Edit customer / address / status / notes / fatura lines on an app or website order."""
+    raw_id = (order_id or "").strip()
+    if not raw_id:
+        raise HTTPException(status_code=400, detail="Order id is required")
+    fields = _normalize_admin_order_edit_fields(
+        {k: v for k, v in body.model_dump().items() if v is not None}
+    )
+    if not fields:
+        raise HTTPException(status_code=400, detail="No fields to update")
+
+    # App / EU shop orders first.
     if USE_MEMORY or _app_mysql_enabled():
         try:
-            from website_routes import enrich_website_user
+            updated = await data_store.update_admin_order(raw_id, fields, db)
+            if updated:
+                row = dict(updated)
+                row["source"] = _normalize_order_channel(row.get("source"), order_id=str(row.get("id") or raw_id))
+                return row
+        except Exception as exc:
+            logger.warning("Admin edit app order %s failed: %s", raw_id, exc)
 
-            rows = await data_store.list_users(db)
-            app_users = [await enrich_website_user(row, db) for row in rows]
+    # WooCommerce website orders (wc-…).
+    try:
+        woo = get_woo_db()
+        if woo.configured() and hasattr(woo, "update_woocommerce_order"):
+            wc_doc = await asyncio.to_thread(woo.update_woocommerce_order, raw_id, fields)
+            if wc_doc:
+                wc_doc["source"] = "website"
+                return wc_doc
+    except Exception as exc:
+        logger.warning("Admin edit website order %s failed: %s", raw_id, exc)
+        raise HTTPException(status_code=502, detail="Could not update website order") from exc
+
+    raise HTTPException(status_code=404, detail="Order not found")
+
+
+@api_router.delete("/admin/orders/{order_id}")
+async def admin_delete_order(order_id: str, _admin=Depends(get_current_admin)):
+    """Delete an app order, or trash a WooCommerce website order."""
+    raw_id = (order_id or "").strip()
+    if not raw_id:
+        raise HTTPException(status_code=400, detail="Order id is required")
+
+    if USE_MEMORY or _app_mysql_enabled():
+        try:
+            deleted = await data_store.delete_admin_order(raw_id, db)
+            if deleted:
+                return {"ok": True, "id": raw_id, "source": "samphone.eu"}
+        except Exception as exc:
+            logger.warning("Admin delete app order %s failed: %s", raw_id, exc)
+
+    try:
+        woo = get_woo_db()
+        if woo.configured() and hasattr(woo, "delete_woocommerce_order"):
+            trashed = await asyncio.to_thread(woo.delete_woocommerce_order, raw_id)
+            if trashed:
+                return {"ok": True, "id": raw_id, "source": "website", "trashed": True}
+    except Exception as exc:
+        logger.warning("Admin delete website order %s failed: %s", raw_id, exc)
+        raise HTTPException(status_code=502, detail="Could not delete website order") from exc
+
+    raise HTTPException(status_code=404, detail="Order not found")
+
+
+@api_router.post("/admin/orders/{order_id}/return-amount")
+async def admin_return_order_amount(order_id: str, _admin=Depends(get_current_admin)):
+    """Send the captured Stripe payment back. This is the only refund path."""
+    import stripe_service
+
+    raw_id = (order_id or "").strip()
+    if not raw_id:
+        raise HTTPException(status_code=400, detail="Order id is required")
+    if not (USE_MEMORY or _app_mysql_enabled()):
+        raise HTTPException(status_code=501, detail="Order refunds require app storage")
+
+    existing = await data_store.get_admin_order(raw_id, db)
+    if not existing:
+        raise HTTPException(status_code=404, detail="Order not found")
+
+    status = str(existing.get("status") or "").strip().lower()
+    if status == "refunded":
+        return existing
+
+    pi = (
+        existing.get("stripe_payment_intent_id")
+        or existing.get("stripe_checkout_session_id")
+        or ""
+    ).strip()
+    if not pi:
+        raise HTTPException(status_code=400, detail="This order has no Stripe payment to return")
+    if not os.environ.get("STRIPE_SECRET_KEY"):
+        raise HTTPException(status_code=503, detail="Stripe is not configured for refunds")
+
+    try:
+        await asyncio.to_thread(stripe_service.refund_payment_intent, pi)
+    except Exception as exc:
+        msg = str(exc).lower()
+        if "already been refunded" in msg or "already_refunded" in msg:
+            logger.info("Stripe refund already done for order %s: %s", raw_id, exc)
+        else:
+            logger.warning("Stripe refund failed for order %s: %s", raw_id, exc)
+            raise HTTPException(status_code=502, detail="Payment refund failed") from exc
+
+    updated = await data_store.update_order_status_by_id(raw_id, "refunded", db)
+    return updated or {**existing, "status": "refunded"}
+
+
+async def _load_admin_order_doc(order_id: str) -> dict:
+    """Resolve app or WooCommerce order for admin fatura actions."""
+    raw_id = (order_id or "").strip()
+    if not raw_id:
+        raise HTTPException(status_code=400, detail="Order id is required")
+    if USE_MEMORY or _app_mysql_enabled():
+        doc = await data_store.get_admin_order(raw_id, db)
+        if doc:
+            row = dict(doc)
+            row["source"] = _normalize_order_channel(row.get("source"), order_id=str(row.get("id") or raw_id))
+            return row
+    try:
+        woo = get_woo_db()
+        if woo.configured():
+            wc_doc = await asyncio.to_thread(woo.get_woocommerce_order, raw_id)
+            if wc_doc:
+                wc_doc["source"] = "website"
+                return wc_doc
+    except Exception as exc:
+        logger.warning("Failed to load order %s for fatura: %s", raw_id, exc)
+    raise HTTPException(status_code=404, detail="Order not found")
+
+
+@api_router.get("/admin/orders/{order_id}/fatura.pdf")
+async def admin_download_fatura(order_id: str, _admin=Depends(get_current_admin)):
+    """Download provisional Portuguese-style ORIGINAL fatura PDF."""
+    from fastapi.responses import Response
+    from fatura_service import build_fatura_pdf_bytes, fatura_filename
+
+    order = await _load_admin_order_doc(order_id)
+    try:
+        pdf = await asyncio.to_thread(build_fatura_pdf_bytes, order)
+    except Exception as exc:
+        logger.exception("Fatura PDF failed for %s", order_id)
+        raise HTTPException(status_code=500, detail="Could not generate fatura PDF") from exc
+    filename = fatura_filename(order)
+    return Response(
+        content=pdf,
+        media_type="application/pdf",
+        headers={"Content-Disposition": f'attachment; filename="{filename}"'},
+    )
+
+
+@api_router.post("/admin/orders/{order_id}/fatura/email")
+async def admin_email_fatura(order_id: str, _admin=Depends(get_current_admin)):
+    """Generate fatura PDF and email it to the customer."""
+    from email_service import send_fatura_email
+    from fatura_service import build_fatura_pdf_bytes, fatura_filename
+
+    order = await _load_admin_order_doc(order_id)
+    email_addr = str(
+        order.get("customer_email") or order.get("email") or order.get("billing_email") or ""
+    ).strip()
+    if not email_addr:
+        raise HTTPException(status_code=400, detail="This order has no customer email")
+    try:
+        pdf = await asyncio.to_thread(build_fatura_pdf_bytes, order)
+        filename = fatura_filename(order)
+        ok = await asyncio.to_thread(send_fatura_email, order, pdf, filename)
+    except Exception as exc:
+        logger.exception("Fatura email failed for %s", order_id)
+        raise HTTPException(status_code=500, detail="Could not send fatura email") from exc
+    if not ok:
+        raise HTTPException(status_code=503, detail="Email could not be sent (check SMTP)")
+    return {"ok": True, "email": email_addr, "filename": filename}
+
+
+@api_router.get("/admin/users")
+async def admin_list_users(_admin=Depends(get_current_admin)):
+    """App + optional Clerk directory. Fast list — personal discounts load on user detail."""
+    global _admin_users_list_cache
+    import time as _time
+
+    now = _time.monotonic()
+    if _admin_users_list_cache and now - _admin_users_list_cache[0] < _ADMIN_USERS_LIST_TTL:
+        return _admin_users_list_cache[1]
+
+    async def _load_app() -> list[dict]:
+        if not (USE_MEMORY or _app_mysql_enabled()):
+            return []
+        try:
+            # list_users already returns user_public_wholesale rows — do not N+1 enrich.
+            return await data_store.list_users(db)
         except Exception:
             logger.exception("Admin list app users failed")
-            app_users = []
-    clerk_users = await asyncio.to_thread(_clerk_list_admin_users)
+            return []
+
+    app_users, clerk_users = await asyncio.gather(
+        _load_app(),
+        asyncio.to_thread(_clerk_list_admin_users),
+    )
     merged = _merge_admin_users(app_users, clerk_users)
     if not merged and not app_users and not clerk_users:
         if not (USE_MEMORY or _app_mysql_enabled()):
             raise HTTPException(status_code=501, detail="Admin users require app MySQL, Clerk, or USE_MEMORY=1")
+    # Never cache an empty result — a transient MySQL/Clerk blip would blank the admin panel.
+    if merged:
+        _admin_users_list_cache = (_time.monotonic(), merged)
     return merged
 
 
@@ -3057,7 +4256,12 @@ async def admin_list_website_customers(
     WooCommerce / WordPress customers from the catalog MySQL clone (`wp_users`).
     Same DB as products — no extra env keys. Optional later: live sync if the clone lags.
     """
-    from wp_auth import list_um_approved_dealers, list_website_customers
+    from wp_auth import list_um_approved_dealers, list_website_customers, sync_pt_approval_onto_app_users
+
+    try:
+        await asyncio.to_thread(sync_pt_approval_onto_app_users)
+    except Exception:
+        logger.warning("Could not copy samphone.pt approval onto app accounts", exc_info=True)
 
     result = await asyncio.to_thread(
         list_website_customers,
@@ -3080,11 +4284,19 @@ async def admin_list_website_customers(
         ).lower():
             continue
         if email and email in seen:
+            dealer_signal = bool(
+                dealer.get("isWholesaleRole")
+                or (dealer.get("businessName") or "").strip()
+                or (dealer.get("vatNumber") or "").strip()
+            )
+            if not dealer_signal:
+                continue
             for row in items:
                 if (row.get("email") or "").strip().lower() == email:
                     row["accountType"] = "b2b"
                     row["wholesaleStatus"] = row.get("wholesaleStatus") or "approved"
                     row["isWholesale"] = True
+                    row["isWholesaleRole"] = bool(row.get("isWholesaleRole") or dealer.get("isWholesaleRole"))
                     row["source"] = row.get("source") or "website"
                     row["businessName"] = row.get("businessName") or dealer.get("businessName") or ""
                     row["vatNumber"] = row.get("vatNumber") or dealer.get("vatNumber") or ""
@@ -3094,19 +4306,48 @@ async def admin_list_website_customers(
             seen.add(email)
         items.append(dealer)
 
-    # Annotate which website customers already have an app account (same email).
-    app_emails: set[str] = set()
+    # Annotate app accounts and prefer app wholesale status (source of truth for B2B prices).
+    app_by_email: dict[str, dict] = {}
     if USE_MEMORY or _app_mysql_enabled():
         try:
             app_users = await data_store.list_users(db)
-            app_emails = {(u.get("email") or "").strip().lower() for u in app_users if u.get("email")}
+            app_by_email = {
+                (u.get("email") or "").strip().lower(): u
+                for u in app_users
+                if (u.get("email") or "").strip()
+            }
         except Exception:
             logger.debug("Could not load app users for website-customer overlay", exc_info=True)
     for row in items:
         email = (row.get("email") or "").strip().lower()
-        row["has_app_account"] = bool(email and email in app_emails)
+        app = app_by_email.get(email) if email else None
+        row["has_app_account"] = bool(app)
+        row["source"] = "website"
+        # Prefer EU/app approval when the admin already approved on samphone.eu.
+        app_status = str((app or {}).get("wholesaleStatus") or "").strip().lower()
+        pt_status = str(row.get("wholesaleStatus") or "").strip().lower()
+        if app_status == "approved" or bool((app or {}).get("isWholesale")):
+            row["accountType"] = "b2b"
+            row["wholesaleStatus"] = "approved"
+            row["isWholesale"] = True
+        elif pt_status == "approved":
+            row["accountType"] = "b2b"
+            row["wholesaleStatus"] = "approved"
+            row["isWholesale"] = True
+        else:
+            row["isWholesale"] = pt_status == "approved"
+        if app and app.get("accountDiscountPercent") is not None:
+            row["accountDiscountPercent"] = app.get("accountDiscountPercent")
 
     result["items"] = items
+    # has_more must reflect remaining WP rows, not filtered-out staff on this page.
+    try:
+      total = int(result.get("total") or 0)
+      off = int(result.get("offset") or 0)
+      lim = int(result.get("limit") or 0)
+      result["has_more"] = (off + lim) < total if lim > 0 else False
+    except Exception:
+      pass
     return result
 
 
@@ -3171,8 +4412,8 @@ async def admin_create_user_discount(
         await notify_user(
             user_id,
             "personal_discount",
-            "New discount for you",
-            f"You received a {label} discount on Samphone.",
+            "Paaji, a discount just found you",
+            f"You got a {label} discount. Use it before your future self complains.",
             data={"route": "/home"},
             mongo_db=db,
         )
@@ -3226,7 +4467,7 @@ async def admin_wholesale_requests(status: Optional[str] = None, _admin=Depends(
     rows = await data_store.list_wholesale_requests(status=status, mongo_db=db)
     status_norm = (status or "").strip().lower()
     for row in rows:
-        row.setdefault("source", "app")
+        row.setdefault("source", "samphone.eu")
 
     # Merge Ultimate Member–approved website dealers (live shop, then clone).
     if status_norm in {"", "approved"}:
@@ -3265,15 +4506,8 @@ async def admin_wholesale_requests(status: Optional[str] = None, _admin=Depends(
         return dt
 
     rows.sort(key=_wholesale_sort_key, reverse=True)
-    from website_routes import enrich_website_user
-
-    enriched = []
-    for row in rows:
-        try:
-            enriched.append(await enrich_website_user(row, db))
-        except Exception:
-            enriched.append(row)
-    return enriched
+    # List endpoint stays fast — discount/personal pricing loads when opening a customer.
+    return rows
 
 
 @api_router.get("/admin/pricing-tiers")
@@ -3294,11 +4528,19 @@ async def admin_approve_wholesale(
         from wholesale import is_business_account, normalize_dealer_tier
 
         existing = await data_store.find_user_by_id(user_id, db)
-        if existing and not is_business_account(existing):
-            raise HTTPException(
-                status_code=400,
-                detail="Personal accounts stay B2C. Only business registrations from the shop or app can be approved as B2B.",
-            )
+        if not existing:
+            raise HTTPException(status_code=404, detail="User not found")
+        # Admin approval promotes the account to B2B even if they first signed up as personal.
+        if not is_business_account(existing):
+            existing = await data_store.update_user(
+                existing["email"],
+                {
+                    "accountType": "b2b",
+                    "businessName": (existing.get("businessName") or "").strip()
+                    or (existing.get("name") or existing.get("email") or "B2B dealer"),
+                },
+                db,
+            ) or {**existing, "accountType": "b2b"}
         tier = normalize_dealer_tier(body.dealer_tier)
         row = await data_store.approve_wholesale(user_id, admin["id"], db, dealer_tier=tier)
         if not row:
@@ -3335,6 +4577,23 @@ async def admin_approve_wholesale(
         user = await data_store.find_user(row.get("email") or "", db)
         if user:
             background_tasks.add_task(_send_wholesale_decision_email_task, dict(user), approved=True)
+            try:
+                from wp_auth import push_eu_approval_to_wordpress
+
+                approve_email = str(user.get("email") or "").strip()
+                if approve_email:
+                    background_tasks.add_task(
+                        push_eu_approval_to_wordpress,
+                        approve_email,
+                        {
+                            "name": user.get("name") or "",
+                            "businessName": user.get("businessName") or "",
+                            "vatNumber": user.get("vatNumber") or "",
+                            "phone": user.get("phone") or "",
+                        },
+                    )
+            except Exception:
+                logger.warning("Could not queue WordPress approval push", exc_info=True)
 
         async def _approved_push():
             from notify import notify_user
@@ -3355,8 +4614,8 @@ async def admin_approve_wholesale(
                 await notify_user(
                     user_id,
                     "personal_discount",
-                    "Welcome discount",
-                    f"You also received a {label} discount.",
+                    "Paaji, a welcome discount",
+                    f"You also picked up a {label} discount. Go spend it before you forget.",
                     data={"route": "/home"},
                     mongo_db=db,
                 )
@@ -3540,6 +4799,30 @@ async def admin_read_notification(note_id: str, _admin=Depends(get_current_admin
     raise HTTPException(status_code=501, detail="Notifications require app MySQL or USE_MEMORY=1")
 
 
+def _order_charge(subtotal: float, *, country: str, shipping_method: str, user: dict) -> tuple[float, float]:
+    """Product subtotal plus the same shipping the checkout page shows."""
+    goods = round(float(subtotal or 0), 2)
+    shipping = round(
+        quote_shipping(
+            country=country,
+            subtotal=goods,
+            user=user,
+            shipping_method=shipping_method,
+        ),
+        2,
+    )
+    return round(goods + shipping, 2), shipping
+
+
+def _stripe_success_url(success_url: str) -> str:
+    """Stripe only returns the Checkout Session id when the URL contains this token."""
+    url = (success_url or "").strip()
+    if not url or "{CHECKOUT_SESSION_ID}" in url:
+        return url
+    joiner = "&" if "?" in url else "?"
+    return f"{url}{joiner}session_id={{CHECKOUT_SESSION_ID}}"
+
+
 # ---------------- Stripe payments ----------------
 @api_router.get("/payments/stripe/config")
 async def stripe_config():
@@ -3591,22 +4874,30 @@ async def stripe_create_intent(
             body.items,
             current,
             fetch_product=_fetch_product_for_pricing,
+            delivery_country=(getattr(body, "country", None) or "").strip() or None,
         )
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     if subtotal <= 0:
         raise HTTPException(status_code=400, detail="Invalid cart total")
+    charge, shipping_cost = _order_charge(
+        subtotal,
+        country=(body.country or "").strip(),
+        shipping_method=(body.shipping_method or "").strip(),
+        user=current,
+    )
     email = (body.email or current.get("email") or "").strip()
     meta = {
         "user_id": str(current.get("id") or ""),
         "server_subtotal": f"{subtotal:.2f}",
+        "shipping": f"{shipping_cost:.2f}",
     }
     if body.order_ref:
         meta["order_ref"] = body.order_ref.strip()
     try:
         result = await asyncio.to_thread(
             stripe_service.create_payment_intent,
-            subtotal,
+            charge,
             email=email,
             metadata=meta,
             payment_method=(body.payment_method or "").strip(),
@@ -3650,28 +4941,42 @@ async def stripe_create_checkout(
             body.items,
             current,
             fetch_product=_fetch_product_for_pricing,
+            delivery_country=(getattr(body, "country", None) or "").strip() or None,
         )
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     if subtotal <= 0:
         raise HTTPException(status_code=400, detail="Invalid cart total")
+    charge, shipping_cost = _order_charge(
+        subtotal,
+        country=(body.country or "").strip(),
+        shipping_method=(body.shipping_method or "").strip(),
+        user=current,
+    )
     email = (body.email or current.get("email") or "").strip()
     meta = {
         "user_id": str(current.get("id") or ""),
         "server_subtotal": f"{subtotal:.2f}",
+        "shipping": f"{shipping_cost:.2f}",
     }
     if body.order_ref:
         meta["order_ref"] = body.order_ref.strip()
     try:
         result = await asyncio.to_thread(
             stripe_service.create_checkout_session,
-            subtotal,
+            charge,
             email=email,
             metadata=meta,
-            success_url=(body.success_url or "").strip(),
+            success_url=_stripe_success_url(body.success_url or ""),
             cancel_url=(body.cancel_url or "").strip(),
             return_url=(body.return_url or "").strip(),
             ui_mode=(body.ui_mode or "hosted").strip(),
+            full_name=(body.full_name or current.get("name") or "").strip(),
+            phone=(body.phone or current.get("phone") or "").strip(),
+            address=(body.address or "").strip(),
+            city=(body.city or "").strip(),
+            postal_code=(body.postal_code or "").strip(),
+            country=(body.country or current.get("country") or "").strip(),
         )
     except Exception as exc:
         raise safe_http_error(502, "Checkout setup failed", exc, log_msg="stripe checkout") from exc
@@ -3685,13 +4990,17 @@ async def stripe_create_checkout(
 
 @api_router.get("/payments/stripe/checkout/{session_id}")
 async def stripe_checkout_status(session_id: str, current=Depends(get_current_user)):
-    """Poll Checkout Session status by path id."""
+    """Poll Checkout Session status by path id (owner only; no client_secret)."""
     import stripe_service
 
     if not stripe_service.stripe_enabled():
         raise HTTPException(status_code=503, detail="Stripe is not configured")
     try:
-        doc = await asyncio.to_thread(stripe_service.get_checkout_session, session_id)
+        doc = await asyncio.to_thread(
+            stripe_service.get_checkout_session,
+            session_id,
+            str(current.get("id") or ""),
+        )
     except Exception as exc:
         raise safe_http_error(502, "Checkout lookup failed", exc, log_msg="stripe checkout status") from exc
     if not doc:
@@ -3723,6 +5032,60 @@ async def stripe_checkout_return(session_id: str = "", canceled: str = ""):
     )
 
 
+@api_router.post("/webhooks/clerk")
+async def clerk_webhook(request: Request, background_tasks: BackgroundTasks):
+    """
+    Clerk (Svix) webhook for the website backend (samphone.eu).
+    Endpoint URL: https://samphone.eu/cloud-api/webhooks/clerk
+    """
+    import clerk_webhooks
+
+    if not clerk_webhooks.webhook_secret():
+        raise HTTPException(status_code=503, detail="CLERK_WEBHOOK_SIGNING_SECRET is not configured")
+
+    payload = await request.body()
+    headers = {k: v for k, v in request.headers.items()}
+    try:
+        event = clerk_webhooks.verify_clerk_webhook(payload, headers)
+    except ValueError as exc:
+        logger.warning("Clerk webhook verification failed: %s", exc)
+        raise HTTPException(status_code=400, detail="Invalid webhook signature") from exc
+
+    event_id = (
+        (headers.get("svix-id") or headers.get("Svix-Id") or "").strip()
+        or (str(event.get("id") or "") if isinstance(event, dict) else str(getattr(event, "id", "") or ""))
+    ).strip()
+    if event_id and not mark_webhook_once("clerk", event_id):
+        return {"ok": True, "duplicate": True}
+
+    try:
+        result = await clerk_webhooks.handle_clerk_event(
+            event,
+            data_store=data_store,
+            db=db,
+            elevate_admin=_elevate_clerk_admin,
+        )
+    except Exception as exc:
+        raise safe_http_error(500, "Clerk webhook handling failed", exc, log_msg="clerk webhook") from exc
+
+    if (
+        result.get("action") == "created"
+        and result.get("accountType") == "b2b"
+        and (result.get("wholesaleStatus") or "").lower() == "pending"
+        and result.get("email")
+    ):
+        try:
+            user = await data_store.find_user(str(result["email"]), db)
+            if user:
+                background_tasks.add_task(_send_wholesale_pending_email_task, dict(user))
+                background_tasks.add_task(_send_admin_business_application_email_task, dict(user))
+                _notify_admin_wholesale_pending(user)
+        except Exception as exc:
+            logger.warning("Clerk webhook B2B notify failed: %s", exc)
+
+    return {"ok": True, **result}
+
+
 @api_router.post("/payments/stripe/webhook")
 async def stripe_webhook(request: Request):
     """Stripe live webhook — signature verified with STRIPE_WEBHOOK_SECRET."""
@@ -3744,6 +5107,12 @@ async def stripe_webhook(request: Request):
     except RuntimeError as exc:
         raise HTTPException(status_code=503, detail=str(exc)) from exc
 
+    event_id = str(getattr(event, "id", "") or "")
+    if isinstance(event, dict):
+        event_id = str(event.get("id") or event_id)
+    if event_id and not mark_webhook_once("stripe", event_id):
+        return {"ok": True, "duplicate": True}
+
     try:
         result = await asyncio.to_thread(stripe_service.handle_webhook_event, event)
     except Exception as exc:
@@ -3751,23 +5120,61 @@ async def stripe_webhook(request: Request):
     return {"ok": True, **result}
 
 
+@api_router.post("/webhooks/woocommerce/products")
+async def woocommerce_product_webhook(request: Request):
+    """Product create/update events from samphone.pt. Signature uses the product webhook secret."""
+    payload = await request.body()
+    from wc_product_sync import (
+        MysqlSyncStore,
+        SyncTablesMissing,
+        fetch_remote_product,
+        fetch_remote_variations,
+        handle_product_webhook,
+        product_webhook_secret,
+        sync_enabled,
+    )
+
+    secret = product_webhook_secret()
+    enabled = sync_enabled()
+    # Durable store for every signed event. Tests pass their own in-memory store.
+    store = MysqlSyncStore()
+    try:
+        result = await asyncio.to_thread(
+            handle_product_webhook,
+            payload,
+            dict(request.headers),
+            store,
+            secret=secret,
+            enabled=enabled,
+            fetch_product=fetch_remote_product,
+            fetch_variations=fetch_remote_variations,
+        )
+    except SyncTablesMissing:
+        raise HTTPException(status_code=503, detail="Product sync tables are not installed")
+    status_code = int(result.get("status_code") or 0)
+    if status_code:
+        raise HTTPException(status_code=status_code, detail=result.get("error") or "Webhook rejected")
+    return result
+
+
 @api_router.post("/webhooks/woocommerce")
 async def woocommerce_order_webhook(request: Request):
     """Decrement clone catalog stock when an order is paid on samphone.pt (WooCommerce)."""
     payload = await request.body()
     secret = (os.environ.get("WOOCOMMERCE_WEBHOOK_SECRET") or os.environ.get("WC_WEBHOOK_SECRET") or "").strip()
+    if not secret:
+        raise HTTPException(status_code=503, detail="WooCommerce webhook secret is not configured")
     sig = (request.headers.get("x-wc-webhook-signature") or "").strip()
-    if secret:
-        expected = hmac.new(secret.encode("utf-8"), payload, hashlib.sha256).digest()
-        import base64
+    expected = hmac.new(secret.encode("utf-8"), payload, hashlib.sha256).digest()
+    import base64
 
+    got = b""
+    try:
+        got = base64.b64decode(sig)
+    except Exception:
         got = b""
-        try:
-            got = base64.b64decode(sig)
-        except Exception:
-            got = b""
-        if not got or not hmac.compare_digest(expected, got):
-            raise HTTPException(status_code=401, detail="Invalid WooCommerce webhook signature")
+    if not got or not hmac.compare_digest(expected, got):
+        raise HTTPException(status_code=401, detail="Invalid WooCommerce webhook signature")
     topic = (request.headers.get("x-wc-webhook-topic") or "").lower()
     if topic and "order.created" not in topic:
         return {"ok": True, "ignored": topic}
@@ -3855,10 +5262,39 @@ async def create_order(
             body.items,
             current,
             fetch_product=_fetch_product_for_pricing,
+            delivery_country=(getattr(body, "country", None) or "").strip() or None,
         )
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 
+    shipping_method = (body.shipping_method or "").strip()
+    shipping_method_l = shipping_method.lower()
+    ponto_payload = body.dpd_ponto if isinstance(body.dpd_ponto, dict) else None
+    if shipping_method_l == "dpd_ponto":
+        from integrations.dpd.pickup_points import (
+            encode_ponto_note,
+            is_valid_ponto_id,
+            normalize_ponto_id,
+        )
+
+        if not ponto_payload or not is_valid_ponto_id(str(ponto_payload.get("id") or "")):
+            raise HTTPException(
+                status_code=400,
+                detail="Select a DPD Pickup point near your address",
+            )
+        ponto_payload = {
+            **ponto_payload,
+            "id": normalize_ponto_id(str(ponto_payload.get("id") or "")),
+        }
+
+    charge, shipping_cost = _order_charge(
+        server_subtotal,
+        country=(body.country or "").strip(),
+        shipping_method=shipping_method,
+        user=current,
+    )
+    stripe_claimed = False
+    pay_id = ""
     if stripe_service.is_stripe_paid_method(body.payment_method):
         pay_id = (
             (body.stripe_payment_intent_id or "").strip()
@@ -3869,27 +5305,71 @@ async def create_order(
                 status_code=400,
                 detail="Card / MB WAY / Multibanco requires a paid Stripe intent or checkout session",
             )
+        current_uid = str(current.get("id") or "")
+        if _app_mysql_enabled():
+            from app_db import get_app_db
+
+            already = await asyncio.to_thread(get_app_db().find_order_by_stripe_payment_id, pay_id)
+            if already and str(already.get("user_id") or "") == current_uid:
+                return already
         ok = await asyncio.to_thread(
             stripe_service.verify_stripe_payment,
             pay_id,
-            server_subtotal,
+            charge,
+            current_uid,
         )
         if not ok:
             raise HTTPException(status_code=402, detail="Payment not completed or amount mismatch")
+        try:
+            stripe_claimed = await data_store.reserve_stripe_payment(pay_id, current_uid)
+        except Exception as exc:
+            logger.exception("Stripe payment reservation failed")
+            raise HTTPException(
+                status_code=503,
+                detail="Payment protection is temporarily unavailable. Please contact support before retrying.",
+            ) from exc
+        if not stripe_claimed:
+            if _app_mysql_enabled():
+                from app_db import get_app_db
+
+                already = await asyncio.to_thread(
+                    get_app_db().find_order_by_stripe_payment_id, pay_id
+                )
+                if already and str(already.get("user_id") or "") == current_uid:
+                    return already
+            raise HTTPException(
+                status_code=409,
+                detail="This payment has already been used or is being processed.",
+            )
 
     stock_lines = [{"product_id": i["product_id"], "quantity": i["quantity"]} for i in priced_items]
     if _woo_catalog_enabled():
         try:
             await asyncio.to_thread(get_woo_db().decrement_stock, stock_lines)
-        except ValueError:
-            raise HTTPException(status_code=400, detail="Insufficient stock")
+        except ValueError as exc:
+            if stripe_claimed:
+                try:
+                    await data_store.mark_stripe_payment_claim(pay_id, "inventory_failed")
+                except Exception:
+                    logger.exception("Could not update failed Stripe inventory claim")
+            raise HTTPException(status_code=400, detail="Insufficient stock") from exc
         except Exception as exc:
+            if stripe_claimed:
+                try:
+                    await data_store.mark_stripe_payment_claim(pay_id, "inventory_failed")
+                except Exception:
+                    logger.exception("Could not update failed Stripe inventory claim")
             raise safe_http_error(502, "Stock update failed", exc, log_msg="order stock") from exc
     elif USE_MEMORY:
         try:
             memory_store.decrement_stock(stock_lines)
-        except ValueError:
-            raise HTTPException(status_code=400, detail="Insufficient stock")
+        except ValueError as exc:
+            if stripe_claimed:
+                try:
+                    await data_store.mark_stripe_payment_claim(pay_id, "inventory_failed")
+                except Exception:
+                    logger.exception("Could not update failed Stripe inventory claim")
+            raise HTTPException(status_code=400, detail="Insufficient stock") from exc
 
     from email_service import _is_business_account as _email_is_business
 
@@ -3897,6 +5377,42 @@ async def create_order(
     order_prefix = "BSP" if is_b2b else "SP"
     company_name = (body.company_name or "").strip() or (current.get("businessName") or current.get("business_name") or "").strip()
     vat_number = (body.vat_number or "").strip() or (current.get("vatNumber") or current.get("vat_number") or "").strip()
+    order_channel = _normalize_order_channel(
+        body.source
+        or current.get("source")
+        or current.get("signupSource")
+        or current.get("signup_source")
+        or "samphone.eu"
+    )
+    payment_method = (body.payment_method or "").strip() or "delivery"
+    payment_method_title = ""
+    if pay_id:
+        try:
+            resolved_pm = await asyncio.to_thread(stripe_service.resolve_paid_payment_method, pay_id)
+        except Exception:
+            resolved_pm = None
+        if resolved_pm:
+            payment_method = resolved_pm.get("payment_method") or payment_method
+            payment_method_title = resolved_pm.get("payment_method_title") or ""
+
+    order_address = body.address.strip()
+    order_city = body.city.strip()
+    order_postal = body.postal_code.strip()
+    order_notes = (body.notes or "").strip()
+    if shipping_method_l == "dpd_ponto" and ponto_payload:
+        from integrations.dpd.pickup_points import encode_ponto_note
+
+        customer_line = f"{order_address}, {order_postal} {order_city}".strip()
+        ponto_note = encode_ponto_note(ponto_payload, customer_address=customer_line)
+        order_notes = f"{ponto_note}\n{order_notes}".strip() if order_notes else ponto_note
+        # Ship-to fields become the selected Ponto so labels/admin show the locker/shop.
+        if str(ponto_payload.get("street") or "").strip():
+            order_address = str(ponto_payload.get("street") or "").strip()[:500]
+        if str(ponto_payload.get("city") or "").strip():
+            order_city = str(ponto_payload.get("city") or "").strip()[:120]
+        if str(ponto_payload.get("postcode") or "").strip():
+            order_postal = str(ponto_payload.get("postcode") or "").strip()[:32]
+
     order = attach_tracking_fields(
         {
             "id": str(uuid.uuid4()),
@@ -3908,28 +5424,49 @@ async def create_order(
             "accountType": "b2b" if is_b2b else "b2c",
             "items": priced_items,
             "subtotal": server_subtotal,
+            "shipping_cost": shipping_cost,
+            "total": charge,
             "full_name": body.full_name.strip(),
             "phone": body.phone.strip(),
-            "address": body.address.strip(),
-            "city": body.city.strip(),
-            "postal_code": body.postal_code.strip(),
+            "address": order_address,
+            "city": order_city,
+            "postal_code": order_postal,
             "country": (body.country or "").strip(),
             "company_name": company_name,
             "businessName": company_name,
             "vat_number": vat_number,
             "vatNumber": vat_number,
-            "shipping_method": (body.shipping_method or "").strip(),
-            "notes": (body.notes or "").strip(),
-            "payment_method": body.payment_method,
+            "shipping_method": shipping_method,
+            "notes": order_notes,
+            "payment_method": payment_method,
+            "payment_method_title": payment_method_title,
             "stripe_payment_intent_id": body.stripe_payment_intent_id
             or body.stripe_checkout_session_id,
             "status": "order_placed",
             "language": normalize_language(current.get("language")),
+            "source": order_channel,
             "created_at": datetime.now(timezone.utc).isoformat(),
         }
     )
     if USE_MEMORY or _app_mysql_enabled():
-        order = await data_store.insert_order_without_stock(order, db)
+        try:
+            order = await data_store.insert_order_without_stock(order, db)
+        except Exception:
+            if stripe_claimed:
+                try:
+                    await data_store.mark_stripe_payment_claim(pay_id, "order_insert_failed")
+                except Exception:
+                    logger.exception("Could not update failed Stripe order claim")
+            raise
+
+        if stripe_claimed:
+            try:
+                await data_store.mark_stripe_payment_claim(
+                    pay_id, "order_created", str(order.get("id") or "")
+                )
+            except Exception:
+                logger.exception("Order saved but Stripe claim status update failed")
+
         await data_store.mark_cart_converted(current["id"], current.get("email", ""), db)
     else:
         await db.orders.insert_one(order)
@@ -3993,30 +5530,8 @@ async def cancel_order(
             detail=f"Order cannot be cancelled (status: {status})",
         )
 
-    refundable = status in {
-        "processing",
-        "pending",
-        "paid",
-        "confirmed",
-        "placed",
-        "order_placed",
-    }
-    pi = (existing.get("stripe_payment_intent_id") or existing.get("stripe_checkout_session_id") or "").strip()
-    if refundable and pi:
-        import stripe_service
-
-        if not os.environ.get("STRIPE_SECRET_KEY"):
-            raise HTTPException(status_code=503, detail="Stripe is not configured for refunds")
-        try:
-            await asyncio.to_thread(stripe_service.refund_payment_intent, pi)
-        except Exception as exc:
-            msg = str(exc).lower()
-            if "already been refunded" in msg or "already_refunded" in msg or "no such" in msg:
-                logger.info("Stripe refund skipped for order %s: %s", order_id, exc)
-            else:
-                logger.warning("Stripe refund failed for order %s: %s", order_id, exc)
-                raise HTTPException(status_code=502, detail="Payment refund failed") from exc
-
+    # Paying, shipping, and delivery do not return the money. Stripe refunds only
+    # when an admin uses Return amount.
     updated = await data_store.update_order_status(order_id, current["id"], "cancelled", db)
     if not updated:
         raise HTTPException(status_code=404, detail="Order not found")
@@ -4073,19 +5588,80 @@ async def list_orders(current=Depends(get_current_user)):
         raise
 
 
+def _emails_match(a: str, b: str) -> bool:
+    return (a or "").strip().lower() == (b or "").strip().lower() and "@" in (a or "")
+
+
+async def _lookup_order_for_public_track(order_number: str, email: str) -> Optional[dict]:
+    """Find app or WooCommerce order by number when the customer email matches."""
+    from order_tracking import public_track_payload_live
+
+    email_n = (email or "").strip().lower()
+    needle = (order_number or "").strip()
+    if not needle or not email_n:
+        return None
+
+    # 1) App / cloud orders (MySQL)
+    try:
+        doc = await data_store.find_order_for_tracking(needle, email_n, db)
+        if doc:
+            return await public_track_payload_live(doc)
+    except Exception as exc:
+        logger.debug("App track lookup failed: %s", exc)
+
+    # 2) Website WooCommerce orders (most live shop orders)
+    try:
+        woo = get_woo_db()
+        if woo.configured() and hasattr(woo, "get_woocommerce_order"):
+            wc_doc = await asyncio.to_thread(woo.get_woocommerce_order, needle)
+            if wc_doc and _emails_match(str(wc_doc.get("customer_email") or ""), email_n):
+                wc_doc = dict(wc_doc)
+                wc_doc.setdefault("source", "website")
+                return await public_track_payload_live(wc_doc)
+    except Exception as exc:
+        logger.debug("Website track lookup failed: %s", exc)
+    return None
+
+
+@api_router.post("/orders/track")
+async def track_order_public(body: OrderTrackBody, request: Request):
+    """Guest-friendly tracking: order number + email used at checkout."""
+    reject_honeypot(body.website)
+    rate_limit(request, "orders_track", limit=20, window_sec=60)
+    found = await _lookup_order_for_public_track(body.order_number, str(body.email))
+    if not found:
+        # Same message whether missing or email mismatch — avoid enumeration.
+        raise HTTPException(
+            status_code=404,
+            detail="Order not found. Check the order number and the email used at checkout.",
+        )
+    return found
+
+
 @api_router.get("/orders/{order_id}")
 async def get_order(order_id: str, current=Depends(get_current_user)):
+    from order_tracking import enrich_order_live
+
     if USE_MEMORY or _app_mysql_enabled():
         doc = await data_store.get_order(order_id, current["id"], db)
         if not doc:
             raise HTTPException(status_code=404, detail="Order not found")
-        return doc
-    doc = await db.orders.find_one({"id": order_id, "user_id": current["id"]}, {"_id": 0})
+        return await enrich_order_live(doc)
+    needle = (order_id or "").strip()
+    doc = await db.orders.find_one(
+        {
+            "user_id": current["id"],
+            "$or": [
+                {"id": needle},
+                {"order_number": needle},
+                {"tracking_number": needle},
+            ],
+        },
+        {"_id": 0},
+    )
     if not doc:
         raise HTTPException(status_code=404, detail="Order not found")
-    from order_tracking import enrich_order
-
-    return enrich_order(doc)
+    return await enrich_order_live(doc)
 
 
 @api_router.post("/notify-stock")
@@ -4149,96 +5725,196 @@ async def delete_cart(current=Depends(get_current_user)):
     return {"ok": True}
 
 
-@api_router.post("/pricing/resolve")
-async def pricing_resolve(body: PricingResolveBody, viewer=Depends(get_optional_user)):
-    """Personalized unit price for the signed-in viewer. Guests get the catalog amount."""
-    from user_discounts import best_discounted_price
-
-    cents = max(0, int(body.basePriceCents or 0))
-    euros = cents / 100.0
-    source = "catalog"
-    user = viewer
-    if user and not user.get("_active_discounts"):
-        user = await _attach_active_discounts(user)
-    discounts = (user or {}).get("_active_discounts") or []
-    product = {
-        "id": body.productId or "",
-        "wc_id": body.wooProductId,
-        "category": None,
-        "leaf_category": None,
-        "part_type": None,
-        "subcategory": None,
-        "category_group": None,
-    }
-    if body.categoryIds:
-        first = str(body.categoryIds[0])
-        product["category"] = first
-        product["leaf_category"] = first
-        product["subcategory"] = first
-        product["category_group"] = first
-        product["part_type"] = first
-    final = best_discounted_price(euros, discounts, product) if discounts else euros
-    if final < euros - 0.001:
-        source = "personal_discount"
-    out_cents = max(0, int(round(final * 100)))
+@api_router.put("/engagement/activity")
+async def upsert_engagement_activity(body: EngagementUpsert, current=Depends(get_current_user)):
+    """Sync wishlist / recently viewed so reminder emails work for website + app users."""
+    wish = [i.dict() for i in (body.wishlist or [])] if body.wishlist is not None else None
+    viewed = [i.dict() for i in (body.viewed or [])] if body.viewed is not None else None
+    await data_store.upsert_user_engagement(
+        current["id"],
+        current.get("email", ""),
+        wishlist=wish,
+        viewed=viewed,
+        mongo_db=db,
+    )
     return {
-        "customerId": str((user or {}).get("id") or ""),
-        "resolved": {
-            "unitPriceCents": out_cents,
-            "basePriceCents": cents,
-            "source": source,
-            "vatRate": 0.23,
-            "vatMode": "inclusive",
-        },
-        "displayPriceCents": out_cents,
-        "displayFormatted": f"€{out_cents / 100:.2f}",
-        "netCents": out_cents,
-        "grossCents": out_cents,
+        "ok": True,
+        "wishlist": len(wish or []),
+        "viewed": len(viewed or []),
     }
+
+
+@api_router.get("/product-360/{product_id}/manifest.json")
+async def product_360_manifest(product_id: str):
+    import product_360
+
+    try:
+        manifest = product_360.public_manifest(product_id)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    # No spin photos is normal. A 404 here shows up in the browser console
+    # on every product card even though the catalog itself loaded.
+    if not manifest:
+        return {"enabled": False, "frames": []}
+    return manifest
+
+
+@api_router.get("/product-360/{product_id}/{frame_file}")
+async def product_360_frame(product_id: str, frame_file: str, variant: str | None = None):
+    import product_360
+
+    if not frame_file.endswith(".webp"):
+        raise HTTPException(status_code=404, detail="Not found")
+    try:
+        n = int(frame_file.replace(".webp", ""))
+        path = product_360.approved_path(product_id, n, variant)
+    except ValueError as exc:
+        raise HTTPException(status_code=404, detail="Not found") from exc
+    if path is None:
+        raise HTTPException(status_code=404, detail="Not found")
+    return FileResponse(path, media_type="image/webp")
+
+
+@api_router.get("/admin/product-360/{product_id}")
+async def admin_product_360_state(product_id: str, _admin=Depends(get_current_admin)):
+    import product_360
+
+    try:
+        return product_360.admin_state(product_id)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@api_router.post("/admin/product-360/{product_id}/source")
+async def admin_product_360_source(product_id: str, request: Request, _admin=Depends(get_current_admin)):
+    import product_360
+
+    body = await request.json()
+    try:
+        return product_360.set_source(product_id, str(body.get("source_image") or ""))
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@api_router.post("/admin/product-360/{product_id}/enabled")
+async def admin_product_360_enabled(product_id: str, request: Request, _admin=Depends(get_current_admin)):
+    import product_360
+
+    body = await request.json()
+    try:
+        return product_360.set_enabled(product_id, bool(body.get("enabled")))
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@api_router.post("/admin/product-360/{product_id}/frames/{frame}/generate")
+async def admin_product_360_generate(product_id: str, frame: int, request: Request, _admin=Depends(get_current_admin)):
+    import product_360
+
+    body = await request.json()
+    try:
+        return await asyncio.to_thread(
+            product_360.generate_draft,
+            product_id,
+            frame,
+            str(body.get("source_image") or ""),
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except RuntimeError as exc:
+        raise HTTPException(status_code=503, detail=str(exc)) from exc
+
+
+@api_router.post("/admin/product-360/{product_id}/frames/{frame}/upload")
+async def admin_product_360_upload(
+    product_id: str,
+    frame: int,
+    file: UploadFile = File(...),
+    _admin=Depends(get_current_admin),
+):
+    import product_360
+
+    data = await file.read()
+    try:
+        product_360.save_frame_bytes(product_id, frame, data, folder="drafts")
+        return product_360.admin_state(product_id)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@api_router.get("/admin/product-360/{product_id}/frames/{frame}")
+async def admin_product_360_preview(product_id: str, frame: int, kind: str = "draft", _admin=Depends(get_current_admin)):
+    import product_360
+
+    folder = "approved" if kind == "approved" else "drafts"
+    try:
+        path = product_360._dir(product_id) / folder / product_360.frame_name(frame)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    if not path.is_file():
+        raise HTTPException(status_code=404, detail="No image for this angle")
+    return FileResponse(path, media_type="image/webp")
+
+
+@api_router.post("/admin/product-360/{product_id}/frames/{frame}/approve")
+async def admin_product_360_approve(product_id: str, frame: int, _admin=Depends(get_current_admin)):
+    import product_360
+
+    try:
+        return product_360.approve_frame(product_id, frame)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@api_router.post("/admin/product-360/{product_id}/frames/{frame}/reject")
+async def admin_product_360_reject(product_id: str, frame: int, _admin=Depends(get_current_admin)):
+    import product_360
+
+    try:
+        return product_360.reject_frame(product_id, frame)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
 
 
 @api_router.post("/translate")
-async def translate_texts(body: TranslateBody):
+async def translate_texts(body: TranslateBody, request: Request):
     import asyncio
 
+    rate_limit(request, "translate", limit=30, window_sec=60)
+    if len(body.texts or []) > 50:
+        raise HTTPException(status_code=400, detail="Too many texts (max 50)")
     target = normalize_language(body.target)
-    cleaned = [translate_service.clean_description(t) if t else "" for t in body.texts]
+    cleaned = [(translate_service.clean_description(t) if t else "")[:2000] for t in body.texts]
     texts = await asyncio.to_thread(translate_service.translate_batch, cleaned, target)
     return {"texts": texts}
 
 
 @api_router.get("/app/health")
-def app_db_health():
+async def app_db_health(_admin=Depends(get_current_admin)):
+    """Admin-only: AppDB health includes host/name/counts."""
     return get_app_db().health()
 
 
 @api_router.get("/health")
-def api_health():
-    """Lightweight production readiness probe (no secrets)."""
-    from live_mysql import live_configured
-    from integrations.dpd.config import get_dpd_settings
-    import stripe_service
-
+async def api_health():
+    """Lightweight production readiness probe (no secrets / integration inventory)."""
     catalog_ok = False
-    published = None
     try:
         if _woo_catalog_enabled():
             h = get_woo_db().health()
             catalog_ok = bool(h.get("ok") or h.get("configured"))
-            published = h.get("published_products")
     except Exception:
         catalog_ok = False
-    dpd = get_dpd_settings()
+    try:
+        await redis_cache.ping()
+    except Exception:
+        pass
+    redis_h = redis_cache.health()
     return {
         "ok": True,
         "environment": os.environ.get("ENVIRONMENT", "development"),
         "catalog_ok": catalog_ok,
-        "published_products": published,
-        "live_sync_configured": live_configured(),
-        "stripe_configured": bool(os.environ.get("STRIPE_SECRET_KEY")),
-        "clerk_configured": bool(os.environ.get("CLERK_SECRET_KEY")),
-        "dpd_configured": bool(dpd.configured() and dpd.sub_account_code),
-        "webhook_configured": stripe_service.webhook_secret_configured(),
+        "redis_ok": bool(redis_h.get("ok")),
     }
 
 
@@ -4247,10 +5923,32 @@ async def root():
     return {"message": "Samphone API"}
 
 
+async def _owned_order_for_shipment(order_id: str, user_id: str):
+    """Authoritative ownership check for customer shipment/label access."""
+    return await data_store.get_order(order_id, user_id, db)
+
+
 register_shipment_routes(
     api_router,
     get_current_user=get_current_user,
     get_current_admin=get_current_admin,
+    get_owned_order=_owned_order_for_shipment,
+)
+from image_finder_api import register_image_finder_routes
+
+register_image_finder_routes(
+    api_router,
+    get_current_admin=get_current_admin,
+    get_woo_db=get_woo_db,
+    woo_catalog_enabled=_woo_catalog_enabled,
+)
+from image_rights_api import register_image_rights_routes
+
+register_image_rights_routes(
+    api_router,
+    get_current_admin=get_current_admin,
+    get_woo_db=get_woo_db,
+    woo_catalog_enabled=_woo_catalog_enabled,
 )
 from website_routes import register_website_routes
 
@@ -4290,7 +5988,8 @@ app.add_middleware(
     CORSMiddleware,
     allow_credentials=True,
     allow_origins=_cors,
-    allow_origin_regex=r"https://([a-z0-9-]+\.)*(vercel\.app|samphone\.eu|samphone\.cloud|samphone\.pt)",
+    # Samphone domains only — no wildcard vercel.app
+    allow_origin_regex=r"https://([a-z0-9-]+\.)*(samphone\.eu|samphone\.cloud|samphone\.pt)",
     allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
     allow_headers=["Authorization", "Content-Type", "Accept", "X-Voice-Request-Id", "X-Requested-With"],
 )
@@ -4306,6 +6005,35 @@ SEED_VERSION = "v8-samphone-full"
 
 @app.on_event("startup")
 async def seed():
+    # Redis Phase-1 shared cache (fail-open if unavailable).
+    try:
+        redis_cache.set_namespace(os.environ.get("REDIS_NAMESPACE", "webapi") or "webapi")
+        await redis_cache.connect()
+    except Exception as exc:
+        logger.warning("Redis startup skipped: %s", exc)
+
+    # Phase 4: password-reset OTP pepper must be strong when Redis reset is required.
+    # Missing/weak pepper aborts startup (fail closed). Never log the secret.
+    try:
+        require_redis = (os.environ.get("PASSWORD_RESET_REQUIRE_REDIS") or "1").strip().lower() in {
+            "1",
+            "true",
+            "yes",
+        }
+        if require_redis:
+            from password_reset import validate_otp_pepper_config
+
+            validate_otp_pepper_config()
+            logger.info("security_event=password_reset_otp_pepper_ok")
+    except Exception as exc:
+        logger.critical(
+            "security_event=password_reset_otp_pepper_invalid err=%s",
+            type(exc).__name__,
+        )
+        raise RuntimeError(
+            "PASSWORD_RESET_OTP_PEPPER missing or weak — refusing to start webapi"
+        ) from exc
+
     port = int(os.environ.get("BACKEND_PORT", os.environ.get("PORT", "8006")))
     if port in EXPO_PORTS:
         logger.error(
@@ -4326,40 +6054,135 @@ async def seed():
                 global _CATALOG_MYSQL_LIVE
                 _CATALOG_MYSQL_LIVE = True
                 logger.info(
-                    "Catalog ready (%s): %s products in %sms",
+                    "Catalog ready (%s): %s products in %sms (hot_lists=%s)",
                     info.get("source") or "catalog",
                     info.get("products"),
                     info.get("load_ms"),
+                    info.get("hot_lists_warmed"),
                 )
+                # Serve the saved homepage at once, then refresh it in the background.
+                try:
+                    _seed_public_home_rails_from_disk()
+                    if "woo:all:18:public" in _home_rails_cache:
+                        _schedule_home_rails_refresh("woo:all:18:public", "all", 18, None)
+                        logger.info("Home rails served from disk; refresh scheduled")
+                    elif hasattr(get_woo_db(), "home_rails"):
+                        payload = await asyncio.to_thread(
+                            get_woo_db().home_rails, part="all", limit=18, user=None
+                        )
+                        _remember_home_rails("woo:all:18:public", payload)
+                        logger.info(
+                            "Home rails cache primed (%s sections)",
+                            len(payload.get("sections") or []),
+                        )
+                except Exception as rail_exc:
+                    logger.warning("Home rails warm skipped: %s", rail_exc)
             except Exception as exc:
                 logger.warning("Catalog warm failed: %s", exc)
                 if _is_catalog_connectivity_error(exc):
                     _enable_memory_catalog_fallback(str(exc))
 
-        asyncio.create_task(_warm_catalog())
+        # Stagger warm-up across uvicorn workers so restart does not stampede Hostinger MySQL.
+        async def _warm_catalog_staggered() -> None:
+            await asyncio.sleep((os.getpid() % 3) * 1.5)
+            await _warm_catalog()
+
+        asyncio.create_task(_warm_catalog_staggered())
         logger.info("Catalog source: MySQL clone (USE_CATALOG_MYSQL=1, WooCommerce REST disabled)")
 
-    if os.environ.get("SYNC_CATALOG_ON_STARTUP", "0") == "1":
-        async def _sync_loop() -> None:
-            from jobs.sync_catalog import sync_catalog_tick
+        # Optional: push curated /banners to samphone.pt Elementor (off unless SAMPHONE_PUSH_TO_PT=1).
+        from platform_sync import push_to_pt_enabled
 
-            await asyncio.sleep(30)
-            tick = 0
-            # Full public-band remap about once per day (every ~288 ticks at 5 min).
-            public_every = max(1, int(os.environ.get("SYNC_PUBLIC_PRICES_EVERY_TICKS", "288")))
-            while True:
+        if (
+            push_to_pt_enabled()
+            and os.environ.get("PUBLISH_BANNERS_ON_STARTUP", "0") == "1"
+            and _try_acquire_bg_job_lock("banner_publish")
+        ):
+            async def _publish_banners_once() -> None:
+                await asyncio.sleep(8 + (os.getpid() % 3))
                 try:
-                    tick += 1
-                    result = await asyncio.to_thread(
-                        sync_catalog_tick,
-                        refresh_public_prices=(tick % public_every == 0),
-                    )
-                    logger.info("Catalog sync tick: %s", result)
-                except Exception as exc:
-                    logger.warning("Catalog sync tick failed: %s", exc)
-                await asyncio.sleep(int(os.environ.get("SYNC_CATALOG_INTERVAL_SEC", "300")))
+                    from live_mysql import push_home_banners_to_site
+                    from seed_data import BANNERS
 
-        asyncio.create_task(_sync_loop())
+                    urls = [str(u).strip() for u in BANNERS if str(u).strip()]
+                    result = await asyncio.to_thread(push_home_banners_to_site, urls)
+                    if result.get("ok") and not result.get("skipped"):
+                        logger.info("Published %s home banners to samphone.pt", result.get("slides"))
+                    else:
+                        logger.info("Banner publish skipped: %s", result.get("error") or result.get("reason"))
+                except Exception as exc:
+                    logger.warning("Banner publish on startup failed: %s", exc)
+
+            asyncio.create_task(_publish_banners_once())
+        else:
+            logger.info("Banner publish to samphone.pt disabled (SAMPHONE_PUSH_TO_PT / PUBLISH_BANNERS_ON_STARTUP off)")
+
+    if os.environ.get("SYNC_CATALOG_ON_STARTUP", "0") == "1":
+        if _try_acquire_bg_job_lock("catalog_sync"):
+            async def _sync_loop() -> None:
+                from jobs.sync_catalog import sync_catalog_tick
+
+                await asyncio.sleep(30)
+                tick = 0
+                # Full public-band remap about once per day (every ~288 ticks at 5 min).
+                public_every = max(1, int(os.environ.get("SYNC_PUBLIC_PRICES_EVERY_TICKS", "288")))
+                while True:
+                    try:
+                        # Don't burn Hostinger max_connections_per_hour while paused.
+                        cdb = get_woo_db().db if hasattr(get_woo_db(), "db") else None
+                        blocked = float(getattr(cdb, "_connect_blocked_until", 0) or 0)
+                        if blocked and time.time() < blocked:
+                            await asyncio.sleep(max(60, int(blocked - time.time())))
+                            continue
+                        tick += 1
+                        result = await asyncio.to_thread(
+                            sync_catalog_tick,
+                            refresh_public_prices=(tick % public_every == 0),
+                        )
+                        logger.info("Catalog sync tick: %s", result)
+                    except Exception as exc:
+                        logger.warning("Catalog sync tick failed: %s", exc)
+                    await asyncio.sleep(int(os.environ.get("SYNC_CATALOG_INTERVAL_SEC", "300")))
+
+            asyncio.create_task(_sync_loop())
+        else:
+            logger.info("Catalog sync loop skipped on this worker (another worker holds the lock)")
+
+    # Default OFF: do not copy PT titles/descriptions onto EU/app (shared = image/price/stock/banners).
+    from platform_sync import sync_titles_loop_enabled
+
+    if sync_titles_loop_enabled():
+        if _try_acquire_bg_job_lock("title_sync"):
+            async def _title_sync_loop() -> None:
+                from jobs.sync_catalog import sync_changed_products, sync_names_and_titles, sync_term_names
+
+                await asyncio.sleep(15)
+                try:
+                    full = await asyncio.to_thread(sync_names_and_titles)
+                    logger.info("Title sync from samphone.pt: %s", full)
+                except Exception as exc:
+                    logger.warning("Title sync from samphone.pt failed: %s", exc)
+                while True:
+                    try:
+                        changed = await asyncio.to_thread(sync_changed_products, since_minutes=30, limit=500)
+                        terms = await asyncio.to_thread(sync_term_names)
+                        if int(changed.get("changed_posts") or 0) or int(terms.get("updated") or 0):
+                            logger.info(
+                                "Title follow-up sync: products=%s terms=%s",
+                                changed.get("changed_posts"),
+                                terms.get("updated"),
+                            )
+                    except Exception as exc:
+                        logger.warning("Title follow-up sync failed: %s", exc)
+                    await asyncio.sleep(int(os.environ.get("SYNC_TITLES_INTERVAL_SEC", "300")))
+
+            asyncio.create_task(_title_sync_loop())
+        else:
+            logger.info("Title sync loop skipped on this worker (another worker holds the lock)")
+    else:
+        logger.info(
+            "Title sync from samphone.pt disabled (SYNC_TITLES off — shared fields are image, B2B price, stock, banners)"
+        )
 
     if USE_APP_MYSQL and get_app_db().configured():
         ok = await asyncio.to_thread(get_app_db().probe_startup)
@@ -4372,10 +6195,45 @@ async def seed():
             except Exception as exc:
                 logger.warning("App MySQL post-probe setup deferred: %s", exc)
         else:
-            # Dev/local fallback so auth/wholesale still work when Hostinger blocks this IP.
-            _enable_memory_catalog_fallback(
-                "App MySQL probe failed — check Hostinger remote MySQL + IP allowlist"
+            # Auth/orders may be degraded, but do NOT force the product catalog onto
+            # seed JSON — that empties Home rails and burns the Hostinger quota further.
+            logger.warning(
+                "App MySQL probe failed — auth/orders may be limited. "
+                "Catalog keeps using MySQL/seed independently. Check Hostinger remote MySQL + IP allowlist."
             )
+
+    async def _retry_catalog_mysql() -> None:
+        """Re-enable catalog MySQL after Hostinger hourly quota / blips reset."""
+        global _CATALOG_MYSQL_LIVE, USE_MEMORY
+        await asyncio.sleep(90)
+        while True:
+            try:
+                if _woo_catalog_enabled():
+                    await asyncio.sleep(300)
+                    continue
+                if not get_woo_db().configured():
+                    await asyncio.sleep(300)
+                    continue
+                health = await asyncio.to_thread(get_woo_db().db.health)
+                if health.get("ok"):
+                    _CATALOG_MYSQL_LIVE = True
+                    USE_MEMORY = False
+                    os.environ["USE_MEMORY"] = "0"
+                    data_store.USE_MEMORY = False
+                    _home_rails_cache.clear()
+                    logger.info(
+                        "Catalog MySQL recovered (%s products) — leaving seed fallback",
+                        health.get("published_products"),
+                    )
+                    await asyncio.sleep(600)
+                else:
+                    await asyncio.sleep(180)
+            except Exception as exc:
+                logger.warning("Catalog MySQL retry failed: %s", exc)
+                await asyncio.sleep(180)
+
+    if USE_CATALOG_MYSQL or get_woo_db().configured():
+        asyncio.create_task(_retry_catalog_mysql())
 
     async def _cart_abandonment_loop() -> None:
         """Periodic abandoned-cart reminders. Skipped in local/dev unless explicitly enabled."""
@@ -4427,6 +6285,26 @@ async def seed():
 
     asyncio.create_task(_cart_abandonment_loop())
 
+    async def _engagement_email_loop() -> None:
+        """Wishlist / recently-viewed reminders for website + app accounts."""
+        from engagement_email_jobs import engagement_emails_enabled, process_engagement_emails
+
+        if not engagement_emails_enabled():
+            logger.info(
+                "Engagement email job disabled "
+                "(set ENABLE_ENGAGEMENT_EMAILS=1 or ENABLE_ABANDONED_CART_EMAILS=1)"
+            )
+            return
+        await asyncio.sleep(180)
+        while True:
+            try:
+                await process_engagement_emails(None)
+            except Exception as exc:
+                logger.warning("Engagement email job failed: %s", exc)
+            await asyncio.sleep(3600)
+
+    asyncio.create_task(_engagement_email_loop())
+
     async def _alert_email_loop() -> None:
         from jobs.alert_emails import process_alert_emails
 
@@ -4474,6 +6352,10 @@ async def shutdown_db_client():
         from integrations.dpd.client import close_dpd_client
 
         await close_dpd_client()
+    except Exception:
+        pass
+    try:
+        await redis_cache.close()
     except Exception:
         pass
     if client:

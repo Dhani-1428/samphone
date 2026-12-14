@@ -1,6 +1,7 @@
 import { hrefForCartKey, resolveCatalogProduct } from "@/data/catalog";
 import { colorCartSlug, getPrimaryImageUrl, parseWooCartKey, type WooProduct } from "@/lib/woocommerce";
 import { catalogUnitPrice, type PriceUser } from "@/lib/customer-price";
+import { toDisplayedCatalogPrice } from "@/lib/vat-display";
 
 export type CartLinePreview = {
   cartKey: string;
@@ -16,6 +17,13 @@ export type CartLinePreview = {
   sku?: string | null;
   variantLabel?: string | null;
   inStock?: boolean;
+  /** Product record is still loading, so name, photo, and price are not ready. */
+  pending?: boolean;
+};
+
+export type VatDisplayCountries = {
+  accountCountry?: string | null;
+  deliveryCountry?: string | null;
 };
 
 export function buildWooProductMap(products: WooProduct[]): Map<number, WooProduct> {
@@ -27,6 +35,7 @@ export function buildCartLinePreview(
   qty: number,
   wooById: Map<number, WooProduct>,
   user?: PriceUser,
+  vatCountries?: VatDisplayCountries,
 ): CartLinePreview {
   const href = hrefForCartKey(cartKey);
   const wooKey = parseWooCartKey(cartKey);
@@ -35,7 +44,11 @@ export function buildCartLinePreview(
     const swatch = wooKey.colorSlug
       ? w?.colorSwatches?.find((s) => colorCartSlug(s.label) === wooKey.colorSlug)
       : undefined;
-    const unit = w ? catalogUnitPrice(w, user) : null;
+    const gross = w ? catalogUnitPrice(w, user) : null;
+    const unit = toDisplayedCatalogPrice(gross, w, {
+      accountCountry: vatCountries?.accountCountry,
+      deliveryCountry: vatCountries?.deliveryCountry,
+    });
     return {
       cartKey,
       qty,
@@ -44,7 +57,7 @@ export function buildCartLinePreview(
       href,
       unitPrice: unit,
       isWoo: true,
-      productId: w?.cloudId || String(wooKey.id),
+      productId: String(wooKey.id),
       minOrderQty: w?.minOrderQty,
       dealerOnly: w?.dealerOnly,
       sku: w?.sku || null,

@@ -70,7 +70,8 @@ export default function ProductDetailLayout({
   restockProductId?: string;
   priceLabel?: string | null;
   oldPriceLabel?: string | null;
-  vatNote?: boolean;
+  /** When true, show VAT included. Pass a locale key for included/excluded copy. */
+  vatNote?: boolean | "pdp_vat_included" | "pdp_vat_excluded";
   swatches?: ReactNode;
   descriptionHtml?: string | null;
   extraInfo?: ReactNode;
@@ -110,11 +111,9 @@ export default function ProductDetailLayout({
               <div className="relative">
                 <ProductImageGallery images={gallery} productName={displayTitle} preferredSrc={preferredSrc} />
                 {!stockOn ? (
-                  <div className="pointer-events-none absolute inset-0 z-[15] flex items-center justify-center rounded-lg bg-black/20">
-                    <span className="px-3 text-center text-sm font-extrabold uppercase tracking-wide text-white drop-shadow-[0_1px_4px_rgba(0,0,0,0.85)]">
-                      {t("pdp_out_of_stock")}
-                    </span>
-                  </div>
+                  <span className="pointer-events-none absolute left-3 top-3 z-30 rounded-md bg-[#111111] px-2.5 py-1 text-[11px] font-extrabold uppercase tracking-wide text-white">
+                    {t("pdp_out_of_stock")}
+                  </span>
                 ) : null}
               </div>
             )}
@@ -194,7 +193,11 @@ export default function ProductDetailLayout({
                   {oldPriceLabel ? (
                     <p className="mt-0.5 text-sm text-muted-foreground line-through">{oldPriceLabel}</p>
                   ) : null}
-                  {vatNote ? <p className="mt-1 text-xs text-[#333333]">{t("pdp_vat_included")}</p> : null}
+                  {vatNote ? (
+                    <p className="mt-1 text-xs text-[#333333]">
+                      {t(vatNote === true ? "pdp_vat_included" : vatNote)}
+                    </p>
+                  ) : null}
                 </div>
               ) : null}
 

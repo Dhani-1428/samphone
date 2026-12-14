@@ -5,29 +5,35 @@ import { FaCcMastercard, FaCcPaypal, FaCcVisa } from "react-icons/fa";
 import { useCart } from "@/contexts/CartContext";
 import { useLang } from "@/contexts/LanguageContext";
 import { useAuth } from "@/contexts/AuthContext";
-import { useProductCatalog } from "@/contexts/ProductCatalogContext";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import CatalogImage from "@/components/CatalogImage";
-import { buildCartLinePreview, buildWooProductMap } from "@/lib/cart-line-preview";
+import CheckoutShippingMethod, {
+  type CheckoutShipMethod,
+} from "@/components/CheckoutShippingMethod";
+import { useCartLinePreviews } from "@/hooks/useCartLinePreviews";
 import {
   CHECKOUT_DRAFT_KEY,
   createCloudOrder,
+  fetchDpdPontos,
   startStripeCheckout,
   type CheckoutDraft,
+  type DpdPonto,
 } from "@/lib/samphone-cloud";
-import { clearTradeInVoucher, loadTradeInVoucher } from "@/lib/trade-in";
 import { hideStoreCart } from "@/lib/storefront-preview";
+import { loginHref } from "@/lib/safeRedirect";
+import { PHONE_COUNTRIES, shippingCountryName } from "@/components/RegisterAuthExtras";
+import { deliveryVatRate, includedVatAmount, quoteShipping } from "@/lib/shipping-rates";
+import { pricesExcludeVat } from "@/lib/vat-display";
+import { useVatDisplayCountries } from "@/hooks/useVatDisplayCountries";
+import { LEGAL_LINKS } from "@/config/samphone";
 
 function euro(value: number): string {
   return new Intl.NumberFormat("pt-PT", { style: "currency", currency: "EUR" }).format(value);
 }
 
-const FREE_SHIP_THRESHOLD = 150;
-const STANDARD_SHIPPING = 9.9;
-const VAT_RATE = 0.23;
 
 const PLACEHOLDER =
   "data:image/svg+xml," +
@@ -38,32 +44,43 @@ const PLACEHOLDER =
 export default function CheckoutPage() {
   const { items, clearCart, totalItems } = useCart();
   const { t } = useLang();
-  const { user } = useAuth();
+  const { user, authReady } = useAuth();
   const [, setLocation] = useLocation();
-  const { products: wooProducts } = useProductCatalog();
-  const wooById = useMemo(() => buildWooProductMap(wooProducts), [wooProducts]);
   const [checkoutBusy, setCheckoutBusy] = useState(false);
   const [checkoutError, setCheckoutError] = useState<string | null>(null);
   const [checkoutOk, setCheckoutOk] = useState(false);
+  const [paidReturn, setPaidReturn] = useState(
+    () => new URLSearchParams(window.location.search).get("checkout") === "success",
+  );
+  const [returnDraft, setReturnDraft] = useState<{ draft: CheckoutDraft; sessionId: string } | null>(null);
   const [fullName, setFullName] = useState(user?.name ?? "");
   const [phone, setPhone] = useState(user?.phone ?? "");
   const [address, setAddress] = useState("");
   const [city, setCity] = useState("Lisboa");
   const [postal, setPostal] = useState("");
-  const [country, setCountry] = useState("Portugal");
+  const [country, setCountry] = useState(shippingCountryName(user?.country));
   const [companyName, setCompanyName] = useState(user?.businessName ?? "");
   const [vatNumber, setVatNumber] = useState(user?.vatNumber ?? "");
   const [notes, setNotes] = useState("");
-  const [shipping, setShipping] = useState("standard");
-  const [payMethod, setPayMethod] = useState("card");
-  const [tradeIn, setTradeIn] = useState(() => loadTradeInVoucher());
+  const [shipping, setShipping] = useState<CheckoutShipMethod>("dpd_ponto");
+  const [pontos, setPontos] = useState<DpdPonto[]>([]);
+  const [pontosBusy, setPontosBusy] = useState(false);
+  const [pontosError, setPontosError] = useState<string | null>(null);
+  const [selectedPontoId, setSelectedPontoId] = useState<string>("");
+  const [payAtStore, setPayAtStore] = useState(false);
+  const [acceptTerms, setAcceptTerms] = useState(false);
+  const [confirmation, setConfirmation] = useState<{
+    orderNumber?: string;
+    totalLabel: string;
+    shippingLabel: string;
+    payAtStore: boolean;
+  } | null>(null);
 
-  const lines = useMemo(() => {
-    return Object.entries(items)
-      .filter(([, q]) => q > 0)
-      .map(([cartKey, qty]) => buildCartLinePreview(cartKey, qty, wooById, user))
-      .sort((a, b) => a.name.localeCompare(b.name));
-  }, [items, wooById, user]);
+  const resolvedLines = useCartLinePreviews(items, user, country);
+  const lines = useMemo(
+    () => [...resolvedLines].sort((a, b) => a.name.localeCompare(b.name)),
+    [resolvedLines],
+  );
 
   const subtotal = useMemo(() => {
     let sum = 0;
@@ -78,23 +95,107 @@ export default function CheckoutPage() {
     return { sum, missing };
   }, [lines]);
 
-  const shippingCost = shipping === "pickup" || subtotal.sum >= FREE_SHIP_THRESHOLD ? 0 : STANDARD_SHIPPING;
-  const vatIncluded = subtotal.sum - subtotal.sum / (1 + VAT_RATE);
+  const shipQuote = useMemo(
+    () =>
+      quoteShipping({
+        country,
+        subtotal: subtotal.sum,
+        user,
+        shippingMethod: shipping,
+      }),
+    [country, subtotal.sum, user, shipping],
+  );
+  const shippingCost = shipQuote.cost;
+  const { accountCountry, deliveryCountry } = useVatDisplayCountries(country);
+  const excludeVat = pricesExcludeVat({ accountCountry, deliveryCountry });
+  const vatRate = excludeVat ? 0 : deliveryVatRate(country);
+  const vatIncluded = excludeVat ? 0 : includedVatAmount(subtotal.sum, country);
   const grandTotal = subtotal.sum + shippingCost;
 
   useEffect(() => {
     if (hideStoreCart()) return;
-    if (!user) {
-      setLocation(`/login?next=${encodeURIComponent("/checkout")}`);
+    if (!authReady) return;
+    if (!user?.email) {
+      setLocation(loginHref("/checkout"));
     }
-  }, [user, setLocation]);
+  }, [authReady, user, setLocation]);
 
   useEffect(() => {
     if (hideStoreCart()) return;
-    if (user && lines.length === 0 && !checkoutOk) {
+    if (user?.email && lines.length === 0 && !checkoutOk && !paidReturn) {
       setLocation("/cart");
     }
-  }, [user, lines.length, checkoutOk, setLocation]);
+  }, [user, lines.length, checkoutOk, paidReturn, setLocation]);
+
+  useEffect(() => {
+    if (!user) return;
+    if (user.name) setFullName((prev) => prev || user.name);
+    if (user.phone) setPhone((prev) => prev || user.phone || "");
+    if (user.country) setCountry(shippingCountryName(user.country));
+    if (user.businessName) setCompanyName((prev) => prev || user.businessName || "");
+    if (user.vatNumber) setVatNumber((prev) => prev || user.vatNumber || "");
+  }, [user]);
+
+  const selectedPonto = useMemo(
+    () => pontos.find((p) => p.id === selectedPontoId) || null,
+    [pontos, selectedPontoId],
+  );
+
+  useEffect(() => {
+    if (shipping !== "dpd_ponto") {
+      setPontosError(null);
+      return;
+    }
+    const queryAddress = address.trim();
+    const queryPostal = postal.trim();
+    const queryCity = city.trim();
+    if (!queryPostal && !queryAddress && !queryCity) {
+      setPontos([]);
+      setSelectedPontoId("");
+      return;
+    }
+    let cancelled = false;
+    const timer = window.setTimeout(() => {
+      setPontosBusy(true);
+      setPontosError(null);
+      fetchDpdPontos({
+        address: queryAddress,
+        postalCode: queryPostal,
+        city: queryCity,
+        country,
+        limit: 10,
+      })
+        .then((items) => {
+          if (cancelled) return;
+          setPontos(items);
+          setSelectedPontoId((prev) => (items.some((p) => p.id === prev) ? prev : items[0]?.id || ""));
+        })
+        .catch((e) => {
+          if (cancelled) return;
+          setPontos([]);
+          setSelectedPontoId("");
+          setPontosError(e instanceof Error ? e.message : t("checkout_dpd_ponto_empty"));
+        })
+        .finally(() => {
+          if (!cancelled) setPontosBusy(false);
+        });
+    }, 450);
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
+  }, [shipping, address, postal, city, country, t]);
+
+  const shippingLabelFor = (method: string) => {
+    if (method === "pickup") return t("checkout_shipping_pickup");
+    if (method === "dpd_ponto") {
+      if (selectedPonto) {
+        return `${t("checkout_shipping_dpd_ponto")} · ${selectedPonto.name}`;
+      }
+      return t("checkout_shipping_dpd_ponto");
+    }
+    return t("checkout_shipping_standard");
+  };
 
   const handleCheckout = async () => {
     if (hideStoreCart()) return;
@@ -105,8 +206,8 @@ export default function CheckoutPage() {
       setCheckoutError(t("cart_checkout_note"));
       return;
     }
-    if (!user) {
-      setLocation(`/login?next=${encodeURIComponent("/checkout")}`);
+    if (!user?.email) {
+      setLocation(loginHref("/checkout"));
       return;
     }
     if (!fullName.trim() || !phone.trim() || !address.trim() || !city.trim() || !postal.trim() || !country.trim()) {
@@ -123,7 +224,15 @@ export default function CheckoutPage() {
       setCheckoutError(t("moq_error", { qty: String(moqFail.minOrderQty), name: moqFail.name }));
       return;
     }
-    const tradeNote = tradeIn ? `Trade-in ${tradeIn.code} (€${tradeIn.value})` : "";
+    if (!acceptTerms) {
+      setCheckoutError(t("checkout_terms_required"));
+      return;
+    }
+    if (shipping === "dpd_ponto" && !selectedPonto) {
+      setCheckoutError(t("checkout_dpd_ponto_required"));
+      return;
+    }
+    const paymentMethod = shipping === "pickup" ? "pay_in_store" : "card";
     const draft: CheckoutDraft = {
       items: payload,
       full_name: fullName.trim(),
@@ -135,25 +244,33 @@ export default function CheckoutPage() {
       company_name: isBiz ? companyName.trim() : undefined,
       vat_number: isBiz ? vatNumber.trim() : undefined,
       shipping_method: shipping,
-      payment_method: payMethod,
-      notes: [notes.trim(), tradeNote].filter(Boolean).join("\n"),
+      payment_method: paymentMethod,
+      notes: notes.trim(),
+      dpd_ponto: shipping === "dpd_ponto" && selectedPonto ? selectedPonto : undefined,
     };
     setCheckoutBusy(true);
     setCheckoutError(null);
     try {
-      const stripePay =
-        payMethod === "card" ||
-        payMethod === "mb_way" ||
-        payMethod === "multibanco" ||
-        payMethod === "google_pay" ||
-        payMethod === "apple_pay";
-      if (stripePay) {
-        sessionStorage.setItem(CHECKOUT_DRAFT_KEY, JSON.stringify(draft));
-        const url = await startStripeCheckout(payload, { successPath: "/checkout?checkout=success" });
-        window.location.assign(url);
+      if (paymentMethod === "card") {
+        const started = await startStripeCheckout(payload, {
+          successPath: "/checkout?checkout=success",
+          shippingMethod: shipping,
+          country: country.trim(),
+          paymentMethod,
+          fullName: draft.full_name,
+          phone: draft.phone,
+          address: draft.address,
+          city: draft.city,
+          postalCode: draft.postal_code,
+        });
+        sessionStorage.setItem(
+          CHECKOUT_DRAFT_KEY,
+          JSON.stringify({ ...draft, stripe_checkout_session_id: started.sessionId }),
+        );
+        window.location.assign(started.url);
         return;
       }
-      await createCloudOrder({
+      const created = await createCloudOrder({
         items: payload.map((row) => ({ product_id: row.productId, quantity: row.quantity })),
         full_name: draft.full_name,
         phone: draft.phone,
@@ -163,11 +280,65 @@ export default function CheckoutPage() {
         country: draft.country,
         company_name: draft.company_name,
         vat_number: draft.vat_number,
-        payment_method: payMethod,
+        payment_method: paymentMethod,
         shipping_method: shipping,
         notes: draft.notes || undefined,
+        dpd_ponto: draft.dpd_ponto,
       });
       clearCart();
+      setPayAtStore(true);
+      setConfirmation({
+        orderNumber: created.orderNumber,
+        totalLabel: euro(grandTotal),
+        shippingLabel: shippingLabelFor(shipping),
+        payAtStore: true,
+      });
+      setCheckoutOk(true);
+    } catch (e) {
+      setCheckoutError(e instanceof Error ? e.message : t("checkout_place_order"));
+    } finally {
+      setCheckoutBusy(false);
+    }
+  };
+
+  const finishPaidOrder = async (draft: CheckoutDraft, sessionId: string) => {
+    setCheckoutBusy(true);
+    setCheckoutError(null);
+    try {
+      const created = await createCloudOrder({
+        items: draft.items.map((row) => ({ product_id: row.productId, quantity: row.quantity })),
+        full_name: draft.full_name,
+        phone: draft.phone,
+        address: draft.address,
+        city: draft.city,
+        postal_code: draft.postal_code,
+        country: draft.country,
+        company_name: draft.company_name,
+        vat_number: draft.vat_number,
+        payment_method: draft.payment_method,
+        shipping_method: draft.shipping_method,
+        notes: draft.notes || undefined,
+        dpd_ponto: draft.dpd_ponto,
+        stripe_checkout_session_id: sessionId || undefined,
+      });
+      sessionStorage.removeItem(CHECKOUT_DRAFT_KEY);
+      clearCart();
+      const shipLabel =
+        draft.shipping_method === "pickup"
+          ? t("checkout_shipping_pickup")
+          : draft.shipping_method === "dpd_ponto"
+            ? draft.dpd_ponto
+              ? `${t("checkout_shipping_dpd_ponto")} · ${draft.dpd_ponto.name}`
+              : t("checkout_shipping_dpd_ponto")
+            : t("checkout_shipping_standard");
+      const totalFromOrder =
+        created.totalEur != null && Number.isFinite(created.totalEur) ? euro(created.totalEur) : null;
+      setConfirmation({
+        orderNumber: created.orderNumber,
+        totalLabel: totalFromOrder || "—",
+        shippingLabel: shipLabel,
+        payAtStore: false,
+      });
       setCheckoutOk(true);
     } catch (e) {
       setCheckoutError(e instanceof Error ? e.message : t("checkout_place_order"));
@@ -179,6 +350,7 @@ export default function CheckoutPage() {
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);
     if (params.get("checkout") !== "success") return;
+    setPaidReturn(true);
     const raw = sessionStorage.getItem(CHECKOUT_DRAFT_KEY);
     if (!raw) {
       setCheckoutOk(true);
@@ -190,37 +362,24 @@ export default function CheckoutPage() {
     } catch {
       return;
     }
-    void (async () => {
-      setCheckoutBusy(true);
-      try {
-        await createCloudOrder({
-          items: draft.items.map((row) => ({ product_id: row.productId, quantity: row.quantity })),
-          full_name: draft.full_name,
-          phone: draft.phone,
-          address: draft.address,
-          city: draft.city,
-          postal_code: draft.postal_code,
-          country: draft.country,
-          company_name: draft.company_name,
-          vat_number: draft.vat_number,
-          payment_method: draft.payment_method,
-          shipping_method: draft.shipping_method,
-          notes: draft.notes || undefined,
-        });
-        sessionStorage.removeItem(CHECKOUT_DRAFT_KEY);
-        clearCart();
-        setCheckoutOk(true);
-      } catch (e) {
-        setCheckoutError(e instanceof Error ? e.message : t("checkout_place_order"));
-      } finally {
-        setCheckoutBusy(false);
-      }
-    })();
-  }, [clearCart, t]);
+    const sessionId = params.get("session_id") || draft.stripe_checkout_session_id || "";
+    setReturnDraft({ draft, sessionId });
+    void finishPaidOrder(draft, sessionId);
+    // Run once when Stripe sends the shopper back.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   if (hideStoreCart()) return <Redirect to="/" />;
 
-  if (!user) return null;
+  if (!authReady) {
+    return (
+      <div className="flex min-h-[40vh] items-center justify-center text-sm text-muted-foreground">
+        …
+      </div>
+    );
+  }
+
+  if (!user?.email) return null;
 
   return (
     <div className="min-h-screen bg-[#F4F6F8] pb-16">
@@ -252,11 +411,66 @@ export default function CheckoutPage() {
         </div>
 
         {checkoutOk ? (
+          <div className="mx-auto max-w-xl rounded-2xl border border-black/[0.06] bg-white p-8 shadow-[0_8px_24px_rgba(17,24,39,0.04)]">
+            <p className="text-center text-lg font-semibold text-emerald-700">{t("checkout_success")}</p>
+            {(confirmation?.payAtStore || payAtStore) ? (
+              <p className="mt-2 text-center text-base font-semibold text-[#111111]">{t("checkout_pay_at_store")}</p>
+            ) : null}
+            <p className="mt-2 text-center text-sm text-[#6b7280]">{t("checkout_success_email_note")}</p>
+            {confirmation ? (
+              <dl className="mt-6 space-y-3 rounded-xl border border-black/[0.06] bg-[#F7F8FA] px-4 py-4 text-sm">
+                {confirmation.orderNumber ? (
+                  <div className="flex items-center justify-between gap-3">
+                    <dt className="text-[#6b7280]">{t("checkout_success_order_label")}</dt>
+                    <dd className="font-semibold tabular-nums text-[#111111]">#{confirmation.orderNumber}</dd>
+                  </div>
+                ) : null}
+                <div className="flex items-center justify-between gap-3">
+                  <dt className="text-[#6b7280]">{t("checkout_success_ship_label")}</dt>
+                  <dd className="font-medium text-[#111111]">{confirmation.shippingLabel}</dd>
+                </div>
+                <div className="flex items-center justify-between gap-3">
+                  <dt className="text-[#6b7280]">{t("checkout_success_total_label")}</dt>
+                  <dd className="font-bold tabular-nums text-[#111111]">{confirmation.totalLabel}</dd>
+                </div>
+              </dl>
+            ) : null}
+            <p className="mt-5 text-left text-[13px] leading-relaxed text-[#4b5563]">
+              {t("checkout_withdrawal_notice")}
+            </p>
+            <p className="mt-3 flex flex-wrap gap-x-3 gap-y-1 text-[13px]">
+              <Link href={LEGAL_LINKS.refunds} className="font-semibold text-[#243f9f] hover:underline">
+                {t("checkout_link_refunds")}
+              </Link>
+              <Link href={LEGAL_LINKS.shipping} className="font-semibold text-[#243f9f] hover:underline">
+                {t("checkout_link_shipping")}
+              </Link>
+              <Link href={LEGAL_LINKS.warranty} className="font-semibold text-[#243f9f] hover:underline">
+                {t("checkout_link_warranty")}
+              </Link>
+            </p>
+            <div className="mt-6 flex flex-wrap items-center justify-center gap-4">
+              <Link href="/account?section=orders" className="text-sm font-semibold text-[#243f9f] hover:underline">
+                {t("checkout_success_view_orders")}
+              </Link>
+              <Link href="/" className="text-sm font-medium text-brand hover:underline">
+                {t("cart_sider_continue")}
+              </Link>
+            </div>
+          </div>
+        ) : paidReturn ? (
           <div className="rounded-2xl border border-black/[0.06] bg-white p-8 text-center shadow-[0_8px_24px_rgba(17,24,39,0.04)]">
-            <p className="text-lg font-semibold text-emerald-700">{t("checkout_success")}</p>
-            <Link href="/" className="mt-4 inline-block text-sm font-medium text-brand hover:underline">
-              {t("cart_sider_continue")}
-            </Link>
+            <p className="text-lg font-semibold text-[#111111]">{t("checkout_page_title")}</p>
+            {checkoutError ? <p className="mt-3 text-sm text-red-600">{checkoutError}</p> : null}
+            {returnDraft && !checkoutBusy ? (
+              <Button
+                className="mt-5 h-12 rounded-full bg-[#243f9f] px-8 text-sm font-semibold text-white hover:bg-[#1a327c]"
+                disabled={checkoutBusy}
+                onClick={() => void finishPaidOrder(returnDraft.draft, returnDraft.sessionId)}
+              >
+                {t("checkout_place_order")}
+              </Button>
+            ) : null}
           </div>
         ) : (
           <div className="grid items-start gap-6 lg:grid-cols-[minmax(0,1fr)_340px]">
@@ -283,8 +497,19 @@ export default function CheckoutPage() {
                   <Input value={postal} onChange={(e) => setPostal(e.target.value)} />
                 </div>
                 <div className="space-y-1.5 sm:col-span-2">
-                  <Label>{t("checkout_country")}</Label>
-                  <Input value={country} onChange={(e) => setCountry(e.target.value)} />
+                  <Label htmlFor="checkout-country">{t("checkout_country")}</Label>
+                  <select
+                    id="checkout-country"
+                    value={shippingCountryName(country)}
+                    onChange={(e) => setCountry(e.target.value)}
+                    className="h-10 w-full rounded-md border border-black/[0.12] bg-white px-3 text-sm"
+                  >
+                    {PHONE_COUNTRIES.map((c) => (
+                      <option key={c.code} value={c.name}>
+                        {c.flag} {c.name}
+                      </option>
+                    ))}
+                  </select>
                 </div>
                 {(user.accountType || "").toLowerCase() === "b2b" ? (
                   <>
@@ -303,40 +528,95 @@ export default function CheckoutPage() {
                   <Textarea value={notes} onChange={(e) => setNotes(e.target.value)} rows={3} />
                 </div>
               </div>
-              <fieldset className="mt-6 space-y-2">
-                <legend className="text-sm font-medium">{t("checkout_shipping")}</legend>
-                {(
+              <CheckoutShippingMethod
+                value={shipping}
+                onChange={setShipping}
+                options={(
                   [
-                    ["standard", t("checkout_shipping_standard")],
-                    ["pickup", t("checkout_shipping_pickup")],
-                    ["business", t("checkout_shipping_business")],
+                    {
+                      id: "dpd_ponto" as const,
+                      title: t("checkout_ship_dpd_ponto"),
+                      subtitle: t("checkout_ship_dpd_ponto_sub"),
+                    },
+                    {
+                      id: "standard" as const,
+                      title: t("checkout_ship_dpd_home"),
+                      subtitle: t("checkout_ship_dpd_home_sub"),
+                    },
+                    {
+                      id: "pickup" as const,
+                      title: t("checkout_ship_store"),
+                      subtitle: t("checkout_ship_store_sub"),
+                    },
                   ] as const
-                ).map(([id, label]) => (
-                  <label key={id} className="flex items-center gap-2 text-sm">
-                    <input type="radio" name="ship" checked={shipping === id} onChange={() => setShipping(id)} />
-                    {label}
-                  </label>
-                ))}
-              </fieldset>
-              <fieldset className="mt-5 space-y-2">
-                <legend className="text-sm font-medium">{t("checkout_pay")}</legend>
-                {(
-                  [
-                    ["card", t("checkout_pay_card")],
-                    ["mb_way", t("checkout_pay_mbway")],
-                    ["multibanco", t("checkout_pay_multibanco")],
-                    ["google_pay", t("checkout_pay_gpay")],
-                    ["apple_pay", t("checkout_pay_apple")],
-                    ["cash_on_delivery", t("checkout_pay_cod")],
-                    ["pay_in_store", t("checkout_pay_store")],
-                  ] as const
-                ).map(([id, label]) => (
-                  <label key={id} className="flex items-center gap-2 text-sm">
-                    <input type="radio" name="pay" checked={payMethod === id} onChange={() => setPayMethod(id)} />
-                    {label}
-                  </label>
-                ))}
-              </fieldset>
+                ).map((opt) => {
+                  const optionQuote = quoteShipping({
+                    country,
+                    subtotal: subtotal.sum,
+                    user,
+                    shippingMethod: opt.id,
+                  });
+                  const free = optionQuote.cost === 0;
+                  return {
+                    ...opt,
+                    free,
+                    priceLabel: free ? t("cart_shipping_free") : euro(optionQuote.cost),
+                  };
+                })}
+                pontoPanel={
+                  shipping === "dpd_ponto" ? (
+                    <div className="space-y-2 rounded-2xl border border-[#D6E2F7] bg-[#F7F9FD] p-3">
+                      <p className="text-xs text-[#3D4A63]">{t("checkout_dpd_ponto_hint")}</p>
+                      {pontosBusy ? (
+                        <p className="text-xs text-[#6b7280]">{t("checkout_dpd_ponto_loading")}</p>
+                      ) : null}
+                      {pontosError ? <p className="text-xs text-red-600">{pontosError}</p> : null}
+                      {!pontosBusy && !pontosError && pontos.length === 0 ? (
+                        <p className="text-xs text-[#6b7280]">{t("checkout_dpd_ponto_empty")}</p>
+                      ) : null}
+                      <ul className="max-h-56 space-y-1.5 overflow-y-auto">
+                        {pontos.map((ponto) => {
+                          const addr = [ponto.street, ponto.postcode, ponto.city]
+                            .filter(Boolean)
+                            .join(", ");
+                          const dist =
+                            ponto.distance_km != null && Number.isFinite(ponto.distance_km)
+                              ? `${ponto.distance_km.toFixed(2)} km`
+                              : null;
+                          return (
+                            <li key={ponto.id}>
+                              <label className="flex cursor-pointer gap-2 rounded-xl border border-transparent bg-white px-2.5 py-2 text-sm hover:border-[#243f9f]/40 has-[:checked]:border-[#243f9f]">
+                                <input
+                                  type="radio"
+                                  name="dpd_ponto"
+                                  className="mt-1"
+                                  checked={selectedPontoId === ponto.id}
+                                  onChange={() => setSelectedPontoId(ponto.id)}
+                                />
+                                <span className="min-w-0 flex-1">
+                                  <span className="block font-medium text-[#111111]">{ponto.name}</span>
+                                  <span className="block text-xs text-[#6b7280]">{addr}</span>
+                                  <span className="mt-0.5 block text-[11px] text-[#9aa3b2]">
+                                    {ponto.id}
+                                    {dist ? ` · ${dist}` : ""}
+                                  </span>
+                                </span>
+                              </label>
+                            </li>
+                          );
+                        })}
+                      </ul>
+                    </div>
+                  ) : null
+                }
+                freeShipHint={
+                  shipQuote.remainToFree > 0 && shipping !== "pickup" ? (
+                    <p className="text-xs font-medium text-[#243f9f]">
+                      {t("cart_free_ship_add", { amount: euro(shipQuote.remainToFree) })}
+                    </p>
+                  ) : null
+                }
+              />
               <p className="mt-4 text-xs text-[#9aa3b2]">{t("cart_checkout_note")}</p>
               {checkoutError ? <p className="mt-2 text-sm text-red-600">{checkoutError}</p> : null}
             </div>
@@ -369,34 +649,61 @@ export default function CheckoutPage() {
                   <dd className="tabular-nums text-[#111111]">{shippingCost === 0 ? t("cart_shipping_free") : euro(shippingCost)}</dd>
                 </div>
                 <div className="flex items-center justify-between text-[#4b5563]">
-                  <dt>{t("cart_vat")}</dt>
-                  <dd className="tabular-nums text-[#111111]">{euro(Math.max(0, vatIncluded))}</dd>
+                  <dt>{excludeVat ? t("cart_vat_excluded_label") : t("cart_vat_included_label")}</dt>
+                  <dd className="tabular-nums text-[#111111]">
+                    {excludeVat ? t("cart_vat_excluded_value") : euro(Math.max(0, vatIncluded))}
+                  </dd>
                 </div>
               </dl>
-              {tradeIn ? (
-                <p className="mt-3 text-sm">
-                  {t("trade_code_label")}: <span className="font-mono font-semibold">{tradeIn.code}</span>
-                  <button
-                    type="button"
-                    className="ml-2 text-xs text-[#9aa3b2] hover:text-red-600"
-                    onClick={() => {
-                      clearTradeInVoucher();
-                      setTradeIn(null);
-                    }}
-                  >
-                    {t("cart_remove_line")}
-                  </button>
-                </p>
-              ) : null}
               <div className="mt-4 flex items-center justify-between border-t border-black/[0.08] pt-4">
                 <span className="text-base font-bold text-[#111111]">{t("cart_total")}</span>
                 <span className="text-xl font-bold tabular-nums text-[#111111]">{subtotal.missing ? "—" : euro(grandTotal)}</span>
               </div>
-              <p className="mt-2 text-xs leading-relaxed text-[#9aa3b2]">{t("cart_vat_note")}</p>
+              <p className="mt-2 text-xs leading-relaxed text-[#9aa3b2]">
+                {excludeVat
+                  ? t("cart_vat_note_excluded")
+                  : vatRate > 0
+                    ? t("cart_vat_note")
+                    : t("cart_vat_note_zero")}
+              </p>
+              <div className="mt-4 rounded-xl border border-[#D7E2F0] bg-[#F7F9FD] px-3.5 py-3 text-[12px] leading-relaxed text-[#3D4A63]">
+                <p className="font-semibold text-[#121826]">{t("checkout_consumer_rights_title")}</p>
+                <p className="mt-1">{t("checkout_consumer_rights_body")}</p>
+                <p className="mt-2 flex flex-wrap gap-x-3 gap-y-1">
+                  <Link href={LEGAL_LINKS.refunds} className="font-semibold text-[#243f9f] hover:underline">
+                    {t("checkout_link_refunds")}
+                  </Link>
+                  <Link href={LEGAL_LINKS.shipping} className="font-semibold text-[#243f9f] hover:underline">
+                    {t("checkout_link_shipping")}
+                  </Link>
+                  <Link href={LEGAL_LINKS.warranty} className="font-semibold text-[#243f9f] hover:underline">
+                    {t("checkout_link_warranty")}
+                  </Link>
+                </p>
+              </div>
+              <label className="mt-4 flex items-start gap-2.5 text-xs leading-snug text-[#4b5563]">
+                <input
+                  type="checkbox"
+                  checked={acceptTerms}
+                  onChange={(e) => setAcceptTerms(e.target.checked)}
+                  className="mt-0.5 h-4 w-4 shrink-0"
+                />
+                <span>
+                  {t("checkout_terms_agree_prefix")}{" "}
+                  <Link href={LEGAL_LINKS.terms} className="font-semibold text-[#243f9f] underline">
+                    {t("checkout_terms_link")}
+                  </Link>{" "}
+                  {t("checkout_terms_and")}{" "}
+                  <Link href={LEGAL_LINKS.privacy} className="font-semibold text-[#243f9f] underline">
+                    {t("checkout_privacy_link")}
+                  </Link>
+                  .
+                </span>
+              </label>
               <Button
                 className="mt-5 h-12 w-full rounded-full bg-[#243f9f] text-sm font-semibold text-white hover:bg-[#1a327c]"
                 size="lg"
-                disabled={checkoutBusy || lines.length === 0}
+                disabled={checkoutBusy || lines.length === 0 || !acceptTerms}
                 onClick={() => void handleCheckout()}
               >
                 {t("checkout_place_order")}

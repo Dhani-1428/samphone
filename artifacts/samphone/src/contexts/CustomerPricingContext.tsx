@@ -5,11 +5,17 @@ import {
   useMemo,
   type ReactNode,
 } from "react";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useAuth } from "@/contexts/AuthContext";
-import type { ResolvedPriceApiResponse } from "@/lib/pricing-api";
+import {
+  resolveCustomerPrice,
+  type ResolvedPriceApiResponse,
+} from "@/lib/pricing-api";
 import type { WooProduct } from "@/lib/woocommerce";
 import { eurosToCents } from "@/lib/pricing-api";
-import { catalogUnitPrice, formatEuroAmount } from "@/lib/customer-price";
+import { catalogUnitPrice, formatEuroTight } from "@/lib/customer-price";
+import { toDisplayedCatalogPrice } from "@/lib/vat-display";
+import { useVatDisplayCountries } from "@/hooks/useVatDisplayCountries";
 
 interface CustomerPricingContextValue {
   enabled: boolean;
@@ -23,43 +29,33 @@ interface CustomerPricingContextValue {
 
 const CustomerPricingContext = createContext<CustomerPricingContextValue | null>(null);
 
-function localResolvedPrice(
-  product: WooProduct,
-  email: string | undefined,
-  user: ReturnType<typeof useAuth>["user"],
-): ResolvedPriceApiResponse {
-  const euros = catalogUnitPrice(product, user) ?? 0;
-  const cents = eurosToCents(euros);
-  const hasCustom = Boolean(user?.personalPricing?.length || user?.accountDiscountPercent);
-  return {
-    customerId: email ?? "",
-    resolved: {
-      unitPriceCents: cents,
-      basePriceCents: cents,
-      source: hasCustom ? "personal_discount" : "catalog",
-      vatRate: 0.23,
-      vatMode: "inclusive",
-    },
-    displayPriceCents: cents,
-    displayFormatted: formatEuroAmount(euros),
-    netCents: cents,
-    grossCents: cents,
-  };
-}
-
 export function CustomerPricingProvider({ children }: { children: ReactNode }) {
   const { user } = useAuth();
+  const qc = useQueryClient();
+
   const enabled = Boolean(user?.email);
 
   const resolveForProduct = useCallback(
-    async (product: WooProduct, _quantity = 1) => {
+    async (product: WooProduct, quantity = 1) => {
       if (!user?.email) return null;
-      return localResolvedPrice(product, user.email, user);
+      const display = catalogUnitPrice(product, user);
+      const basePriceCents = eurosToCents(display);
+      const categoryIds = product.categories?.map((c) => c.slug) ?? [];
+
+      return resolveCustomerPrice({
+        customerEmail: user.email,
+        wooProductId: product.id,
+        basePriceCents,
+        categoryIds,
+        quantity,
+      });
     },
     [user],
   );
 
-  const invalidate = useCallback(() => {}, []);
+  const invalidate = useCallback(() => {
+    void qc.invalidateQueries({ queryKey: ["customer-pricing"] });
+  }, [qc]);
 
   const value = useMemo(
     () => ({
@@ -84,28 +80,61 @@ export function useCustomerPricing() {
   return ctx;
 }
 
-/** Personalized price for a Woo product. Uses catalog + session discounts — no per-card API call. */
-export function useCustomerProductPrice(product: WooProduct | null, _quantity = 1) {
+/** Cached personalized price for a Woo product (storefront cards, PDP, cart). */
+export function useCustomerProductPrice(product: WooProduct | null, quantity = 1, active = true) {
   const { user } = useAuth();
+  const { resolveForProduct, enabled } = useCustomerPricing();
+  const { accountCountry, deliveryCountry } = useVatDisplayCountries();
 
   const catalogCents = useMemo(() => {
     if (!product) return 0;
-    return eurosToCents(catalogUnitPrice(product, user));
-  }, [product, user]);
+    const gross = catalogUnitPrice(product, user);
+    const shown = toDisplayedCatalogPrice(gross, product, { accountCountry, deliveryCountry });
+    return eurosToCents(shown);
+  }, [product, user, accountCountry, deliveryCountry]);
 
-  const hasCustomPrice = Boolean(
-    product && (user?.personalPricing?.length || user?.accountDiscountPercent),
-  );
+  const query = useQuery({
+    queryKey: [
+      "customer-pricing",
+      user?.email,
+      user?.isWholesale,
+      user?.wholesaleStatus,
+      product?.id,
+      catalogCents,
+      quantity,
+      accountCountry,
+      deliveryCountry,
+    ],
+    enabled: active && enabled && product != null && catalogCents > 0,
+    staleTime: 60_000,
+    queryFn: async () => {
+      if (!product) return null;
+      return resolveForProduct(product, quantity);
+    },
+  });
+
+  const personalized = query.data;
+  const rawPersonalizedCents = personalized?.displayPriceCents;
+  const displayCents = useMemo(() => {
+    if (rawPersonalizedCents != null && product) {
+      const shown = toDisplayedCatalogPrice(rawPersonalizedCents / 100, product, {
+        accountCountry,
+        deliveryCountry,
+      });
+      return eurosToCents(shown);
+    }
+    return catalogCents;
+  }, [rawPersonalizedCents, product, accountCountry, deliveryCountry, catalogCents]);
+  const hasCustomPrice =
+    personalized != null && personalized.resolved.source !== "catalog";
 
   return {
-    loading: false,
-    displayCents: catalogCents,
+    loading: query.isLoading,
+    displayCents,
     displayFormatted:
-      catalogCents <= 0
-        ? ""
-        : formatEuroAmount(catalogCents / 100),
+      catalogCents <= 0 && !personalized ? "" : formatEuroTight(displayCents / 100),
     hasCustomPrice,
-    source: hasCustomPrice ? "personal_discount" : "catalog",
+    source: personalized?.resolved.source ?? "catalog",
     catalogCents,
   };
 }

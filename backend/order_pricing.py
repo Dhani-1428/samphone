@@ -5,6 +5,121 @@ from typing import Any, Callable, Optional
 
 from wholesale import enrich_product_pricing, sanitize_product
 
+PORTUGAL_VAT_RATE = 0.23
+
+_PORTUGAL_ALIASES = frozenset(
+    {
+        "portugal",
+        "pt",
+        "prt",
+        "portuguese republic",
+        "republica portuguesa",
+        "república portuguesa",
+    }
+)
+
+
+def _normalize_country_key(country: str | None) -> str:
+    return " ".join(str(country or "").strip().lower().replace("-", " ").split())
+
+
+def is_portugal_country(country: str | None) -> bool:
+    key = _normalize_country_key(country)
+    if not key:
+        return False
+    if key in _PORTUGAL_ALIASES:
+        return True
+    return key.startswith("portugal")
+
+
+def prices_exclude_vat(
+    *,
+    account_country: str | None = None,
+    delivery_country: str | None = None,
+) -> bool:
+    """
+    Match storefront VAT shelf rules:
+    - Portugal account → always VAT included
+    - Missing account country → VAT included (default shop)
+    - Non-PT account + non-PT delivery (or missing delivery) → exclude VAT
+    """
+    account = (account_country or "").strip()
+    if not account:
+        return False
+    if is_portugal_country(account):
+        return False
+    delivery = (delivery_country or "").strip()
+    if not delivery:
+        return True
+    return not is_portugal_country(delivery)
+
+
+def is_mobile_phone_product(raw_product: dict) -> bool:
+    """Finished mobile phones/tablets keep gross price when other goods are ex-VAT."""
+    try:
+        from category_groups import is_smartphone_product
+
+        if is_smartphone_product(raw_product):
+            return True
+    except Exception:
+        pass
+    title = str(raw_product.get("title") or raw_product.get("name") or "")
+    group = str(
+        raw_product.get("catalogGroup")
+        or raw_product.get("catalog_group")
+        or raw_product.get("category")
+        or ""
+    )
+    hay = f"{group} {title}".lower()
+    if any(
+        needle in hay
+        for needle in (
+            "smartphone",
+            "telemovel",
+            "telemóvel",
+            "mobile phone",
+            "tablet",
+        )
+    ):
+        # Exclude obvious parts/accessories
+        if any(
+            part in hay
+            for part in (
+                "lcd",
+                "oled",
+                "digitizer",
+                "flex",
+                "battery",
+                "charger",
+                "case",
+                "capa",
+                "cable",
+                "cabo",
+                "glass",
+                "protector",
+            )
+        ):
+            return False
+        return True
+    return False
+
+
+def apply_vat_display_price(
+    unit: float,
+    raw_product: dict,
+    *,
+    account_country: str | None = None,
+    delivery_country: str | None = None,
+) -> float:
+    if not (unit > 0) or not prices_exclude_vat(
+        account_country=account_country,
+        delivery_country=delivery_country,
+    ):
+        return round(float(unit), 2)
+    if is_mobile_phone_product(raw_product):
+        return round(float(unit), 2)
+    return round(float(unit) / (1 + PORTUGAL_VAT_RATE), 2)
+
 
 async def resolve_product(
     product_id: str,
@@ -35,7 +150,13 @@ def _dealer_tier_for_user(user: Optional[dict]) -> str:
     return str(user.get("dealerTier") or user.get("dealer_tier") or "standard")
 
 
-def unit_price_for_user(raw_product: dict, user: Optional[dict]) -> dict[str, Any]:
+def unit_price_for_user(
+    raw_product: dict,
+    user: Optional[dict],
+    *,
+    account_country: str | None = None,
+    delivery_country: str | None = None,
+) -> dict[str, Any]:
     """Return sanitized display fields + authoritative unit price for this viewer."""
     enriched = enrich_product_pricing(dict(raw_product), _dealer_tier_for_user(user))
     clean = sanitize_product(enriched, user)
@@ -51,11 +172,21 @@ def unit_price_for_user(raw_product: dict, user: Optional[dict]) -> dict[str, An
         image = str(clean["images"][0] or "").strip()
     elif raw_product.get("image"):
         image = str(raw_product.get("image")).strip()
+    acct = account_country
+    if acct is None and user:
+        acct = user.get("country") or user.get("shipping_country")
+    delivery = delivery_country
+    unit = apply_vat_display_price(
+        float(clean.get("price") or 0),
+        raw_product if isinstance(raw_product, dict) else clean,
+        account_country=acct,
+        delivery_country=delivery,
+    )
     return {
         "product_id": str(clean.get("id") or raw_product.get("id") or ""),
         "title": title,
         "brand": str(clean.get("brand") or ""),
-        "price": round(float(clean.get("price") or 0), 2),
+        "price": unit,
         "image": image,
     }
 
@@ -65,6 +196,8 @@ async def recalculate_line_items(
     user: Optional[dict],
     *,
     fetch_product,
+    delivery_country: str | None = None,
+    account_country: str | None = None,
 ) -> tuple[list[dict], float]:
     """
     Rebuild line items from DB prices for the authenticated user role.
@@ -72,6 +205,9 @@ async def recalculate_line_items(
     """
     lines: list[dict] = []
     subtotal = 0.0
+    acct = account_country
+    if acct is None and user:
+        acct = user.get("country") or user.get("shipping_country")
     for raw in items:
         if hasattr(raw, "model_dump"):
             data = raw.model_dump()
@@ -86,7 +222,12 @@ async def recalculate_line_items(
         product = await fetch_product(pid)
         if not product:
             raise ValueError(f"Product not found: {pid}")
-        priced = unit_price_for_user(product, user)
+        priced = unit_price_for_user(
+            product,
+            user,
+            account_country=acct,
+            delivery_country=delivery_country,
+        )
         unit = priced["price"]
         line_total = round(unit * qty, 2)
         line = {

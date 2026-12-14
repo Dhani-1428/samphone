@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo } from "react";
 import { Link, useLocation, Redirect } from "wouter";
 import {
   ChevronLeft,
@@ -7,6 +7,7 @@ import {
   Plus,
   RotateCcw,
   ShieldCheck,
+  Trash2,
   Truck,
 } from "lucide-react";
 import { FaCcMastercard, FaCcPaypal, FaCcVisa } from "react-icons/fa";
@@ -14,14 +15,18 @@ import { useCart } from "@/contexts/CartContext";
 import { useLang } from "@/contexts/LanguageContext";
 import { useTranslatedText } from "@/hooks/useTranslatedText";
 import { useAuth } from "@/contexts/AuthContext";
-import { useProductCatalog } from "@/contexts/ProductCatalogContext";
 import CatalogImage from "@/components/CatalogImage";
-import { buildCartLinePreview, buildWooProductMap } from "@/lib/cart-line-preview";
+import { QtyInput } from "@/components/ProductCartControls";
+import { useCartLinePreviews } from "@/hooks/useCartLinePreviews";
 import { getStockLevel } from "@/data/inventory";
 import { cn } from "@/lib/utils";
-import { clearTradeInVoucher, loadTradeInVoucher } from "@/lib/trade-in";
 import { hideStoreCart } from "@/lib/storefront-preview";
 import EmptyCartHero from "@/components/EmptyCartHero";
+import { loginHref } from "@/lib/safeRedirect";
+import { shippingCountryName } from "@/components/RegisterAuthExtras";
+import { deliveryVatRate, includedVatAmount } from "@/lib/shipping-rates";
+import { pricesExcludeVat } from "@/lib/vat-display";
+import { useVatDisplayCountries } from "@/hooks/useVatDisplayCountries";
 
 function CartLineName({ name }: { name: string }) {
   const label = useTranslatedText(name);
@@ -38,49 +43,37 @@ const PLACEHOLDER =
     `<svg xmlns="http://www.w3.org/2000/svg" width="120" height="120" viewBox="0 0 120 120"><rect fill="#f4f4f5" width="120" height="120"/><path fill="#d4d4d8" d="M40 48h40v24H40z"/></svg>`,
   );
 
-const FREE_SHIP_THRESHOLD = 150;
-const STANDARD_SHIPPING = 9.9;
-const VAT_RATE = 0.23;
 
 function CartQty({ cartKey }: { cartKey: string }) {
-  const { t } = useLang();
-  const { getQty, increment, decrement } = useCart();
-  const [flash, setFlash] = useState(false);
+  const { getQty, increment, decrement, setQty } = useCart();
   const qty = getQty(cartKey);
   const maxStock = getStockLevel(cartKey).count;
   const atMax = qty >= maxStock;
 
   return (
-    <div className="flex flex-col items-start gap-1.5">
-      <div className="inline-flex items-center rounded-lg border border-black/[0.12] bg-white">
-        <button
-          type="button"
-          className="flex h-9 w-9 items-center justify-center text-[#111111] disabled:opacity-40"
-          onClick={() => decrement(cartKey)}
-          aria-label="Decrease quantity"
-        >
-          <Minus className="h-4 w-4" strokeWidth={2.2} />
-        </button>
-        <span className="min-w-[1.75rem] text-center text-sm font-semibold tabular-nums text-[#111111]">{qty}</span>
-        <button
-          type="button"
-          className="flex h-9 w-9 items-center justify-center text-[#111111] disabled:opacity-40"
-          onClick={() => increment(cartKey, maxStock)}
-          disabled={atMax}
-          aria-label="Increase quantity"
-        >
-          <Plus className="h-4 w-4" strokeWidth={2.2} />
-        </button>
-      </div>
+    <div className="inline-flex items-center rounded-lg border border-black/[0.12] bg-white">
       <button
         type="button"
-        className="text-sm font-medium text-brand hover:underline"
-        onClick={() => {
-          setFlash(true);
-          window.setTimeout(() => setFlash(false), 1200);
-        }}
+        className="flex h-9 w-9 items-center justify-center text-[#111111] disabled:opacity-40"
+        onClick={() => decrement(cartKey)}
+        aria-label="Decrease quantity"
       >
-        {flash ? t("cart_updated") : t("cart_update")}
+        <Minus className="h-4 w-4" strokeWidth={2.2} />
+      </button>
+      <QtyInput
+        value={qty}
+        max={maxStock}
+        className="h-9 w-10 text-[#111111]"
+        onCommit={(next) => setQty(cartKey, next, maxStock)}
+      />
+      <button
+        type="button"
+        className="flex h-9 w-9 items-center justify-center text-[#111111] disabled:opacity-40"
+        onClick={() => increment(cartKey, maxStock)}
+        disabled={atMax}
+        aria-label="Increase quantity"
+      >
+        <Plus className="h-4 w-4" strokeWidth={2.2} />
       </button>
     </div>
   );
@@ -89,11 +82,9 @@ function CartQty({ cartKey }: { cartKey: string }) {
 export default function CartPage() {
   const { items, removeLine, totalItems } = useCart();
   const { t } = useLang();
-  const { user } = useAuth();
+  const { user, authReady } = useAuth();
   const [, setLocation] = useLocation();
-  const { products: wooProducts } = useProductCatalog();
-  const wooById = useMemo(() => buildWooProductMap(wooProducts), [wooProducts]);
-  const [tradeIn, setTradeIn] = useState(() => loadTradeInVoucher());
+  const resolvedLines = useCartLinePreviews(items, user);
 
   useEffect(() => {
     if (new URLSearchParams(window.location.search).get("checkout") === "success") {
@@ -101,12 +92,10 @@ export default function CartPage() {
     }
   }, [setLocation]);
 
-  const lines = useMemo(() => {
-    return Object.entries(items)
-      .filter(([, q]) => q > 0)
-      .map(([cartKey, qty]) => buildCartLinePreview(cartKey, qty, wooById, user))
-      .sort((a, b) => a.name.localeCompare(b.name));
-  }, [items, wooById, user]);
+  const lines = useMemo(
+    () => [...resolvedLines].sort((a, b) => a.name.localeCompare(b.name)),
+    [resolvedLines],
+  );
 
   const subtotal = useMemo(() => {
     let sum = 0;
@@ -121,11 +110,11 @@ export default function CartPage() {
     return { sum, missing };
   }, [lines]);
 
-  const shippingCost = subtotal.sum >= FREE_SHIP_THRESHOLD ? 0 : STANDARD_SHIPPING;
-  const vatIncluded = subtotal.sum - subtotal.sum / (1 + VAT_RATE);
-  const grandTotal = subtotal.sum + shippingCost;
-  const shipProgress = Math.min(100, (subtotal.sum / FREE_SHIP_THRESHOLD) * 100);
-  const shipRemain = Math.max(0, FREE_SHIP_THRESHOLD - subtotal.sum);
+  const shipCountry = shippingCountryName(user?.country);
+  const { accountCountry, deliveryCountry } = useVatDisplayCountries(shipCountry);
+  const excludeVat = pricesExcludeVat({ accountCountry, deliveryCountry });
+  const vatRate = excludeVat ? 0 : deliveryVatRate(shipCountry);
+  const vatIncluded = excludeVat ? 0 : includedVatAmount(subtotal.sum, shipCountry);
 
   if (hideStoreCart()) return <Redirect to="/" />;
 
@@ -140,10 +129,12 @@ export default function CartPage() {
     { Icon: Headphones, title: t("cart_trust_help"), sub: `${t("phone")}\n${t("cart_support_email")}` },
   ];
 
+  const checkoutHref = user?.email || !authReady ? "/checkout" : loginHref("/checkout");
+
   return (
-    <div className="min-h-screen bg-[#F4F6F8] pb-16">
-      <div className="mx-auto w-full max-w-[1200px] px-4 py-6 sm:px-6 md:px-8">
-        <nav className="mb-5 flex items-center gap-2 text-sm text-[#6b7280]">
+    <div className="min-h-screen bg-[#F4F6F8] pb-28 lg:pb-16">
+      <div className="mx-auto w-full max-w-[1600px] px-3 py-4 sm:px-6 sm:py-6 md:px-8 lg:px-14 xl:px-16">
+        <nav className="mb-3 flex items-center gap-2 text-sm text-[#6b7280] sm:mb-5">
           <Link href="/" className="hover:text-brand">
             {t("breadcrumb_home")}
           </Link>
@@ -151,142 +142,168 @@ export default function CartPage() {
           <span className="font-medium text-[#111111]">{t("nav_cart")}</span>
         </nav>
 
-        <div className="mb-6 flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
-          <div>
-            <h1 className="text-3xl font-bold tracking-tight text-[#111111] md:text-[2rem]">{t("cart_page_title")}</h1>
-            <p className="mt-1 text-[15px] text-[#6b7280]">{t("cart_page_sub")}</p>
+        <div className="mb-4 flex items-start justify-between gap-3 sm:mb-6 sm:gap-4">
+          <div className="min-w-0">
+            <h1 className="text-2xl font-bold tracking-tight text-[#111111] sm:text-3xl md:text-[2rem]">
+              {t("cart_page_title")}
+            </h1>
+            <p className="mt-1 text-sm text-[#6b7280] sm:text-[15px]">{t("cart_page_sub")}</p>
           </div>
           <Link
             href="/"
-            className="inline-flex h-10 shrink-0 items-center gap-1 rounded-full border border-black/[0.12] bg-white px-4 text-sm font-medium text-[#111111] shadow-sm hover:border-brand hover:text-brand"
+            className="inline-flex h-9 shrink-0 items-center gap-1 rounded-full border border-black/[0.12] bg-white px-3 text-xs font-medium text-[#111111] shadow-sm hover:border-brand hover:text-brand sm:h-10 sm:px-4 sm:text-sm"
           >
             <ChevronLeft className="h-4 w-4" />
-            {t("cart_sider_continue")}
+            <span className="max-w-[9rem] truncate sm:max-w-none">{t("cart_sider_continue")}</span>
           </Link>
         </div>
 
-        <div className="grid items-start gap-6 lg:grid-cols-[minmax(0,1fr)_340px]">
+        <div className="grid items-start gap-4 sm:gap-6 lg:grid-cols-[minmax(0,1fr)_minmax(280px,340px)]">
           <div className="overflow-hidden rounded-2xl border border-black/[0.06] bg-white shadow-[0_8px_24px_rgba(17,24,39,0.04)]">
-            <div className="hidden grid-cols-[minmax(0,1.6fr)_0.7fr_0.9fr_0.7fr] gap-3 border-b border-black/[0.06] px-5 py-3 text-[11px] font-semibold uppercase tracking-[0.12em] text-[#9aa3b2] md:grid">
+            <div className="hidden grid-cols-[minmax(0,1fr)_5.5rem_7.5rem_3.5rem_5.5rem] gap-4 border-b border-black/[0.06] px-5 py-3 text-[11px] font-semibold uppercase tracking-[0.12em] text-[#9aa3b2] lg:grid xl:grid-cols-[minmax(0,1fr)_6rem_8.5rem_4.5rem_6rem] xl:gap-6 xl:px-6">
               <span>{t("cart_col_product")}</span>
               <span>{t("cart_col_price")}</span>
               <span>{t("cart_col_qty")}</span>
+              <span className="text-center">{t("cart_col_trash")}</span>
               <span className="text-right">{t("cart_col_total")}</span>
             </div>
             <ul>
-              {lines.map((line, idx) => (
-                <li
-                  key={line.cartKey}
-                  className={cn(
-                    "grid grid-cols-1 gap-4 px-4 py-5 md:grid-cols-[minmax(0,1.6fr)_0.7fr_0.9fr_0.7fr] md:items-center md:gap-3 md:px-5",
-                    idx > 0 && "border-t border-black/[0.06]",
-                  )}
-                >
-                  <div className="flex gap-3">
-                    <Link href={line.href} className="h-[72px] w-[72px] shrink-0 overflow-hidden rounded-xl border border-black/[0.06] bg-[#F7F8FA]">
-                      <CatalogImage src={line.img ?? PLACEHOLDER} alt="" className="h-full w-full object-contain p-1.5" />
-                    </Link>
-                    <div className="min-w-0">
-                      <Link href={line.href} className="font-semibold leading-snug text-[#111111] hover:text-brand">
-                        <CartLineName name={line.name} />
-                      </Link>
-                      {line.variantLabel ? (
-                        <p className="mt-0.5 text-sm text-[#6b7280]">{line.variantLabel}</p>
-                      ) : null}
-                      {line.sku ? (
-                        <p className="mt-0.5 text-xs text-[#9aa3b2]">
-                          {t("woo_sku")}: {line.sku}
-                        </p>
-                      ) : null}
-                      <p className={cn("mt-1 text-sm font-medium", line.inStock === false ? "text-amber-600" : "text-emerald-600")}>
-                        {line.inStock === false ? t("pdp_out_of_stock") : t("product_in_stock")}
-                      </p>
-                      <button
-                        type="button"
-                        className="mt-1 text-xs text-[#9aa3b2] hover:text-red-600"
-                        onClick={() => removeLine(line.cartKey)}
+              {lines.map((line, idx) => {
+                const unit = line.unitPrice != null ? euro(line.unitPrice) : "—";
+                const lineTotal = line.unitPrice != null ? euro(line.unitPrice * line.qty) : "—";
+                return (
+                  <li
+                    key={line.cartKey}
+                    className={cn(
+                      "px-3 py-4 sm:px-4 sm:py-5 lg:grid lg:grid-cols-[minmax(0,1fr)_5.5rem_7.5rem_3.5rem_5.5rem] lg:items-center lg:gap-4 lg:px-5 xl:grid-cols-[minmax(0,1fr)_6rem_8.5rem_4.5rem_6rem] xl:gap-6 xl:px-6",
+                      idx > 0 && "border-t border-black/[0.06]",
+                    )}
+                  >
+                    <div className="flex gap-3">
+                      <Link
+                        href={line.href}
+                        className="h-16 w-16 shrink-0 overflow-hidden rounded-xl border border-black/[0.06] bg-[#F7F8FA] sm:h-[72px] sm:w-[72px]"
                       >
-                        {t("cart_remove_line")}
-                      </button>
+                        <CatalogImage
+                          src={line.img ?? PLACEHOLDER}
+                          alt=""
+                          className="h-full w-full object-contain p-1.5"
+                        />
+                      </Link>
+                      <div className="min-w-0 flex-1">
+                        <div className="flex items-start gap-2">
+                          <Link
+                            href={line.href}
+                            className="min-w-0 flex-1 text-[13px] font-semibold leading-snug text-[#111111] hover:text-brand sm:text-sm"
+                          >
+                            <CartLineName name={line.name} />
+                          </Link>
+                          <button
+                            type="button"
+                            className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-[#6b7280] hover:bg-red-50 hover:text-red-600 lg:hidden"
+                            onClick={() => removeLine(line.cartKey)}
+                            aria-label={t("cart_remove_line")}
+                            title={t("cart_col_trash")}
+                          >
+                            <Trash2 className="h-4 w-4" strokeWidth={2} />
+                          </button>
+                        </div>
+                        {line.variantLabel ? (
+                          <p className="mt-0.5 text-xs text-[#6b7280] sm:text-sm">{line.variantLabel}</p>
+                        ) : null}
+                        {line.sku ? (
+                          <p className="mt-0.5 text-[11px] text-[#9aa3b2] sm:text-xs">
+                            {t("woo_sku")}: {line.sku}
+                          </p>
+                        ) : null}
+                        <p
+                          className={cn(
+                            "mt-1 text-xs font-medium sm:text-sm",
+                            line.inStock === false ? "text-amber-600" : "text-emerald-600",
+                          )}
+                        >
+                          {line.inStock === false ? t("pdp_out_of_stock") : t("product_in_stock")}
+                        </p>
+                      </div>
                     </div>
-                  </div>
-                  <p className="text-sm font-medium tabular-nums text-[#111111] md:text-[15px]">
-                    <span className="mr-2 text-[11px] font-semibold uppercase tracking-wide text-[#9aa3b2] md:hidden">
-                      {t("cart_col_price")}
-                    </span>
-                    {line.unitPrice != null ? euro(line.unitPrice) : "—"}
-                  </p>
-                  <CartQty cartKey={line.cartKey} />
-                  <p className="text-right text-sm font-semibold tabular-nums text-[#111111] md:text-[15px]">
-                    {line.unitPrice != null ? euro(line.unitPrice * line.qty) : "—"}
-                  </p>
-                </li>
-              ))}
+
+                    {/* Mobile / tablet controls row */}
+                    <div className="mt-3 flex items-end justify-between gap-3 lg:contents">
+                      <div className="hidden tabular-nums text-[15px] font-medium text-[#111111] lg:block">
+                        {unit}
+                      </div>
+                      <div className="lg:justify-self-start">
+                        <p className="mb-1 text-[10px] font-semibold uppercase tracking-wide text-[#9aa3b2] lg:hidden">
+                          {t("cart_col_qty")}
+                        </p>
+                        <CartQty cartKey={line.cartKey} />
+                      </div>
+                      <div className="hidden lg:flex lg:justify-center">
+                        <button
+                          type="button"
+                          className="inline-flex h-9 w-9 items-center justify-center rounded-lg text-[#6b7280] hover:bg-red-50 hover:text-red-600"
+                          onClick={() => removeLine(line.cartKey)}
+                          aria-label={t("cart_remove_line")}
+                          title={t("cart_col_trash")}
+                        >
+                          <Trash2 className="h-4 w-4" strokeWidth={2} />
+                        </button>
+                      </div>
+                      <div className="text-right lg:justify-self-end">
+                        <p className="text-[10px] font-semibold uppercase tracking-wide text-[#9aa3b2] lg:hidden">
+                          {t("cart_col_total")}
+                        </p>
+                        <p className="text-sm font-semibold tabular-nums text-[#111111] sm:text-[15px]">{lineTotal}</p>
+                        <p className="mt-0.5 text-[11px] tabular-nums text-[#9aa3b2] lg:hidden">
+                          {unit} {t("cart_col_price").toLowerCase()}
+                        </p>
+                      </div>
+                    </div>
+                  </li>
+                );
+              })}
             </ul>
-            {shipRemain > 0 ? (
-              <div className="border-t border-black/[0.06] px-5 py-4">
-                <div className="flex items-center gap-3">
-                  <Truck className="h-5 w-5 shrink-0 text-brand" strokeWidth={1.8} />
-                  <p className="text-sm font-medium text-brand">
-                    {t("cart_free_ship_add", { amount: euro(shipRemain) })}
-                  </p>
-                </div>
-                <div className="mt-3 h-2 overflow-hidden rounded-full bg-[#e8eefc]">
-                  <div className="h-full rounded-full bg-brand transition-[width]" style={{ width: `${shipProgress}%` }} />
-                </div>
-              </div>
-            ) : null}
           </div>
 
-          <aside className="rounded-2xl border border-black/[0.06] bg-white p-5 shadow-[0_8px_24px_rgba(17,24,39,0.04)] lg:sticky lg:top-24">
-            <h2 className="text-lg font-bold text-[#111111]">{t("cart_order_summary")}</h2>
-            <dl className="mt-4 space-y-3 text-sm">
-              <div className="flex items-center justify-between text-[#4b5563]">
-                <dt>{t("cart_subtotal_items", { count: totalItems })}</dt>
-                <dd className="tabular-nums text-[#111111]">{subtotal.missing ? "—" : euro(subtotal.sum)}</dd>
+          <aside className="rounded-2xl border border-black/[0.06] bg-white p-4 shadow-[0_8px_24px_rgba(17,24,39,0.04)] sm:p-5 lg:sticky lg:top-24">
+            <h2 className="text-base font-bold text-[#111111] sm:text-lg">{t("cart_order_summary")}</h2>
+            <dl className="mt-3 space-y-2.5 text-sm sm:mt-4 sm:space-y-3">
+              <div className="flex items-center justify-between gap-3 text-[#4b5563]">
+                <dt className="min-w-0">{t("cart_subtotal_items", { count: totalItems })}</dt>
+                <dd className="shrink-0 tabular-nums text-[#111111]">
+                  {subtotal.missing ? "—" : euro(subtotal.sum)}
+                </dd>
               </div>
-              <div className="flex items-center justify-between text-[#4b5563]">
-                <dt>{t("cart_shipping")}</dt>
-                <dd className="tabular-nums text-[#111111]">{shippingCost === 0 ? t("cart_shipping_free") : euro(shippingCost)}</dd>
-              </div>
-              <div className="flex items-center justify-between text-[#4b5563]">
-                <dt>{t("cart_vat")}</dt>
-                <dd className="tabular-nums text-[#111111]">{euro(Math.max(0, vatIncluded))}</dd>
+              <div className="flex items-center justify-between gap-3 text-[#4b5563]">
+                <dt className="min-w-0">{excludeVat ? t("cart_vat_excluded_label") : t("cart_vat_included_label")}</dt>
+                <dd className="shrink-0 tabular-nums text-[#111111]">
+                  {excludeVat ? t("cart_vat_excluded_value") : euro(Math.max(0, vatIncluded))}
+                </dd>
               </div>
             </dl>
             {subtotal.missing ? <p className="mt-2 text-xs text-[#9aa3b2]">{t("cart_subtotal_partial")}</p> : null}
-            {tradeIn ? (
-              <div className="mt-4 flex items-start justify-between gap-3 rounded-lg border border-black/[0.08] bg-[#F7F8FA] px-3 py-2 text-sm">
-                <p>
-                  {t("trade_code_label")}: <span className="font-mono font-semibold">{tradeIn.code}</span>
-                  <span className="ml-2 text-[#6b7280]">{euro(tradeIn.value)}</span>
-                </p>
-                <button
-                  type="button"
-                  className="text-xs text-[#9aa3b2] hover:text-red-600"
-                  onClick={() => {
-                    clearTradeInVoucher();
-                    setTradeIn(null);
-                  }}
-                >
-                  {t("cart_remove_line")}
-                </button>
-              </div>
-            ) : null}
-            <div className="mt-4 flex items-center justify-between border-t border-black/[0.08] pt-4">
+            <div className="mt-4 flex items-center justify-between gap-3 border-t border-black/[0.08] pt-4">
               <span className="text-base font-bold text-[#111111]">{t("cart_total")}</span>
-              <span className="text-xl font-bold tabular-nums text-[#111111]">{subtotal.missing ? "—" : euro(grandTotal)}</span>
+              <span className="text-xl font-bold tabular-nums text-[#111111]">
+                {subtotal.missing ? "—" : euro(subtotal.sum)}
+              </span>
             </div>
-            <p className="mt-2 text-xs leading-relaxed text-[#9aa3b2]">{t("cart_vat_note")}</p>
+            <p className="mt-2 text-xs leading-relaxed text-[#9aa3b2]">
+              {excludeVat
+                ? t("cart_vat_note_excluded")
+                : vatRate > 0
+                  ? t("cart_vat_note")
+                  : t("cart_vat_note_zero")}
+            </p>
 
             <Link
-              href={user ? "/checkout" : `/login?next=${encodeURIComponent("/checkout")}`}
-              className="mt-5 flex h-12 w-full items-center justify-center rounded-full bg-[#243f9f] text-sm font-semibold text-white hover:bg-[#1a327c]"
+              href={checkoutHref}
+              className="mt-5 hidden h-12 w-full items-center justify-center rounded-full bg-[#243f9f] text-sm font-semibold text-white hover:bg-[#1a327c] lg:flex"
             >
               {t("cart_checkout_cta")}
             </Link>
 
-            <div className="mt-5 flex items-center gap-2 border-t border-black/[0.06] pt-4">
+            <div className="mt-5 flex flex-wrap items-center gap-2 border-t border-black/[0.06] pt-4">
               <span className="text-xs text-[#9aa3b2]">{t("cart_we_accept")}</span>
               <FaCcVisa className="h-6 w-9 text-[#1a1f71]" title="Visa" />
               <FaCcMastercard className="h-6 w-9 text-[#eb001b]" title="Mastercard" />
@@ -298,18 +315,36 @@ export default function CartPage() {
           </aside>
         </div>
 
-        <div className="mt-8 grid gap-4 rounded-2xl border border-black/[0.06] bg-white px-4 py-5 sm:grid-cols-2 lg:grid-cols-4 lg:px-6">
+        <div className="mt-6 grid gap-3 rounded-2xl border border-black/[0.06] bg-white px-3 py-4 sm:mt-8 sm:grid-cols-2 sm:gap-4 sm:px-4 sm:py-5 lg:grid-cols-4 lg:px-6">
           {trust.map((item) => (
             <div key={item.title} className="flex items-start gap-3">
-              <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-[#eef2ff] text-brand">
-                <item.Icon className="h-5 w-5" strokeWidth={1.8} />
+              <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-[#eef2ff] text-brand sm:h-10 sm:w-10">
+                <item.Icon className="h-4 w-4 sm:h-5 sm:w-5" strokeWidth={1.8} />
               </span>
-              <span>
+              <span className="min-w-0">
                 <span className="block text-sm font-semibold text-[#111111]">{item.title}</span>
                 <span className="mt-0.5 block whitespace-pre-line text-xs leading-relaxed text-[#6b7280]">{item.sub}</span>
               </span>
             </div>
           ))}
+        </div>
+      </div>
+
+      {/* Sticky checkout bar — phones & tablets only */}
+      <div className="fixed inset-x-0 bottom-0 z-40 border-t border-black/[0.08] bg-white/95 px-3 py-3 backdrop-blur supports-[backdrop-filter]:bg-white/90 lg:hidden">
+        <div className="mx-auto flex w-full max-w-[1600px] items-center gap-3">
+          <div className="min-w-0 flex-1">
+            <p className="text-[11px] font-semibold uppercase tracking-wide text-[#9aa3b2]">{t("cart_total")}</p>
+            <p className="truncate text-lg font-bold tabular-nums text-[#111111]">
+              {subtotal.missing ? "—" : euro(subtotal.sum)}
+            </p>
+          </div>
+          <Link
+            href={checkoutHref}
+            className="inline-flex h-11 shrink-0 items-center justify-center rounded-full bg-[#243f9f] px-5 text-sm font-semibold text-white hover:bg-[#1a327c]"
+          >
+            {t("cart_checkout_cta")}
+          </Link>
         </div>
       </div>
     </div>
