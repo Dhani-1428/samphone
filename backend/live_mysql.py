@@ -330,6 +330,35 @@ def push_stock_to_site(wc_id: int, stock_quantity: int) -> dict[str, Any]:
         return {"ok": False, "error": str(exc), "wc_id": int(wc_id)}
 
 
+def push_availability_to_site(
+    wc_id: int,
+    *,
+    in_stock: bool = True,
+    manage_stock: bool = False,
+) -> dict[str, Any]:
+    """Mirror in/out of stock without forcing a fixed managed quantity on PT."""
+    store, key, secret = _wc_rest_config()
+    if not (store and key and secret):
+        return {"ok": False, "skipped": True, "reason": "WooCommerce REST keys not configured"}
+    import requests
+
+    payload: dict[str, Any] = {
+        "manage_stock": bool(manage_stock),
+        "stock_status": "instock" if in_stock else "outofstock",
+    }
+    if not manage_stock:
+        payload["stock_quantity"] = None
+    url = f"{store}/wp-json/wc/v3/products/{int(wc_id)}"
+    params = {"consumer_key": key, "consumer_secret": secret}
+    try:
+        r = requests.put(url, params=params, json=payload, timeout=30)
+        if r.status_code >= 400:
+            return {"ok": False, "error": f"HTTP {r.status_code}: {r.text[:300]}", "wc_id": int(wc_id)}
+        return {"ok": True, "via": "woocommerce_rest", "wc_id": int(wc_id), "in_stock": bool(in_stock)}
+    except Exception as exc:
+        return {"ok": False, "error": str(exc), "wc_id": int(wc_id)}
+
+
 def push_business_price_to_site(
     wc_id: int,
     *,

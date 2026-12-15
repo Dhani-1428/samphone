@@ -113,7 +113,7 @@ def _replace_meta_for_products(
     return len(meta_rows)
 
 
-def sync_changed_products(*, since_minutes: int = 10, limit: int = 500) -> dict[str, Any]:
+def sync_changed_products(*, since_minutes: int = 60, limit: int = 2000) -> dict[str, Any]:
     """
     Copy recently modified product rows + key postmeta from live → app DB.
 
@@ -152,6 +152,7 @@ def sync_changed_products(*, since_minutes: int = 10, limit: int = 500) -> dict[
             posts = cur.fetchall()
             ids = [int(p["ID"]) for p in posts]
             meta_rows = []
+            term_rows = []
             if ids:
                 ph = ",".join(["%s"] * len(ids))
                 key_ph = ",".join(["%s"] * len(CHANGED_META_KEYS))
@@ -165,6 +166,15 @@ def sync_changed_products(*, since_minutes: int = 10, limit: int = 500) -> dict[
                     ids + list(CHANGED_META_KEYS),
                 )
                 meta_rows = cur.fetchall()
+                cur.execute(
+                    f"""
+                    SELECT object_id, term_taxonomy_id, term_order
+                    FROM `{prefix}term_relationships`
+                    WHERE object_id IN ({ph})
+                    """,
+                    ids,
+                )
+                term_rows = cur.fetchall()
     finally:
         live.close()
 
@@ -208,12 +218,38 @@ def sync_changed_products(*, since_minutes: int = 10, limit: int = 500) -> dict[
                 )
                 changed += 1
             meta_updated = _upsert_meta_rows(cur, prefix, meta_rows)
+            terms_updated = 0
+            if ids:
+                id_ph = ",".join(["%s"] * len(ids))
+                cur.execute(
+                    f"DELETE FROM `{prefix}term_relationships` WHERE object_id IN ({id_ph})",
+                    ids,
+                )
+                if term_rows:
+                    cur.executemany(
+                        f"""
+                        INSERT INTO `{prefix}term_relationships`
+                          (object_id, term_taxonomy_id, term_order)
+                        VALUES (%s, %s, %s)
+                        ON DUPLICATE KEY UPDATE term_order=VALUES(term_order)
+                        """,
+                        [
+                            (
+                                int(r["object_id"]),
+                                int(r["term_taxonomy_id"]),
+                                int(r.get("term_order") or 0),
+                            )
+                            for r in term_rows
+                        ],
+                    )
+                    terms_updated = len(term_rows)
         conn.commit()
 
     return {
         "ok": True,
         "changed_posts": changed,
         "meta_rows": meta_updated,
+        "term_rows": terms_updated,
         "ms": int((time.time() - started) * 1000),
     }
 
@@ -461,7 +497,7 @@ def sync_orders(*, batch_size: int = 2000) -> dict[str, Any]:
 
 def sync_catalog_tick(
     *,
-    since_minutes: int = 10,
+    since_minutes: int = 180,
     price_batch_size: int = 1000,
     refresh_public_prices: bool = False,
     sync_orders_too: bool = False,
@@ -496,7 +532,7 @@ def run_loop(interval_sec: int = 300) -> None:
     logging.basicConfig(level=logging.INFO)
     while True:
         try:
-            result = sync_catalog_tick(since_minutes=max(6, interval_sec // 60 + 1))
+            result = sync_catalog_tick(since_minutes=max(180, interval_sec // 60 + 1))
             logger.info("Catalog sync: %s", result)
         except Exception as exc:
             logger.exception("Catalog sync failed: %s", exc)

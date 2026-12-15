@@ -43,13 +43,23 @@ export default function AdminStockToggle({
     if (busy || next === on) return;
     setBusy(true);
     setOn(next);
-    const qty = next ? Math.max(1, stockQuantity || 0) : 0;
+    // In-stock with no real qty → leave stock unmanaged so buyers can order freely.
+    // Exact qty (>1) keeps managed stock. Out-of-stock always zeros qty.
+    const keepExact = next && stockQuantity > 1;
+    const qty = next ? (keepExact ? stockQuantity : 0) : 0;
     onChanged?.({ inStock: next, stockQuantity: qty });
     try {
-      await editAdminProduct(productId, { in_stock: next, stock_quantity: qty });
+      await editAdminProduct(
+        productId,
+        keepExact
+          ? { in_stock: true, stock_quantity: stockQuantity }
+          : next
+            ? { in_stock: true }
+            : { in_stock: false, stock_quantity: 0 },
+      );
     } catch {
       setOn(!next);
-      onChanged?.({ inStock: !next, stockQuantity: !next ? Math.max(1, stockQuantity || 0) : 0 });
+      onChanged?.({ inStock: !next, stockQuantity: !next ? Math.max(0, stockQuantity || 0) : 0 });
     } finally {
       setBusy(false);
     }

@@ -45,6 +45,8 @@ interface CartContextValue {
   /** When `maxQty` is set (e.g. stock), quantity will not exceed it. */
   increment: (cartKey: string, maxQty?: number) => void;
   decrement: (cartKey: string) => void;
+  /** Set an exact quantity. Zero or less removes the line. */
+  setQty: (cartKey: string, qty: number, maxQty?: number) => void;
   removeLine: (cartKey: string) => void;
   clearCart: () => void;
   isOpen: boolean;
@@ -80,6 +82,11 @@ export function CartProvider({ children }: { children: ReactNode }) {
     } catch {
       /* ignore quota */
     }
+    // Sync to cloud when logged in so abandoned-cart emails fire (website + app share API).
+    const t = window.setTimeout(() => {
+      void import("@/lib/engagement-sync").then(({ pushCartToCloud }) => pushCartToCloud(items));
+    }, 800);
+    return () => window.clearTimeout(t);
   }, [items]);
 
   const increment = useCallback((cartKey: string, maxQty?: number) => {
@@ -105,6 +112,22 @@ export function CartProvider({ children }: { children: ReactNode }) {
         return next;
       }
       return { ...prev, [cartKey]: q };
+    });
+  }, []);
+
+  const setQty = useCallback((cartKey: string, qty: number, maxQty?: number) => {
+    setItems((prev) => {
+      let next = Math.floor(qty);
+      if (!Number.isFinite(next)) return prev;
+      if (maxQty != null) next = Math.min(next, maxQty);
+      if (next <= 0) {
+        if (!(cartKey in prev)) return prev;
+        const copy = { ...prev };
+        delete copy[cartKey];
+        return copy;
+      }
+      if (prev[cartKey] === next) return prev;
+      return { ...prev, [cartKey]: next };
     });
   }, []);
 
@@ -157,6 +180,7 @@ export function CartProvider({ children }: { children: ReactNode }) {
       railVisible,
       increment,
       decrement,
+      setQty,
       removeLine,
       clearCart,
       isOpen: railVisible,
@@ -174,6 +198,7 @@ export function CartProvider({ children }: { children: ReactNode }) {
       railVisible,
       increment,
       decrement,
+      setQty,
       removeLine,
       clearCart,
       openCart,

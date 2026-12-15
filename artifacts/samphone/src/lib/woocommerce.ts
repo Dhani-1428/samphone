@@ -64,8 +64,9 @@ export function catalogInStock(product: Pick<WooProduct, "stock_status">): boole
 export function catalogStockCount(product: Pick<WooProduct, "stock_status" | "stock_quantity">): number | null {
   if (!catalogInStock(product)) return 0;
   const qty = product.stock_quantity;
-  if (typeof qty === "number" && Number.isFinite(qty) && qty < 9999) return Math.max(0, Math.floor(qty));
-  return null;
+  // 0 / missing / ≥9999 → untracked (buyers can order freely until marked OOS).
+  if (typeof qty !== "number" || !Number.isFinite(qty) || qty <= 0 || qty >= 9999) return null;
+  return Math.floor(qty);
 }
 
 export function catalogMaxQty(product: Pick<WooProduct, "stock_status" | "stock_quantity">): number {
@@ -190,6 +191,21 @@ export function resolveSwatchImage(
   const owned = new Set(mapped.filter(Boolean));
   const shared = gallery.find((src) => !owned.has(src));
   return shared || gallery[0] || null;
+}
+
+/** Prefer swatches that already carry their own product photo (unique src). */
+export function swatchesWithOwnPhoto(
+  swatches: ProductColorSwatch[] | undefined,
+): ProductColorSwatch[] {
+  const seen = new Set<string>();
+  const out: ProductColorSwatch[] = [];
+  for (const swatch of swatches ?? []) {
+    const src = (swatch.image || "").trim();
+    if (!src || seen.has(src)) continue;
+    seen.add(src);
+    out.push({ ...swatch, image: src });
+  }
+  return out;
 }
 
 export function fillColorSwatchImages(
