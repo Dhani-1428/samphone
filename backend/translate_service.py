@@ -56,16 +56,270 @@ def _save() -> None:
         pass
 
 
+_BAD_MARKERS = (
+    "PLEASE SELECT TWO DISTINCT LANGUAGES",
+    "MYMEMORY WARNING",
+    "QUERY LENGTH LIMIT",
+    "INVALID LANGUAGE PAIR",
+    "QUOTA EXCEEDED",
+    "MATCH THIS CRITERIA",
+)
+
+
+def _usable(text: str) -> str:
+    cleaned = (text or "").strip()
+    if not cleaned:
+        return ""
+    upper = cleaned.upper()
+    if any(marker in upper for marker in _BAD_MARKERS):
+        return ""
+    if re.search(r"\bNO .+\b(MATCH|FOUND|AVAILABLE)\b", upper):
+        return ""
+    return cleaned
+
+
+def _fix_sim_tray_corruption(source: str, translated: str) -> str:
+    """MyMemory pt→en treats Portuguese SIM ('yes') as YES — keep SIM Tray intact."""
+    out = (translated or "").strip()
+    if not out:
+        return out
+    if re.search(r"\bSIM\s+Tray\b", source or "", flags=re.I) and re.search(
+        r"\bYES\s+Tray\b", out, flags=re.I
+    ):
+        out = re.sub(r"\bYES\s+Tray\b", "SIM Tray", out, flags=re.I)
+    return out
+
+
+def _looks_latin_ascii(text: str) -> bool:
+    s = (text or "").strip()
+    if len(s) < 3:
+        return False
+    if not re.fullmatch(r"[\x00-\x7F]+", s):
+        return False
+    return bool(re.search(r"[A-Za-z]{3,}", s))
+
+
+def _is_identity_poison(source: str, translated: str, target: str) -> bool:
+    """Failed API calls used to cache source==target for pt/fr/… forever."""
+    code = _normalize_target(target)
+    if code in {"en", "en-us", "en-gb"}:
+        return False
+    src = (source or "").strip()
+    dst = (translated or "").strip()
+    if not src or src != dst:
+        return False
+    return _looks_latin_ascii(src)
+
+
+# High-traffic UI / rail phrases — used when live translators are rate-limited.
+_PHRASE_BOOK: dict[str, dict[str, str]] = {
+    "Headphones": {
+        "pt": "Auscultadores",
+        "es": "Auriculares",
+        "fr": "Écouteurs",
+        "nl": "Koptelefoons",
+        "hi": "हेडफ़ोन",
+        "pa": "ਹੈਡਫੋਨ",
+        "ur": "ہیڈفونز",
+    },
+    "Repair Tools": {
+        "pt": "Ferramentas de reparação",
+        "es": "Herramientas de reparación",
+        "fr": "Outils de réparation",
+        "nl": "Reparatiegereedschap",
+        "hi": "मरम्मत उपकरण",
+        "pa": "ਮੁਰੰਮਤ ਟੂਲ",
+        "ur": "مرمت کے اوزار",
+    },
+    "Memory Cards": {
+        "pt": "Cartões de memória",
+        "es": "Tarjetas de memoria",
+        "fr": "Cartes mémoire",
+        "nl": "Geheugenkaarten",
+        "hi": "मेमोरी कार्ड",
+        "pa": "ਮੈਮੋਰੀ ਕਾਰਡ",
+        "ur": "میموری کارڈز",
+    },
+    "Adapters": {
+        "pt": "Adaptadores",
+        "es": "Adaptadores",
+        "fr": "Adaptateurs",
+        "nl": "Adapters",
+        "hi": "एडाप्टर",
+        "pa": "ਐਡਾਪਟਰ",
+        "ur": "اڈاپٹر",
+    },
+    "Mobile Car Support": {
+        "pt": "Suporte de carro",
+        "es": "Soporte para coche",
+        "fr": "Support voiture",
+        "nl": "Auto-houder",
+        "hi": "कार सपोर्ट",
+        "pa": "ਕਾਰ ਸਪੋਰਟ",
+        "ur": "کار سپورٹ",
+    },
+    "MagSafe Covers": {
+        "pt": "Capas MagSafe",
+        "es": "Fundas MagSafe",
+        "fr": "Coques MagSafe",
+        "nl": "MagSafe-hoesjes",
+        "hi": "MagSafe कवर",
+        "pa": "MagSafe ਕਵਰ",
+        "ur": "MagSafe کور",
+    },
+    "Power Bank": {
+        "pt": "Power bank",
+        "es": "Power bank",
+        "fr": "Batterie externe",
+        "nl": "Powerbank",
+        "hi": "पावर बैंक",
+        "pa": "ਪਾਵਰ ਬੈਂਕ",
+        "ur": "پاور بینک",
+    },
+    "Cables": {
+        "pt": "Cabos",
+        "es": "Cables",
+        "fr": "Câbles",
+        "nl": "Kabels",
+        "hi": "केबल्स",
+        "pa": "ਕੇਬਲ",
+        "ur": "کیبلز",
+    },
+    "Phone Covers": {
+        "pt": "Capas de telemóvel",
+        "es": "Fundas de móvil",
+        "fr": "Coques téléphone",
+        "nl": "Telefoonhoesjes",
+        "hi": "फोन कवर",
+        "pa": "ਫੋਨ ਕਵਰ",
+        "ur": "فون کور",
+    },
+    "Screen Protectors": {
+        "pt": "Películas de ecrã",
+        "es": "Protectores de pantalla",
+        "fr": "Protections d'écran",
+        "nl": "Screenprotectors",
+        "hi": "स्क्रीन प्रोटेक्टर",
+        "pa": "ਸਕ੍ਰੀਨ ਪ੍ਰੋਟੈਕਟਰ",
+        "ur": "اسکرین پروٹیکٹر",
+    },
+    "Chargers": {
+        "pt": "Carregadores",
+        "es": "Cargadores",
+        "fr": "Chargeurs",
+        "nl": "Opladers",
+        "hi": "चार्जर",
+        "pa": "ਚਾਰਜਰ",
+        "ur": "چارجرز",
+    },
+    "Smartwatches": {
+        "pt": "Smartwatches",
+        "es": "Smartwatches",
+        "fr": "Montres connectées",
+        "nl": "Smartwatches",
+        "hi": "स्मार्टवॉच",
+        "pa": "ਸਮਾਰਟਵਾਚ",
+        "ur": "اسمارٹ واچز",
+    },
+    "Accessories": {
+        "pt": "Acessórios",
+        "es": "Accesorios",
+        "fr": "Accessoires",
+        "nl": "Accessoires",
+        "hi": "एक्सेसरीज़",
+        "pa": "ਐਕਸੈਸਰੀਜ਼",
+        "ur": "لوازمات",
+    },
+    "New Arrivals": {
+        "pt": "Novidades",
+        "es": "Novedades",
+        "fr": "Nouveautés",
+        "nl": "Nieuw binnen",
+        "hi": "नए आगमन",
+        "pa": "ਨਵੀਆਂ ਆਮਦਾਂ",
+        "ur": "نئی آمد",
+    },
+    "Best Sellers": {
+        "pt": "Mais vendidos",
+        "es": "Más vendidos",
+        "fr": "Meilleures ventes",
+        "nl": "Bestsellers",
+        "hi": "बेस्ट सेलर",
+        "pa": "ਵੱਧ ਵਿਕਣ ਵਾਲੇ",
+        "ur": "بہترین فروخت",
+    },
+}
+
+
+def _phrase_book_lookup(text: str, target: str) -> str:
+    code = _normalize_target(target)
+    row = _PHRASE_BOOK.get((text or "").strip())
+    if not row:
+        return ""
+    return _usable(row.get(code, ""))
+
+
+def _purge_bad_cache() -> None:
+    bad = [key for key, value in _cache.items() if not _usable(str(value))]
+    for key, value in list(_cache.items()):
+        src = key.split(":", 1)[1] if ":" in key else ""
+        code = key.split(":", 1)[0] if ":" in key else ""
+        if re.search(r"\bYES\s+Tray\b", str(value), flags=re.I) and re.search(
+            r"\bSIM\s+Tray\b", src, flags=re.I
+        ):
+            bad.append(key)
+        if _is_identity_poison(src, str(value), code):
+            bad.append(key)
+    if not bad:
+        return
+    for key in set(bad):
+        _cache.pop(key, None)
+    _save()
+
+
 _load()
+_purge_bad_cache()
+
+
+def _google_gtx_translate(text: str, target: str) -> str:
+    """Unofficial Google translate endpoint (same as the storefront client fallback)."""
+    try:
+        import urllib.parse
+
+        code = _normalize_target(target)
+        q = urllib.parse.quote(text[:4500])
+        url = (
+            "https://translate.googleapis.com/translate_a/single"
+            f"?client=gtx&sl=auto&tl={urllib.parse.quote(code)}&dt=t&q={q}"
+        )
+        r = requests.get(
+            url,
+            timeout=20,
+            headers={"User-Agent": "Mozilla/5.0 (compatible; SamphoneTranslate/1.0)"},
+        )
+        if r.status_code >= 400:
+            return ""
+        data = r.json()
+        chunks = data[0] if isinstance(data, list) and data else []
+        joined = "".join(
+            row[0] for row in chunks if isinstance(row, list) and isinstance(row[0], str)
+        )
+        return _usable(joined)
+    except Exception:
+        return ""
 
 
 def _google_translate(text: str, target: str) -> str:
+    # Prefer the lightweight gtx endpoint — deep_translator hits rate limits hard on the VPS.
+    gtx = _google_gtx_translate(text, target)
+    if gtx:
+        return gtx
     try:
         from deep_translator import GoogleTranslator
 
         code = _normalize_target(target)
         result = GoogleTranslator(source="auto", target=code).translate(text[:4500])
-        return result or ""
+        return _usable(result or "")
     except Exception:
         return ""
 
@@ -73,13 +327,18 @@ def _google_translate(text: str, target: str) -> str:
 def _mymemory_translate(text: str, target: str) -> str:
     try:
         code = _normalize_target(target)
+        # Catalog copy is English — always pair from en (old pt|{code} returned blanks).
+        if code == "en":
+            pair = "pt|en"
+        else:
+            pair = f"en|{code}"
         r = requests.get(
             "https://api.mymemory.translated.net/get",
-            params={"q": text[:500], "langpair": f"en|{code}"},
+            params={"q": text[:450], "langpair": pair},
             timeout=15,
         )
         r.raise_for_status()
-        return r.json().get("responseData", {}).get("translatedText", "") or ""
+        return _usable(r.json().get("responseData", {}).get("translatedText", "") or "")
     except Exception:
         return ""
 
@@ -88,18 +347,35 @@ def translate_text(text: str, target: str = "pt") -> str:
     if not text or not str(text).strip():
         return text
     code = _normalize_target(target)
+    # Identity translate is pointless and MyMemory often returns garbage for en→en.
+    if code == "en" and re.fullmatch(r"[\x00-\x7F]+", str(text).strip()):
+        return text
     key = f"{code}:{text}"
+    cached = _usable(_cache.get(key, ""))
+    if cached and not _is_identity_poison(text, cached, code):
+        return cached
     if key in _cache:
-        return _cache[key]
-    translated = _google_translate(text, code) or _mymemory_translate(text, code) or text
-    _cache[key] = translated
-    if len(_cache) % 10 == 0:
-        _save()
-    return translated
+        _cache.pop(key, None)
+    translated = (
+        _phrase_book_lookup(text, code)
+        or _google_translate(text, code)
+        or _mymemory_translate(text, code)
+        or ""
+    )
+    translated = _usable(translated)
+    translated = _fix_sim_tray_corruption(str(text), translated or "") if translated else ""
+    # Never persist failed/identity results — that froze the storefront language switch.
+    if translated and not _is_identity_poison(text, translated, code):
+        _cache[key] = translated
+        if len(_cache) % 10 == 0:
+            _save()
+        return translated
+    return text
 
 
 def translate_batch(texts: list[str], target: str = "pt") -> list[str]:
     from concurrent.futures import ThreadPoolExecutor
+    import time
 
     if not texts:
         return []
@@ -110,8 +386,17 @@ def translate_batch(texts: list[str], target: str = "pt") -> list[str]:
         if t not in seen:
             seen[t] = len(unique)
             unique.append(t)
-    with ThreadPoolExecutor(max_workers=min(8, len(unique))) as pool:
-        translated_unique = list(pool.map(lambda t: translate_text(t, target), unique))
+
+    # Keep concurrency low so Google/MyMemory do not 429 the whole batch.
+    def _one(t: str) -> str:
+        out = translate_text(t, target)
+        if out == t and _normalize_target(target) not in {"en", "en-us", "en-gb"}:
+            time.sleep(0.15)
+            out = translate_text(t, target)
+        return out
+
+    with ThreadPoolExecutor(max_workers=min(3, len(unique))) as pool:
+        translated_unique = list(pool.map(_one, unique))
     return [translated_unique[seen[t]] for t in texts]
 
 

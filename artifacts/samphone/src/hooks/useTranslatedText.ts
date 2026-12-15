@@ -17,14 +17,16 @@ function cacheKey(lang: Lang, text: string) {
   return `${lang}\0${text}`;
 }
 
-async function translateViaGoogle(texts: string[], lang: Lang): Promise<string[]> {
+async function translateOneViaGoogle(text: string, lang: Lang): Promise<string> {
+  // Keep each request short — long PDP descriptions used to 400/429 as one URL.
+  const pieces = text.length > 850 ? chunkPlainForTranslate(text, 850) : [text];
   const out: string[] = [];
-  for (const text of texts) {
+  for (const piece of pieces) {
     try {
-      const url = `https://translate.googleapis.com/translate_a/single?client=gtx&sl=auto&tl=${encodeURIComponent(lang)}&dt=t&q=${encodeURIComponent(text)}`;
+      const url = `https://translate.googleapis.com/translate_a/single?client=gtx&sl=auto&tl=${encodeURIComponent(lang)}&dt=t&q=${encodeURIComponent(piece)}`;
       const res = await fetch(url);
       if (!res.ok) {
-        out.push(text);
+        out.push(piece);
         continue;
       }
       const data: unknown = await res.json();
@@ -32,39 +34,56 @@ async function translateViaGoogle(texts: string[], lang: Lang): Promise<string[]
       const joined = chunks
         .map((row) => (Array.isArray(row) && typeof row[0] === "string" ? row[0] : ""))
         .join("");
-      out.push(joined.trim() ? joined : text);
+      out.push(joined.trim() ? joined : piece);
     } catch {
-      out.push(text);
+      out.push(piece);
     }
+  }
+  return out.join(pieces.length > 1 ? " " : "").trim() || text;
+}
+
+async function translateViaGoogle(texts: string[], lang: Lang): Promise<string[]> {
+  const out: string[] = [];
+  for (const text of texts) {
+    out.push(await translateOneViaGoogle(text, lang));
   }
   return out;
 }
 
 async function translateBatch(texts: string[], lang: Lang): Promise<string[]> {
-  let translated: string[] = texts;
+  // Browser Google first: the VPS IP is rate-limited by Google/MyMemory, so cloud
+  // translate often returns English unchanged and froze PDP descriptions.
+  let translated = texts;
   try {
-    translated = await translateCloudTexts(texts, lang);
+    translated = await translateViaGoogle(texts, lang);
   } catch {
     translated = texts;
   }
-  const needFallback: number[] = [];
+
+  const needCloud: number[] = [];
   translated.forEach((dst, i) => {
     const src = texts[i];
-    if (dst && dst !== src) return;
-    if (lang !== "pt") {
-      needFallback.push(i);
-      return;
-    }
-    if (/^[\x00-\x7F]+$/.test(src) && /[A-Za-z]{4,}/.test(src)) needFallback.push(i);
+    if (dst && dst !== src && !isBadTranslation(dst) && !isIdentityPoison(lang, src, dst)) return;
+    if (lang === "en" && /^[\x00-\x7F]+$/.test(src)) return;
+    needCloud.push(i);
   });
-  if (needFallback.length === 0) return translated;
-  const fallbackSrc = needFallback.map((i) => texts[i]);
-  const fallbackDst = await translateViaGoogle(fallbackSrc, lang);
-  const next = [...translated];
-  needFallback.forEach((i, j) => {
-    if (fallbackDst[j]) next[i] = fallbackDst[j];
-  });
-  return next;
+  if (needCloud.length === 0) return translated;
+
+  try {
+    const cloudSrc = needCloud.map((i) => texts[i]);
+    const cloudDst = await translateCloudTexts(cloudSrc, lang);
+    const next = [...translated];
+    needCloud.forEach((i, j) => {
+      const src = texts[i];
+      const dst = cloudDst[j];
+      if (dst && dst !== src && !isBadTranslation(dst) && !isIdentityPoison(lang, src, dst)) {
+        next[i] = dst;
+      }
+    });
+    return next;
+  } catch {
+    return translated;
+  }
 }
 
 function flush() {
@@ -86,23 +105,37 @@ function flush() {
       unique.push(w.text);
     }
     void (async () => {
-      const chunks: string[] = [];
-      for (let i = 0; i < unique.length; i += 30) {
-        const slice = unique.slice(i, i + 30).map((s) => s.slice(0, 4000));
-        try {
-          chunks.push(...(await translateBatch(slice, lang)));
-        } catch {
-          chunks.push(...slice);
-        }
-      }
-      const map = new Map<string, string>();
-      unique.forEach((src, i) => {
-        const dst = chunks[i] || src;
-        map.set(src, dst);
+      const done = new Set<string>();
+      const finish = (src: string, dst: string) => {
+        if (done.has(src)) return;
+        done.add(src);
         memory.set(cacheKey(lang, src), dst);
-      });
-      for (const w of waiters) {
-        w.resolve(map.get(w.text) || w.text);
+        for (const w of waiters) {
+          if (w.text === src) w.resolve(dst);
+        }
+      };
+      for (let i = 0; i < unique.length; i += 30) {
+        const slice = unique.slice(i, i + 30);
+        const clipped = slice.map((s) => s.slice(0, 4000));
+        let got: string[];
+        try {
+          got = await translateBatch(clipped, lang);
+        } catch {
+          got = clipped;
+        }
+        slice.forEach((src, j) => {
+          const raw = got[j] && !isBadTranslation(got[j]) ? got[j] : src;
+          const fixed = repairSimTray(src, raw);
+          // Do not remember failed identity results for non-English targets.
+          if (isIdentityPoison(lang, src, fixed)) {
+            memory.delete(cacheKey(lang, src));
+            for (const w of waiters) {
+              if (w.text === src) w.resolve(src);
+            }
+            return;
+          }
+          finish(src, fixed);
+        });
       }
     })();
   }
@@ -119,6 +152,27 @@ function translateLater(text: string, lang: Lang): Promise<string> {
   });
 }
 
+function isBadTranslation(text: string): boolean {
+  const upper = text.toUpperCase();
+  return (
+    upper.includes("PLEASE SELECT TWO DISTINCT") ||
+    upper.includes("MYMEMORY WARNING") ||
+    upper.includes("QUERY LENGTH LIMIT") ||
+    upper.includes("INVALID LANGUAGE PAIR") ||
+    /NO .+ MATCH THIS CRITERIA/.test(upper) ||
+    /NO .+ FOUND/.test(upper) ||
+    upper.includes("QUOTA EXCEEDED")
+  );
+}
+
+/** MyMemory pt→en misreads Portuguese SIM ("yes") as YES Tray. */
+function repairSimTray(source: string, translated: string): string {
+  if (!/\bSIM\s+Tray\b/i.test(source) || !/\bYES\s+Tray\b/i.test(translated)) {
+    return translated;
+  }
+  return translated.replace(/\bYES\s+Tray\b/gi, "SIM Tray");
+}
+
 function skipTranslate(text: string): boolean {
   const t = text.trim();
   if (!t) return true;
@@ -127,10 +181,24 @@ function skipTranslate(text: string): boolean {
   return false;
 }
 
+function looksLatinAscii(text: string): boolean {
+  const t = text.trim();
+  if (t.length < 3) return false;
+  if (!/^[\x00-\x7F]+$/.test(t)) return false;
+  return /[A-Za-z]{3,}/.test(t);
+}
+
+/** Failed translators used to cache English==English for pt/fr forever. */
+function isIdentityPoison(lang: Lang, source: string, translated: string): boolean {
+  if (lang === "en") return false;
+  if ((source || "").trim() !== (translated || "").trim()) return false;
+  return looksLatinAscii(source);
+}
+
 /** Live catalog titles/descriptions follow the selected site language. */
 export function useTranslatedText(text: string | null | undefined): string {
   const { lang } = useLang();
-  const raw = (text ?? "").trim();
+  const raw = (typeof text === "string" ? text : "").trim();
   const [value, setValue] = useState(raw);
 
   useEffect(() => {
@@ -140,14 +208,21 @@ export function useTranslatedText(text: string | null | undefined): string {
     }
     const key = cacheKey(lang, raw);
     const hit = memory.get(key);
-    if (hit) {
+    if (hit && !isBadTranslation(hit) && !isIdentityPoison(lang, raw, hit)) {
       setValue(hit);
       return;
     }
+    if (hit && (isBadTranslation(hit) || isIdentityPoison(lang, raw, hit))) memory.delete(key);
     setValue(raw);
     let alive = true;
     void translateLater(raw, lang).then((next) => {
-      if (alive) setValue(next);
+      if (!alive) return;
+      if (isIdentityPoison(lang, raw, next)) {
+        memory.delete(key);
+        setValue(raw);
+        return;
+      }
+      setValue(next);
     });
     return () => {
       alive = false;
@@ -179,15 +254,71 @@ function escapeHtml(s: string): string {
     .replace(/"/g, "&quot;");
 }
 
+/** Split long catalog HTML into shorter chunks so translators do not bail. */
+function chunkPlainForTranslate(plain: string, maxLen = 900): string[] {
+  const parts = plain
+    .split(/(?<=[.!?])\s+|\n+/)
+    .map((p) => p.trim())
+    .filter(Boolean);
+  if (parts.length === 0) return plain ? [plain] : [];
+  const chunks: string[] = [];
+  let buf = "";
+  for (const part of parts) {
+    if (!buf) {
+      buf = part;
+      continue;
+    }
+    if (buf.length + 1 + part.length <= maxLen) {
+      buf = `${buf} ${part}`;
+    } else {
+      chunks.push(buf);
+      buf = part;
+    }
+  }
+  if (buf) chunks.push(buf);
+  return chunks;
+}
+
 /** Catalog HTML descriptions follow the selected site language. */
 export function useTranslatedHtml(html: string | null | undefined): string | null | undefined {
+  const { lang } = useLang();
   const source = html ?? "";
   const plain = htmlToPlain(source);
   const translated = useTranslatedText(plain || null);
+  const [chunked, setChunked] = useState<string | null>(null);
+
+  useEffect(() => {
+    setChunked(null);
+    if (!plain || lang === "en") return;
+    if (translated && translated !== plain && !isIdentityPoison(lang, plain, translated)) return;
+    const chunks = chunkPlainForTranslate(plain);
+    if (chunks.length <= 1) return;
+    let alive = true;
+    void (async () => {
+      const out: string[] = [];
+      for (const chunk of chunks) {
+        const next = await translateLater(chunk, lang);
+        out.push(next && !isIdentityPoison(lang, chunk, next) ? next : chunk);
+      }
+      if (!alive) return;
+      const joined = out.join(" ").trim();
+      if (joined && joined !== plain) setChunked(joined);
+    })();
+    return () => {
+      alive = false;
+    };
+  }, [plain, lang, translated]);
+
   if (!html) return html;
   if (!plain) return html;
-  if (!translated || translated === plain) return html;
-  return translated
+  const finalText =
+    chunked && chunked !== plain
+      ? chunked
+      : translated && translated !== plain
+        ? translated
+        : null;
+  if (!finalText) return html;
+  return finalText
     .split(/\n+/)
     .map((p) => p.trim())
     .filter(Boolean)
