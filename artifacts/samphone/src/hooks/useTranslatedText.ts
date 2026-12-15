@@ -17,6 +17,39 @@ function cacheKey(lang: Lang, text: string) {
   return `${lang}\0${text}`;
 }
 
+function parseGooglePayload(data: unknown): string {
+  const chunks = Array.isArray(data) && Array.isArray(data[0]) ? data[0] : [];
+  return chunks
+    .map((row) => (Array.isArray(row) && typeof row[0] === "string" ? row[0] : ""))
+    .join("")
+    .trim();
+}
+
+/** MyMemory allows browser CORS (`*`). The VPS IP is quota-blocked, so call it from the shopper's browser. */
+async function translateOneViaMyMemory(text: string, lang: Lang): Promise<string> {
+  const pieces = text.length > 450 ? chunkPlainForTranslate(text, 450) : [text];
+  const out: string[] = [];
+  for (const piece of pieces) {
+    try {
+      // Autodetect source — catalog mix of EN/PT must not force en|target.
+      const url =
+        `https://api.mymemory.translated.net/get?q=${encodeURIComponent(piece)}` +
+        `&langpair=${encodeURIComponent(`Autodetect|${lang}`)}`;
+      const res = await fetch(url);
+      if (!res.ok) {
+        out.push(piece);
+        continue;
+      }
+      const data = (await res.json()) as { responseData?: { translatedText?: string } };
+      const raw = _usableClient(data?.responseData?.translatedText || "");
+      out.push(raw && !isBadTranslation(raw) ? raw : piece);
+    } catch {
+      out.push(piece);
+    }
+  }
+  return out.join(pieces.length > 1 ? " " : "").trim() || text;
+}
+
 async function translateOneViaGoogle(text: string, lang: Lang): Promise<string> {
   // Keep each request short — long PDP descriptions used to 400/429 as one URL.
   const pieces = text.length > 850 ? chunkPlainForTranslate(text, 850) : [text];
@@ -29,12 +62,8 @@ async function translateOneViaGoogle(text: string, lang: Lang): Promise<string> 
         out.push(piece);
         continue;
       }
-      const data: unknown = await res.json();
-      const chunks = Array.isArray(data) && Array.isArray(data[0]) ? data[0] : [];
-      const joined = chunks
-        .map((row) => (Array.isArray(row) && typeof row[0] === "string" ? row[0] : ""))
-        .join("");
-      out.push(joined.trim() ? joined : piece);
+      const joined = parseGooglePayload(await res.json());
+      out.push(joined || piece);
     } catch {
       out.push(piece);
     }
@@ -42,20 +71,39 @@ async function translateOneViaGoogle(text: string, lang: Lang): Promise<string> 
   return out.join(pieces.length > 1 ? " " : "").trim() || text;
 }
 
-async function translateViaGoogle(texts: string[], lang: Lang): Promise<string[]> {
+function _usableClient(text: string): string {
+  const cleaned = (text || "").trim();
+  if (!cleaned) return "";
+  if (isBadTranslation(cleaned)) return "";
+  return cleaned;
+}
+
+async function translateOneInBrowser(text: string, lang: Lang): Promise<string> {
+  const viaMemory = await translateOneViaMyMemory(text, lang);
+  if (viaMemory && viaMemory !== text && !isIdentityPoison(lang, text, viaMemory) && !isBadTranslation(viaMemory)) {
+    return viaMemory;
+  }
+  const viaGoogle = await translateOneViaGoogle(text, lang);
+  if (viaGoogle && viaGoogle !== text && !isIdentityPoison(lang, text, viaGoogle) && !isBadTranslation(viaGoogle)) {
+    return viaGoogle;
+  }
+  return text;
+}
+
+async function translateViaBrowser(texts: string[], lang: Lang): Promise<string[]> {
   const out: string[] = [];
   for (const text of texts) {
-    out.push(await translateOneViaGoogle(text, lang));
+    out.push(await translateOneInBrowser(text, lang));
   }
   return out;
 }
 
 async function translateBatch(texts: string[], lang: Lang): Promise<string[]> {
-  // Browser Google first: the VPS IP is rate-limited by Google/MyMemory, so cloud
-  // translate often returns English unchanged and froze PDP descriptions.
+  // Browser first (shopper IP): VPS Google/MyMemory quotas are exhausted, which left
+  // product descriptions stuck in English when we only called /api/translate.
   let translated = texts;
   try {
-    translated = await translateViaGoogle(texts, lang);
+    translated = await translateViaBrowser(texts, lang);
   } catch {
     translated = texts;
   }
