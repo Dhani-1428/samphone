@@ -267,17 +267,6 @@ export default function AccountSectionPanels({
     );
   }
 
-  if (section === "ocadia") {
-    return (
-      <Panel title={t("account_nav_ocadia")}>
-        <p className="text-sm text-muted-foreground mb-4">{t("account_ocadia_desc")}</p>
-        <Button type="button" variant="outline" asChild>
-          <Link href="/contact">{t("account_ocadia_contact")}</Link>
-        </Button>
-      </Panel>
-    );
-  }
-
   if (section === "restock") {
     return (
       <Panel title={t("account_nav_restock")}>

@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { Link, useLocation, useSearch } from "wouter";
-import { shippingCountryName } from "@/components/RegisterAuthExtras";
+import { shippingCountryName } from "@/lib/shipping-country";
 import { useAuth } from "@/contexts/AuthContext";
 import { useCart } from "@/contexts/CartContext";
 import { useLang } from "@/contexts/LanguageContext";
@@ -415,9 +415,14 @@ function AccountInner() {
         <div className="container mx-auto max-w-lg px-4 text-center">
           <h1 className="font-display text-3xl font-bold text-navy mb-3">{t("account_title")}</h1>
           <p className="mb-8 text-[#5B6B86]">{t("loginForPricing")}</p>
-          <Button asChild className="bg-brand text-white hover:bg-brand-dark">
-            <Link href={loginHref("/account")}>{t("login")}</Link>
-          </Button>
+          <div className="flex flex-wrap items-center justify-center gap-3">
+            <Button asChild className="bg-brand text-white hover:bg-brand-dark">
+              <Link href={loginHref("/account")}>{t("login")}</Link>
+            </Button>
+            <Button asChild variant="outline">
+              <Link href="/register">{t("auth_submit_register")}</Link>
+            </Button>
+          </div>
         </div>
       </div>
     );

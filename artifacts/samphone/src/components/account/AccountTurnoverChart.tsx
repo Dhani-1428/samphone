@@ -1,6 +1,4 @@
 import { useMemo, useState } from "react";
-import { Bar, BarChart, CartesianGrid, XAxis, YAxis } from "recharts";
-import { ChartContainer, ChartTooltip, ChartTooltipContent } from "@/components/ui/chart";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 import { useLang } from "@/contexts/LanguageContext";
@@ -16,8 +14,16 @@ export default function AccountTurnoverChart({ orders }: Props) {
   const [range, setRange] = useState<ChartRange>("12m");
   const currency = import.meta.env.VITE_WOOCOMMERCE_CURRENCY_SYMBOL ?? "€";
 
-  const data = useMemo(() => turnoverByMonth(orders, range), [orders, range]);
-  const maxVal = Math.max(...data.map((d) => d.value), 1);
+  const safeOrders = Array.isArray(orders) ? orders : [];
+  const data = useMemo(() => {
+    try {
+      return turnoverByMonth(safeOrders, range);
+    } catch {
+      return [{ label: "—", value: 0 }];
+    }
+  }, [safeOrders, range]);
+
+  const maxVal = Math.max(1, ...data.map((d) => (Number.isFinite(d.value) ? d.value : 0)));
 
   const rangeLabel = (r: ChartRange) => {
     if (r === "12m") return t("account_chart_12m");
@@ -53,24 +59,25 @@ export default function AccountTurnoverChart({ orders }: Props) {
         ))}
       </div>
 
-      <ChartContainer
-        config={{ turnover: { label: t("account_stat_turnover"), color: "hsl(var(--primary))" } }}
-        className="h-[220px] w-full"
-      >
-        <BarChart data={data} margin={{ top: 8, right: 8, left: 0, bottom: 0 }}>
-          <CartesianGrid strokeDasharray="4 4" vertical className="stroke-border/60" />
-          <XAxis dataKey="label" tickLine={false} axisLine={false} fontSize={11} />
-          <YAxis
-            tickLine={false}
-            axisLine={false}
-            fontSize={11}
-            domain={[0, maxVal * 1.1]}
-            tickFormatter={(v) => `${currency}${v}`}
-          />
-          <ChartTooltip content={<ChartTooltipContent />} />
-          <Bar dataKey="value" fill="var(--color-turnover)" radius={[4, 4, 0, 0]} maxBarSize={48} />
-        </BarChart>
-      </ChartContainer>
+      <div className="flex h-[220px] w-full items-end gap-1.5 sm:gap-2" role="img" aria-label={t("account_turnover_title")}>
+        {data.map((d, i) => {
+          const value = Number.isFinite(d.value) ? d.value : 0;
+          const heightPct = Math.max(2, Math.round((value / maxVal) * 100));
+          return (
+            <div key={`${d.label}-${i}`} className="flex min-w-0 flex-1 flex-col items-center justify-end gap-1">
+              <span className="max-w-full truncate text-[10px] tabular-nums text-muted-foreground">
+                {value > 0 ? `${currency}${Math.round(value)}` : ""}
+              </span>
+              <div
+                className="w-full max-w-[48px] rounded-t bg-primary/90"
+                style={{ height: `${heightPct}%` }}
+                title={`${d.label}: ${currency}${value.toFixed(2)}`}
+              />
+              <span className="max-w-full truncate text-[10px] text-muted-foreground">{d.label}</span>
+            </div>
+          );
+        })}
+      </div>
     </section>
   );
 }

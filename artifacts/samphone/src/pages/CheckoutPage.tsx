@@ -24,7 +24,7 @@ import {
 } from "@/lib/samphone-cloud";
 import { hideStoreCart } from "@/lib/storefront-preview";
 import { loginHref } from "@/lib/safeRedirect";
-import { PHONE_COUNTRIES, shippingCountryName } from "@/components/RegisterAuthExtras";
+import { PHONE_COUNTRIES, shippingCountryName } from "@/lib/shipping-country";
 import { deliveryVatRate, includedVatAmount, quoteShipping } from "@/lib/shipping-rates";
 import { pricesExcludeVat } from "@/lib/vat-display";
 import { useVatDisplayCountries } from "@/hooks/useVatDisplayCountries";

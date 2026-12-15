@@ -23,7 +23,7 @@ import { cn } from "@/lib/utils";
 import { hideStoreCart } from "@/lib/storefront-preview";
 import EmptyCartHero from "@/components/EmptyCartHero";
 import { loginHref } from "@/lib/safeRedirect";
-import { shippingCountryName } from "@/components/RegisterAuthExtras";
+import { shippingCountryName } from "@/lib/shipping-country";
 import { deliveryVatRate, includedVatAmount } from "@/lib/shipping-rates";
 import { pricesExcludeVat } from "@/lib/vat-display";
 import { useVatDisplayCountries } from "@/hooks/useVatDisplayCountries";

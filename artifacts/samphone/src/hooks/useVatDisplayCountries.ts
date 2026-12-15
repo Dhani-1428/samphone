@@ -1,6 +1,6 @@
 import { useMemo } from "react";
 import { useAuth } from "@/contexts/AuthContext";
-import { shippingCountryName } from "@/components/RegisterAuthExtras";
+import { shippingCountryName } from "@/lib/shipping-country";
 
 /**
  * Read saved delivery/account country without importing `@/lib/account-store`.

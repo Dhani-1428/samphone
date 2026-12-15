@@ -10,7 +10,6 @@ import {
   ShoppingBag,
   Receipt,
   Landmark,
-  Settings2,
   BellRing,
   Undo2,
   Coins,
@@ -27,7 +26,6 @@ export type AccountSectionId =
   | "orders"
   | "invoices"
   | "payments-pending"
-  | "ocadia"
   | "restock"
   | "warranty"
   | "credit-notes"
@@ -62,7 +60,6 @@ export const ACCOUNT_NAV: AccountNavGroup[] = [
       { id: "orders", labelKey: "account_nav_orders", icon: ShoppingBag },
       { id: "invoices", labelKey: "account_nav_invoices", icon: Receipt },
       { id: "payments-pending", labelKey: "account_nav_payments_pending", icon: Landmark },
-      { id: "ocadia", labelKey: "account_nav_ocadia", icon: Settings2 },
       { id: "restock", labelKey: "account_nav_restock", icon: BellRing },
     ],
   },
