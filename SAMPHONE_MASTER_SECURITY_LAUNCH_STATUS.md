@@ -12,8 +12,9 @@ Labels mean: **LOCAL FIXED** (Mac tree), **TESTED IN ISOLATION** (not production
 | Mobile Clerk bootstrap and email enumeration closed | VERIFIED IN PRODUCTION |
 | Stock purchase requires an admin | VERIFIED IN PRODUCTION |
 | Website Clerk bootstrap stays closed (404) | VERIFIED IN PRODUCTION |
+| Mobile WooCommerce order webhook fail-closed + secret set | VERIFIED IN PRODUCTION (`20261215165533`) |
 
-Backups for that deploy: `/var/www/myapi/.security-backups/live-auth-20261215160438/` and `/var/www/samphone-main/.security-backups/live-auth-20261215160438/`.
+Backups for that deploy: `/var/www/myapi/.security-backups/live-auth-20261215160438/` and `/var/www/samphone-main/.security-backups/live-auth-20261215160438/`. Woo webhook backup: `/var/www/myapi/.security-backups/woo-failclosed-20261215165533/`.
 
 ## Phase 2 — shared lockout
 
@@ -52,7 +53,6 @@ A missing `jobs.alert_emails` import is logged when the mobile API starts. That 
 | Both API services run as root | Open. Needs a separate VPS approval. |
 | Nginx still allows TLS 1.0 and 1.1 | Open. No config change made. |
 | Newest AppDB dump is 7 December. No restore drill in this pass. No separate LIVE database dump found. | Open. |
-| Mobile WooCommerce webhook still exists and checks a signature only when a secret is present | Open. The website receiver remains the verified one. No second receiver was added. |
 | Shared lockout | Deployed and verified on the live ports. |
 | Android release artifact | Not re-audited in this pass. |
 
