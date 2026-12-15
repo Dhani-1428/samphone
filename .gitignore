@@ -62,6 +62,10 @@ Thumbs.db
 .cache/
 .local/
 
+# Phase 1I local scratch restore artifacts (full DB dumps; do not commit)
+.scratch-restore/
+.scratch-restore-fresh/
+
 # Python backend
 backend/.venv/
 backend/uploads/
