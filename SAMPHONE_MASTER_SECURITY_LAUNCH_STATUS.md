@@ -74,7 +74,8 @@ Auth counts use `samphone:authlock:` with a hashed identity, a 5-failure / 900-s
 
 Prove **payment and stock integrity** — not features. Do not launch.
 
-1. **Fresh AppDB backup + clean restore drill** (hard gate for production DDL).
+1. ~~**Fresh AppDB backup + clean restore drill**~~ → **PASS** (2026-12-15). Production payment package prepared; execution **not** approved.
+2. **Production PaymentIntent migration** — package ready (`SAMPHONE_PRODUCTION_PAYMENT_MIGRATION_PACKAGE.md`); awaits separate explicit approval.
 2. **Canonical PaymentIntent migration** on an approved window only: preserve all six claims; reconcile the five historical `cs_` rows to their PaymentIntents (no deletes, no blind rewrite); then unique-index + deploy the local resolve/claim cutover.
 3. Durable WooCommerce stock idempotency.
 4. Move both APIs off root.
