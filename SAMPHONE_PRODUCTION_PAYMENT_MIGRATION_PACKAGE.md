@@ -196,10 +196,19 @@ Production mode refuses unless both approval gates are set and `--dest-db=u55290
 
 ---
 
+## Pre-execution review
+
+See `SAMPHONE_PRODUCTION_PAYMENT_PRE_EXECUTION_REVIEW.md` (2026-12-15):
+
+- Backup filename + SHA-256 **PASS**
+- Live schema match **PASS**
+- Stripe CS→PI remapping **PASS** (0 mismatches)
+- Live APIs **not** yet Phase 1K-compatible on VPS → DB migration alone ≠ payment-safe
+
 ## Approval request (execution)
 
 Reply explicitly if you authorize production execution, for example:
 
-> I approve production payment migration on `u552904336_samappdb` using this package: Phase A → Phase B (5 rows) → unique indexes → verify. No LIVE changes. Snapshot/backup acknowledgment: use `appdb-…-20261215T172342Z` (or name a newer dump).
+> I approve production payment migration on `u552904336_samappdb` using backup `appdb-u552904336_samappdb-20261215T172342Z.sql.gz` (SHA-256 `2ca0a3cc…b1f534`): Phase A → Phase B (5 rows) → unique indexes → verify, followed immediately by Phase 1K app deploy on website `:8006` and mobile `:8000`. No LIVE changes.
 
 Until that message: **no production payment SQL.**
