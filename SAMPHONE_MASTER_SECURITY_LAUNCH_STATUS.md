@@ -1,6 +1,6 @@
 # Samphone security launch status
 
-**NOT READY — CRITICAL ISSUES.** Payment-claim identity is still the raw Checkout Session or PaymentIntent id, both APIs run as root, and the shared lockout patch is tested but not deployed.
+**NOT READY — CRITICAL ISSUES.** Payment-claim identity is still the raw Checkout Session or PaymentIntent id, and both APIs still run as root. The shared lockout is now on production and was checked on the live ports.
 
 Labels mean: **LOCAL FIXED** (Mac tree), **TESTED IN ISOLATION** (not production), **DEPLOYED**, **VERIFIED IN PRODUCTION**.
 
@@ -17,31 +17,32 @@ Backups for that deploy: `/var/www/myapi/.security-backups/live-auth-20261215160
 
 ## Phase 2 — shared lockout
 
-**TESTED IN ISOLATION. Not deployed.**
+**DEPLOYED and VERIFIED IN PRODUCTION** at 16:40 UTC. Stamp `20261215164012`.
 
-The live counter is split by API namespace and falls back to each worker if Redis errors. Guest login still clears it first.
+Auth counts use `samphone:authlock:` with a hashed identity, a 5-failure / 900-second lock, and atomic `INCR`. Guest login no longer clears the counter first. Clerk sync no longer selects an inbox from the caller-supplied email. The three earlier authentication fixes are still in the same files. JWT revocation and webhook helpers were kept in both `security_hardening.py` files.
 
-A patch was built on copies of the current live files, not by copying the Mac trees over production. It keeps the three fixes above. Auth counts move to `samphone:authlock:` with a hashed identity, a 5-failure / 900-second lock, atomic `INCR`, and HTTP 503 when Redis is required and down. Guest login no longer clears the counter first. New signups are capped per address. Clerk sync no longer selects an inbox from the caller-supplied email.
+Isolated Redis, before the install, was local database 13 (Darwin). Production Redis was not written until this approved restart.
 
-Isolated Redis was local database 13 on this Mac (Darwin, 127.0.0.1:6379), prefix `samphone:authlock:p2launch:`. Production Redis was not written.
+Live checks after restart, using only `@example.com` probes:
 
 | Check | Result |
 | --- | --- |
-| Five failures on one copy lock the other copy, including `Admin@Example.com` | Pass, then clear allows again |
-| 20 concurrent failures from both copies | Count was 20, then 429 |
-| Redis port 6399 | Backend `unavailable`, write returned 503 |
-| Port restored | Backend `redis`, write and clear succeeded |
-| Signup cap of 2 | Third attempt from the same address returned 429 on the other copy |
-| Redis key names | No `@` in the keys |
+| Five mixed-case mobile logins, then a sixth | 400 five times, then 429. Redis count 5, TTL about 900 seconds |
+| Four mobile admin failures, then the website admin route | Fifth attempt 400, sixth 429. Same shared counter |
+| Redis keys under `samphone:authlock:` | 4 keys, none contained `@` |
+| Unauthenticated stock purchase on both ports | 401 |
+| Mobile Clerk bootstrap / email status | 403 and 404 |
+| Website Clerk bootstrap | 404 |
+| Health on ports 8000 and 8006 | `ok` true. Website health also reported Redis ok |
 
-The copies compile. Live `security_hardening.py` on both APIs still has zero mentions of `lockout_backend`. Pending files, not installed:
+Rollback copies:
 
-- `/tmp/samphone-phase2-proposed/web/server.py`
-- `/tmp/samphone-phase2-proposed/web/security_hardening.py`
-- `/tmp/samphone-phase2-proposed/mobile/server.py`
-- `/tmp/samphone-phase2-proposed/mobile/security_hardening.py`
+- `/var/www/samphone-main/.security-backups/shared-lockout-20261215164012/`
+- `/var/www/myapi/.security-backups/shared-lockout-20261215164012/`
 
-Approval is required before backup, install, or restart. After approval the rollback is those four live files restored from a new backup directory and the two services restarted. Health checks stay `GET /api/health` on ports 8000 and 8006.
+Rollback is those four files copied back over `server.py` and `security_hardening.py`, then a restart of `myapi.service` and `samphone-webapi.service`. The earlier three-fix backup `live-auth-20261215160438` is still in place and was not overwritten.
+
+A missing `jobs.alert_emails` import is logged when the mobile API starts. That import was already in the previous `server.py`. The process still finished startup and served health.
 
 ## Still blocking launch
 
@@ -52,11 +53,11 @@ Approval is required before backup, install, or restart. After approval the roll
 | Nginx still allows TLS 1.0 and 1.1 | Open. No config change made. |
 | Newest AppDB dump is 7 December. No restore drill in this pass. No separate LIVE database dump found. | Open. |
 | Mobile WooCommerce webhook still exists and checks a signature only when a secret is present | Open. The website receiver remains the verified one. No second receiver was added. |
-| Shared lockout | Tested in isolation, not deployed. |
+| Shared lockout | Deployed and verified on the live ports. |
 | Android release artifact | Not re-audited in this pass. |
 
 CSP is sent both as an enforced header and as Report-Only. It was not tightened.
 
 ## Next production change, when approved
 
-Install only the four Phase 2 files above, then restart `myapi.service` and `samphone-webapi.service`. Do not combine that with payment SQL, Nginx, or the service user.
+Payment-claim migration, Nginx TLS, and the service user are still separate approvals. Do not combine them.

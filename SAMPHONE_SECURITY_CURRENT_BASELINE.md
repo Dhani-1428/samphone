@@ -19,12 +19,12 @@ Status: **DEPLOYED** and **VERIFIED IN PRODUCTION** at 16:04 UTC, and the source
 - Mobile Clerk bootstrap calls `reject_public_clerk_bootstrap` and does not call Clerk. Email status returns 404. The website bootstrap route still returns 404.
 - Both stock-purchase handlers require an admin. Unauthenticated calls returned 401 on both ports during the deploy check.
 
-What is still true of the live lockout:
+Shared lockout, installed at 16:40 UTC from the isolated patch and checked on the live ports:
 
-- `LoginLockout` can store counts in Redis, but the key prefix is `samphone:webapi:` or `samphone:myapi:`. The two APIs do not share a counter.
-- If that Redis call fails, the code keeps the count in the worker process and continues. That is a silent fallback.
-- Guest login still deletes the counter before the password is checked.
-- Keys contain the login identity string rather than a hash.
+- Auth counters use `samphone:authlock:` and a hash of the identity. A live scan showed no `@` in those keys.
+- Five wrong passwords on the mobile API locked the same identity. Four admin failures on the mobile API plus one on the website locked the sixth attempt on the website.
+- Guest login no longer deletes the counter before the password check.
+- If Redis is required and down, the new code returns 503. That path was proven on isolated Redis, not by stopping production Redis.
 
 Both services have `REDIS_ENABLED=1`, host `127.0.0.1`, port 6379, database 0. Redis has no password. It is bound to loopback and protected mode is on.
 
