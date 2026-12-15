@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { useLang, type Lang } from "@/contexts/LanguageContext";
+import { applyCatalogGlossary } from "@/lib/catalog-glossary";
 import { translateCloudTexts } from "@/lib/samphone-cloud";
 
 const memory = new Map<string, string>();
@@ -17,121 +18,70 @@ function cacheKey(lang: Lang, text: string) {
   return `${lang}\0${text}`;
 }
 
-function parseGooglePayload(data: unknown): string {
-  const chunks = Array.isArray(data) && Array.isArray(data[0]) ? data[0] : [];
-  return chunks
-    .map((row) => (Array.isArray(row) && typeof row[0] === "string" ? row[0] : ""))
-    .join("")
-    .trim();
-}
-
-/** MyMemory allows browser CORS (`*`). The VPS IP is quota-blocked, so call it from the shopper's browser. */
-async function translateOneViaMyMemory(text: string, lang: Lang): Promise<string> {
-  const pieces = text.length > 450 ? chunkPlainForTranslate(text, 450) : [text];
-  const out: string[] = [];
-  for (const piece of pieces) {
-    try {
-      // Autodetect source — catalog mix of EN/PT must not force en|target.
-      const url =
-        `https://api.mymemory.translated.net/get?q=${encodeURIComponent(piece)}` +
-        `&langpair=${encodeURIComponent(`Autodetect|${lang}`)}`;
-      const res = await fetch(url);
-      if (!res.ok) {
-        out.push(piece);
-        continue;
-      }
-      const data = (await res.json()) as { responseData?: { translatedText?: string } };
-      const raw = _usableClient(data?.responseData?.translatedText || "");
-      out.push(raw && !isBadTranslation(raw) ? raw : piece);
-    } catch {
-      out.push(piece);
-    }
-  }
-  return out.join(pieces.length > 1 ? " " : "").trim() || text;
-}
-
-async function translateOneViaGoogle(text: string, lang: Lang): Promise<string> {
-  // Keep each request short — long PDP descriptions used to 400/429 as one URL.
-  const pieces = text.length > 850 ? chunkPlainForTranslate(text, 850) : [text];
-  const out: string[] = [];
-  for (const piece of pieces) {
-    try {
-      const url = `https://translate.googleapis.com/translate_a/single?client=gtx&sl=auto&tl=${encodeURIComponent(lang)}&dt=t&q=${encodeURIComponent(piece)}`;
-      const res = await fetch(url);
-      if (!res.ok) {
-        out.push(piece);
-        continue;
-      }
-      const joined = parseGooglePayload(await res.json());
-      out.push(joined || piece);
-    } catch {
-      out.push(piece);
-    }
-  }
-  return out.join(pieces.length > 1 ? " " : "").trim() || text;
-}
-
-function _usableClient(text: string): string {
-  const cleaned = (text || "").trim();
-  if (!cleaned) return "";
-  if (isBadTranslation(cleaned)) return "";
-  return cleaned;
-}
-
-async function translateOneInBrowser(text: string, lang: Lang): Promise<string> {
-  const viaMemory = await translateOneViaMyMemory(text, lang);
-  if (viaMemory && viaMemory !== text && !isIdentityPoison(lang, text, viaMemory) && !isBadTranslation(viaMemory)) {
-    return viaMemory;
-  }
-  const viaGoogle = await translateOneViaGoogle(text, lang);
-  if (viaGoogle && viaGoogle !== text && !isIdentityPoison(lang, text, viaGoogle) && !isBadTranslation(viaGoogle)) {
-    return viaGoogle;
-  }
-  return text;
-}
-
-async function translateViaBrowser(texts: string[], lang: Lang): Promise<string[]> {
+async function translateViaGoogle(texts: string[], lang: Lang): Promise<string[]> {
   const out: string[] = [];
   for (const text of texts) {
-    out.push(await translateOneInBrowser(text, lang));
+    try {
+      const url = `https://translate.googleapis.com/translate_a/single?client=gtx&sl=auto&tl=${encodeURIComponent(lang)}&dt=t&q=${encodeURIComponent(text)}`;
+      const res = await fetch(url);
+      if (!res.ok) {
+        out.push(text);
+        continue;
+      }
+      const data: unknown = await res.json();
+      const chunks = Array.isArray(data) && Array.isArray(data[0]) ? data[0] : [];
+      const joined = chunks
+        .map((row) => (Array.isArray(row) && typeof row[0] === "string" ? row[0] : ""))
+        .join("");
+      out.push(joined.trim() ? joined : text);
+    } catch {
+      out.push(text);
+    }
   }
   return out;
 }
 
 async function translateBatch(texts: string[], lang: Lang): Promise<string[]> {
-  // Browser first (shopper IP): VPS Google/MyMemory quotas are exhausted, which left
-  // product descriptions stuck in English when we only called /api/translate.
-  let translated = texts;
+  let translated: string[] = texts;
   try {
-    translated = await translateViaBrowser(texts, lang);
+    translated = await translateCloudTexts(texts, lang);
   } catch {
     translated = texts;
   }
-
-  const needCloud: number[] = [];
+  const needFallback: number[] = [];
   translated.forEach((dst, i) => {
     const src = texts[i];
-    if (dst && dst !== src && !isBadTranslation(dst) && !isIdentityPoison(lang, src, dst)) return;
+    if (dst && dst !== src) return;
+    // English catalog lines are already the target. Do not send them through a second translator.
     if (lang === "en" && /^[\x00-\x7F]+$/.test(src)) return;
-    needCloud.push(i);
+    if (lang !== "pt") {
+      needFallback.push(i);
+      return;
+    }
+    if (/^[\x00-\x7F]+$/.test(src) && /[A-Za-z]{4,}/.test(src)) needFallback.push(i);
   });
-  if (needCloud.length === 0) return translated;
-
-  try {
-    const cloudSrc = needCloud.map((i) => texts[i]);
-    const cloudDst = await translateCloudTexts(cloudSrc, lang);
-    const next = [...translated];
-    needCloud.forEach((i, j) => {
-      const src = texts[i];
-      const dst = cloudDst[j];
-      if (dst && dst !== src && !isBadTranslation(dst) && !isIdentityPoison(lang, src, dst)) {
-        next[i] = dst;
-      }
-    });
-    return next;
-  } catch {
-    return translated;
-  }
+  if (needFallback.length === 0) return translated;
+  const fallbackSrc = needFallback.map((i) => texts[i]);
+  const fallbackDst = await translateViaGoogle(fallbackSrc, lang);
+  const next = [...translated];
+  needFallback.forEach((i, j) => {
+    const src = texts[i];
+    const dst = fallbackDst[j];
+    if (dst && dst !== src) next[i] = dst;
+    else {
+      const glossed = applyCatalogGlossary(src, lang);
+      if (glossed !== src) next[i] = glossed;
+    }
+  });
+  // Glossary for rows that never entered the Google fallback (e.g. cloud returned identity).
+  next.forEach((dst, i) => {
+    const src = texts[i];
+    if (dst && dst !== src) return;
+    if (lang === "en") return;
+    const glossed = applyCatalogGlossary(src, lang);
+    if (glossed !== src) next[i] = glossed;
+  });
+  return next;
 }
 
 function flush() {
@@ -177,8 +127,11 @@ function flush() {
           // Do not remember failed identity results for non-English targets.
           if (isIdentityPoison(lang, src, fixed)) {
             memory.delete(cacheKey(lang, src));
+            const glossed = applyCatalogGlossary(src, lang);
+            const final = glossed !== src ? glossed : src;
+            if (final !== src) memory.set(cacheKey(lang, src), final);
             for (const w of waiters) {
-              if (w.text === src) w.resolve(src);
+              if (w.text === src) w.resolve(final);
             }
             return;
           }
@@ -302,71 +255,15 @@ function escapeHtml(s: string): string {
     .replace(/"/g, "&quot;");
 }
 
-/** Split long catalog HTML into shorter chunks so translators do not bail. */
-function chunkPlainForTranslate(plain: string, maxLen = 900): string[] {
-  const parts = plain
-    .split(/(?<=[.!?])\s+|\n+/)
-    .map((p) => p.trim())
-    .filter(Boolean);
-  if (parts.length === 0) return plain ? [plain] : [];
-  const chunks: string[] = [];
-  let buf = "";
-  for (const part of parts) {
-    if (!buf) {
-      buf = part;
-      continue;
-    }
-    if (buf.length + 1 + part.length <= maxLen) {
-      buf = `${buf} ${part}`;
-    } else {
-      chunks.push(buf);
-      buf = part;
-    }
-  }
-  if (buf) chunks.push(buf);
-  return chunks;
-}
-
 /** Catalog HTML descriptions follow the selected site language. */
 export function useTranslatedHtml(html: string | null | undefined): string | null | undefined {
-  const { lang } = useLang();
   const source = html ?? "";
   const plain = htmlToPlain(source);
   const translated = useTranslatedText(plain || null);
-  const [chunked, setChunked] = useState<string | null>(null);
-
-  useEffect(() => {
-    setChunked(null);
-    if (!plain || lang === "en") return;
-    if (translated && translated !== plain && !isIdentityPoison(lang, plain, translated)) return;
-    const chunks = chunkPlainForTranslate(plain);
-    if (chunks.length <= 1) return;
-    let alive = true;
-    void (async () => {
-      const out: string[] = [];
-      for (const chunk of chunks) {
-        const next = await translateLater(chunk, lang);
-        out.push(next && !isIdentityPoison(lang, chunk, next) ? next : chunk);
-      }
-      if (!alive) return;
-      const joined = out.join(" ").trim();
-      if (joined && joined !== plain) setChunked(joined);
-    })();
-    return () => {
-      alive = false;
-    };
-  }, [plain, lang, translated]);
-
   if (!html) return html;
   if (!plain) return html;
-  const finalText =
-    chunked && chunked !== plain
-      ? chunked
-      : translated && translated !== plain
-        ? translated
-        : null;
-  if (!finalText) return html;
-  return finalText
+  if (!translated || translated === plain) return html;
+  return translated
     .split(/\n+/)
     .map((p) => p.trim())
     .filter(Boolean)

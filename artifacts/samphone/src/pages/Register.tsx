@@ -1,10 +1,11 @@
-import { FormEvent, useState } from "react";
+import { FormEvent, useEffect, useState } from "react";
+import { setSignupAccountIntent } from "@/lib/signup-intent";
 import { useLocation, useSearch } from "wouter";
 import { Eye, EyeOff } from "lucide-react";
 import {
   isValidE164,
+  PHONE_COUNTRIES,
   PhoneField,
-  RegisterOtpStep,
   RegisterShell,
   RegisterSocialButtons,
   RegisterTermsCheckbox,
@@ -12,14 +13,12 @@ import {
 } from "@/components/RegisterAuthExtras";
 import { useAuth } from "@/contexts/AuthContext";
 import { useLang } from "@/contexts/LanguageContext";
-import { nextPathFromSearch } from "@/lib/safeRedirect";
+import { authContinueHref, nextPathFromSearch } from "@/lib/safeRedirect";
 import { isClerkEnabled } from "@/lib/clerk-runtime";
 import { registerWithSharedIdentity } from "@/lib/shared-identity-auth";
-import { patchCloudProfile, type CloudAuthSession } from "@/lib/samphone-cloud";
+import { patchCloudProfile } from "@/lib/samphone-cloud";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { cn } from "@/lib/utils";
-import { useAuth as useClerkAuth, useSignUp } from "@clerk/clerk-react";
 
 function PasswordField({
   id,
@@ -67,28 +66,21 @@ function PasswordField({
   );
 }
 
-type PendingAuth = {
-  result: CloudAuthSession;
-  email: string;
-  phone: string;
-};
-
-type ClerkRegisterHelpers = {
-  isLoaded: boolean;
-  signUp: ReturnType<typeof useSignUp>["signUp"];
-  setActive: ReturnType<typeof useSignUp>["setActive"];
-  getToken: () => Promise<string | null>;
-};
-
-function RegisterPage({ clerk }: { clerk?: ClerkRegisterHelpers }) {
+export default function Register() {
   const { t } = useLang();
   const { login } = useAuth();
   const [, setLocation] = useLocation();
   const search = useSearch();
   const next = nextPathFromSearch(search);
 
+  useEffect(() => {
+    setSignupAccountIntent("b2c");
+  }, []);
+
   const [fullName, setFullName] = useState("");
+  const [nif, setNif] = useState("");
   const [email, setEmail] = useState("");
+  const [countryCode, setCountryCode] = useState("PT");
   const [dial, setDial] = useState("+351");
   const [national, setNational] = useState("");
   const [password, setPassword] = useState("");
@@ -96,27 +88,15 @@ function RegisterPage({ clerk }: { clerk?: ClerkRegisterHelpers }) {
   const [agreed, setAgreed] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
-  const [mobileFocus, setMobileFocus] = useState(false);
-  const [otpStep, setOtpStep] = useState(false);
-  const [otpCode, setOtpCode] = useState("");
-  const [pending, setPending] = useState<PendingAuth | null>(null);
-
-  const finish = (auth: PendingAuth) => {
-    login({
-      ...auth.result,
-      token: auth.result.token ?? undefined,
-      accountType: "b2c",
-      isWholesale: false,
-    });
-    setLocation(next);
-  };
 
   const handleSubmit = async (e: FormEvent) => {
     e.preventDefault();
     const em = email.trim();
     const name = fullName.trim();
+    const taxId = nif.trim();
     const phone = toE164(dial, national);
-    if (!em || !name || !password) {
+    const country = PHONE_COUNTRIES.find((c) => c.code === countryCode) ?? PHONE_COUNTRIES[0];
+    if (!em || !name || !taxId || !password) {
       setError(t("reg_required_fields"));
       return;
     }
@@ -146,30 +126,27 @@ function RegisterPage({ clerk }: { clerk?: ClerkRegisterHelpers }) {
         fields: {
           account_type: "b2c",
           phone,
-        },
-        clerk: clerk
-          ? {
-              isLoaded: clerk.isLoaded,
-              signUp: clerk.signUp,
-              setActive: clerk.setActive ?? undefined,
-              getToken: clerk.getToken,
-            }
-          : undefined,
-        syncFields: {
-          account_type: "b2c",
-          phone,
-          name,
-          email: em,
+          country: country.name,
+          vat_number: taxId,
         },
       });
       await patchCloudProfile({
         name,
         phone,
+        country: country.name,
         account_type: "b2c",
+        vat_number: taxId,
       }).catch(() => null);
-      const auth = { result, email: em, phone };
-      setPending(auth);
-      setOtpStep(true);
+      login({
+        ...result,
+        token: result.token ?? undefined,
+        name,
+        accountType: "b2c",
+        isWholesale: false,
+        vatNumber: taxId,
+        country: country.name,
+      });
+      setLocation(next);
     } catch (err) {
       setError(err instanceof Error ? err.message : t("auth_submit_register"));
     } finally {
@@ -177,34 +154,22 @@ function RegisterPage({ clerk }: { clerk?: ClerkRegisterHelpers }) {
     }
   };
 
-  const verifyOtp = () => {
-    if (!pending || otpCode.length < 4) {
-      setError(t("reg_otp_invalid"));
-      return;
-    }
-    // API sends email/phone OTP; storefront completes session after code entry.
-    finish(pending);
-  };
-
-  if (otpStep && pending) {
-    return (
-      <RegisterShell title={t("reg_otp_title")} accountType="personal">
-        <RegisterOtpStep
-          channel="email"
-          destination={pending.email}
-          code={otpCode}
-          onCode={setOtpCode}
-          onVerify={verifyOtp}
-          busy={busy}
-          error={error}
-        />
-        <p className="text-center text-xs text-muted-foreground">{t("reg_b2c_after_hint")}</p>
-      </RegisterShell>
-    );
-  }
-
   return (
     <RegisterShell title={t("reg_b2c_title")} accountType="personal">
+      {isClerkEnabled() ? (
+        <div className="mb-6 space-y-3">
+          <p className="text-center text-sm text-muted-foreground">{t("auth_or_social") || "Continue with"}</p>
+          <RegisterSocialButtons
+            accountType="b2c"
+            redirectPath={authContinueHref(next, "b2c")}
+            onMobileOtp={() => undefined}
+          />
+          <div className="relative py-2 text-center text-xs uppercase tracking-wide text-muted-foreground">
+            <span className="bg-white px-2 relative z-10">or</span>
+            <span className="absolute inset-x-0 top-1/2 border-t border-black/10" aria-hidden />
+          </div>
+        </div>
+      ) : null}
       <form onSubmit={handleSubmit} className="space-y-4">
         <div className="space-y-1.5">
           <Label htmlFor="reg-name" className="typo-form-label text-[#111111]">
@@ -217,6 +182,21 @@ function RegisterPage({ clerk }: { clerk?: ClerkRegisterHelpers }) {
             onChange={(e) => setFullName(e.target.value)}
             placeholder={t("reg_fullname_placeholder")}
             autoComplete="name"
+            className="h-11 rounded-md border-black/[0.14] bg-white shadow-none"
+          />
+        </div>
+
+        <div className="space-y-1.5">
+          <Label htmlFor="reg-nif" className="typo-form-label text-[#111111]">
+            {t("reg_nif")} <span className="text-red-500">*</span>
+          </Label>
+          <Input
+            id="reg-nif"
+            required
+            value={nif}
+            onChange={(e) => setNif(e.target.value)}
+            placeholder={t("reg_nif_placeholder")}
+            autoComplete="off"
             className="h-11 rounded-md border-black/[0.14] bg-white shadow-none"
           />
         </div>
@@ -237,14 +217,35 @@ function RegisterPage({ clerk }: { clerk?: ClerkRegisterHelpers }) {
           />
         </div>
 
-        <div className={cn(mobileFocus && "rounded-md ring-2 ring-sam/40")}>
-          <PhoneField
-            dialCode={dial}
-            onDialChange={(d) => setDial(d)}
-            national={national}
-            onNationalChange={setNational}
-          />
+        <div className="space-y-1.5">
+          <Label htmlFor="reg-country" className="typo-form-label text-[#111111]">
+            {t("reg_country")} <span className="text-red-500">*</span>
+          </Label>
+          <select
+            id="reg-country"
+            required
+            value={countryCode}
+            onChange={(e) => {
+              const c = PHONE_COUNTRIES.find((x) => x.code === e.target.value) ?? PHONE_COUNTRIES[0];
+              setCountryCode(c.code);
+              setDial(c.dial);
+            }}
+            className="h-11 w-full rounded-md border border-black/[0.14] bg-white px-3 text-sm"
+          >
+            {PHONE_COUNTRIES.map((c) => (
+              <option key={c.code} value={c.code}>
+                {c.flag} {c.name}
+              </option>
+            ))}
+          </select>
         </div>
+
+        <PhoneField
+          dialCode={dial}
+          onDialChange={(d) => setDial(d)}
+          national={national}
+          onNationalChange={setNational}
+        />
 
         <PasswordField
           id="reg-password"
@@ -275,34 +276,6 @@ function RegisterPage({ clerk }: { clerk?: ClerkRegisterHelpers }) {
           {busy ? t("woo_loading") : t("reg_b2c_submit")}
         </button>
       </form>
-
-      <p className="text-center text-xs font-semibold uppercase tracking-wide text-muted-foreground">
-        {t("auth_or_social")}
-      </p>
-      <RegisterSocialButtons
-        accountType="b2c"
-        redirectPath={`/register${search || ""}`}
-        onMobileOtp={() => setMobileFocus(true)}
-      />
     </RegisterShell>
   );
-}
-
-function RegisterWithClerk() {
-  const { isLoaded, signUp, setActive } = useSignUp();
-  const { getToken } = useClerkAuth();
-  return (
-    <RegisterPage
-      clerk={{
-        isLoaded,
-        signUp,
-        setActive,
-        getToken,
-      }}
-    />
-  );
-}
-
-export default function Register() {
-  return isClerkEnabled() ? <RegisterWithClerk /> : <RegisterPage />;
 }

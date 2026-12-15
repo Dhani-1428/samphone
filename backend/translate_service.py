@@ -343,6 +343,61 @@ def _mymemory_translate(text: str, target: str) -> str:
         return ""
 
 
+_GLOSSARY_WORDS: dict[str, dict[str, str]] = {
+    "battery": {"pt": "bateria", "es": "batería", "fr": "batterie", "nl": "batterij", "hi": "बैटरी", "pa": "ਬੈਟਰੀ", "ur": "بیٹری"},
+    "batteries": {"pt": "baterias", "es": "baterías", "fr": "batteries", "nl": "batterijen", "hi": "बैटरी", "pa": "ਬੈਟਰੀ", "ur": "بیٹریاں"},
+    "screen": {"pt": "ecrã", "es": "pantalla", "fr": "écran", "nl": "scherm", "hi": "स्क्रीन", "pa": "ਸਕ੍ਰੀਨ", "ur": "اسکرین"},
+    "screens": {"pt": "ecrãs", "es": "pantallas", "fr": "écrans", "nl": "schermen", "hi": "स्क्रीन", "pa": "ਸਕ੍ਰੀਨ", "ur": "اسکرینز"},
+    "charger": {"pt": "carregador", "es": "cargador", "fr": "chargeur", "nl": "oplader", "hi": "चार्जर", "pa": "ਚਾਰਜਰ", "ur": "چارجر"},
+    "chargers": {"pt": "carregadores", "es": "cargadores", "fr": "chargeurs", "nl": "opladers", "hi": "चार्जर", "pa": "ਚਾਰਜਰ", "ur": "چارجرز"},
+    "cable": {"pt": "cabo", "es": "cable", "fr": "câble", "nl": "kabel", "hi": "केबल", "pa": "ਕੇਬਲ", "ur": "کیبل"},
+    "cables": {"pt": "cabos", "es": "cables", "fr": "câbles", "nl": "kabels", "hi": "केबल्स", "pa": "ਕੇਬਲ", "ur": "کیبلز"},
+    "case": {"pt": "capa", "es": "funda", "fr": "coque", "nl": "hoesje", "hi": "केस", "pa": "ਕੇਸ", "ur": "کیس"},
+    "cases": {"pt": "capas", "es": "fundas", "fr": "coques", "nl": "hoesjes", "hi": "केस", "pa": "ਕੇਸ", "ur": "کیسز"},
+    "cover": {"pt": "capa", "es": "funda", "fr": "coque", "nl": "hoes", "hi": "कवर", "pa": "ਕਵਰ", "ur": "کور"},
+    "covers": {"pt": "capas", "es": "fundas", "fr": "coques", "nl": "hoezen", "hi": "कवर", "pa": "ਕਵਰ", "ur": "کورز"},
+    "white": {"pt": "branco", "es": "blanco", "fr": "blanc", "nl": "wit", "hi": "सफेद", "pa": "ਚਿੱਟਾ", "ur": "سفید"},
+    "black": {"pt": "preto", "es": "negro", "fr": "noir", "nl": "zwart", "hi": "काला", "pa": "ਕਾਲਾ", "ur": "سیاہ"},
+    "blue": {"pt": "azul", "es": "azul", "fr": "bleu", "nl": "blauw", "hi": "नीला", "pa": "ਨੀਲਾ", "ur": "نیلا"},
+    "silver": {"pt": "prata", "es": "plata", "fr": "argent", "nl": "zilver", "hi": "सिल्वर", "pa": "ਸਿਲਵਰ", "ur": "سلور"},
+    "repair": {"pt": "reparação", "es": "reparación", "fr": "réparation", "nl": "reparatie", "hi": "मरम्मत", "pa": "ਮੁਰੰਮਤ", "ur": "مرمت"},
+    "tool": {"pt": "ferramenta", "es": "herramienta", "fr": "outil", "nl": "gereedschap", "hi": "उपकरण", "pa": "ਟੂਲ", "ur": "اوزار"},
+    "tools": {"pt": "ferramentas", "es": "herramientas", "fr": "outils", "nl": "gereedschap", "hi": "उपकरण", "pa": "ਟੂਲ", "ur": "اوزار"},
+    "camera": {"pt": "câmara", "es": "cámara", "fr": "caméra", "nl": "camera", "hi": "कैमरा", "pa": "ਕੈਮਰਾ", "ur": "کیمرہ"},
+    "lens": {"pt": "lente", "es": "lente", "fr": "lentille", "nl": "lens", "hi": "लेंस", "pa": "ਲੈਂਸ", "ur": "لینس"},
+    "speaker": {"pt": "altifalante", "es": "altavoz", "fr": "haut-parleur", "nl": "luidspreker", "hi": "स्पीकर", "pa": "ਸਪੀਕਰ", "ur": "سپیکر"},
+    "adapter": {"pt": "adaptador", "es": "adaptador", "fr": "adaptateur", "nl": "adapter", "hi": "एडाप्टर", "pa": "ਐਡਾਪਟਰ", "ur": "اڈاپٹر"},
+}
+
+
+def _glossary_translate(text: str, target: str) -> str:
+    """Replace common catalog English words when live APIs are rate-limited."""
+    code = _normalize_target(target)
+    if code in {"en", "en-us", "en-gb"} or not text:
+        return ""
+    out = str(text)
+
+    def repl_word(match: re.Match[str]) -> str:
+        raw = match.group(0)
+        row = _GLOSSARY_WORDS.get(raw.lower())
+        if not row:
+            return raw
+        dst = row.get(code) or ""
+        if not dst:
+            return raw
+        if raw.isupper():
+            return dst.upper()
+        if raw[0].isupper():
+            return dst[:1].upper() + dst[1:]
+        return dst
+
+    out = re.sub(r"[A-Za-z]+", repl_word, out)
+    out = _usable(out)
+    if out and out != str(text).strip() and not _is_identity_poison(text, out, code):
+        return out
+    return ""
+
+
 def translate_text(text: str, target: str = "pt") -> str:
     if not text or not str(text).strip():
         return text
@@ -360,6 +415,7 @@ def translate_text(text: str, target: str = "pt") -> str:
         _phrase_book_lookup(text, code)
         or _google_translate(text, code)
         or _mymemory_translate(text, code)
+        or _glossary_translate(text, code)
         or ""
     )
     translated = _usable(translated)
