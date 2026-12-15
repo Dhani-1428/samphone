@@ -665,52 +665,28 @@ class AppDB:
             "tracking_number": row.get("tracking_number"),
             "carrier": row.get("carrier"),
             "stripe_payment_intent_id": row.get("stripe_payment_intent_id") or None,
+            "stripe_checkout_session_id": row.get("stripe_checkout_session_id") or None,
             "created_at": _dt_iso(row.get("created_at")),
         }
 
     def insert_order(self, order: dict) -> dict:
+        return self.insert_claimed_order(order)
+
+    def insert_claimed_order(self, order: dict) -> dict:
+        """Insert the order and its canonical PaymentIntent in one transaction.
+
+        A checkout session id is stored beside the PaymentIntent. It is never the
+        unique claim. NULL means cash on delivery or store pickup.
+        """
+        from payment_integrity import ORDER_PLACED, insert_order_row
+
         o = attach_tracking_fields(order)
         self.ensure_schema()
-        sql = """
-            INSERT INTO orders (
-              id, order_number, user_id, customer_email, customer_name, items, subtotal,
-              full_name, phone, address, city, postal_code, payment_method, language, status,
-              tracking_number, carrier, stripe_payment_intent_id
-            ) VALUES (
-              %(id)s, %(order_number)s, %(user_id)s, %(customer_email)s, %(customer_name)s,
-              %(items)s, %(subtotal)s, %(full_name)s, %(phone)s, %(address)s, %(city)s,
-              %(postal_code)s, %(payment_method)s, %(language)s, %(status)s, %(tracking_number)s,
-              %(carrier)s, %(stripe_payment_intent_id)s
-            )
-        """
-        payload = {
-            "id": o["id"],
-            "order_number": o["order_number"],
-            "user_id": o["user_id"],
-            "customer_email": o.get("customer_email") or "",
-            "customer_name": o.get("customer_name") or "",
-            "items": json.dumps(o.get("items") or []),
-            "subtotal": float(o.get("subtotal") or 0),
-            "full_name": o.get("full_name") or "",
-            "phone": o.get("phone") or "",
-            "address": o.get("address") or "",
-            "city": o.get("city") or "",
-            "postal_code": o.get("postal_code") or "",
-            "payment_method": o.get("payment_method") or "delivery",
-            "language": o.get("language") or "en",
-            "status": o.get("status") or "order_placed",
-            "tracking_number": o.get("tracking_number"),
-            "carrier": o.get("carrier"),
-            "stripe_payment_intent_id": (
-                (o.get("stripe_payment_intent_id") or o.get("stripe_checkout_session_id") or "")
-                .strip()
-                or None
-            ),
-        }
         with self._conn() as conn:
-            with conn.cursor() as cur:
-                cur.execute(sql, payload)
-        return enrich_order(o)
+            insert_order_row(conn, o)
+        if (o.get("status") or "") == ORDER_PLACED:
+            return enrich_order(o)
+        return o
 
     def get_order(self, order_id: str, user_id: str) -> Optional[dict]:
         self.ensure_schema()
@@ -779,19 +755,111 @@ class AppDB:
         return self._order_with_customer(self._row_to_order(row)) if row else None
 
     def find_order_by_stripe_payment_id(self, payment_id: str) -> Optional[dict]:
-        """Lookup order by PaymentIntent or Checkout Session id."""
+        """Lookup by canonical PaymentIntent id, then by the stored checkout session id."""
         raw = (payment_id or "").strip()
         if not raw:
             return None
         self.ensure_schema()
         with self._conn() as conn:
             with conn.cursor() as cur:
-                cur.execute(
-                    "SELECT * FROM orders WHERE stripe_payment_intent_id = %s LIMIT 1",
-                    (raw,),
-                )
+                try:
+                    cur.execute(
+                        """
+                        SELECT * FROM orders
+                        WHERE stripe_payment_intent_id = %s
+                           OR stripe_checkout_session_id = %s
+                        LIMIT 1
+                        """,
+                        (raw, raw),
+                    )
+                except Exception as exc:
+                    from payment_integrity import _is_missing_schema
+
+                    if not _is_missing_schema(exc):
+                        raise
+                    cur.execute(
+                        "SELECT * FROM orders WHERE stripe_payment_intent_id = %s LIMIT 1",
+                        (raw,),
+                    )
                 row = cur.fetchone()
         return self._order_with_customer(self._row_to_order(row)) if row else None
+
+    def reserve_stripe_payment(self, payment_id: str, user_id: str) -> bool:
+        """Atomically claim a Stripe payment before any stock is deducted.
+
+        Callers must pass the canonical PaymentIntent id (`pi_`), never a Checkout Session id.
+        """
+        raw = (payment_id or "").strip()
+        owner = (user_id or "").strip()
+        if not raw or not owner:
+            raise ValueError("payment_id and user_id are required")
+        if not raw.startswith("pi_"):
+            raise ValueError("Stripe payment claim requires a canonical PaymentIntent id")
+        self.ensure_schema()
+        try:
+            with self._conn() as conn:
+                with conn.cursor() as cur:
+                    cur.execute(
+                        """
+                        INSERT INTO stripe_payment_claims
+                            (payment_id, user_id, status)
+                        VALUES (%s, %s, 'reserved')
+                        """,
+                        (raw, owner),
+                    )
+            return True
+        except pymysql.err.IntegrityError as exc:
+            if exc.args and exc.args[0] == 1062:
+                return False
+            raise
+
+    def mark_stripe_payment_claim(
+        self, payment_id: str, status: str, order_id: Optional[str] = None
+    ) -> None:
+        raw = (payment_id or "").strip()
+        if not raw:
+            raise ValueError("payment_id is required")
+        allowed = {"order_created", "inventory_failed", "order_insert_failed"}
+        if status not in allowed:
+            raise ValueError("invalid Stripe payment claim status")
+        self.ensure_schema()
+        with self._conn() as conn:
+            with conn.cursor() as cur:
+                cur.execute(
+                    """
+                    UPDATE stripe_payment_claims
+                    SET status = %s, order_id = %s
+                    WHERE payment_id = %s
+                    """,
+                    (status, order_id, raw),
+                )
+                if cur.rowcount != 1:
+                    raise RuntimeError("Stripe payment claim was not found")
+
+    def claim_webhook_event(self, *, provider: str, event_key: str, event_type: str, order_ref: str = "") -> str:
+        from payment_integrity import claim_webhook_event_row
+
+        self.ensure_schema()
+        with self._conn() as conn:
+            return claim_webhook_event_row(
+                conn,
+                provider=provider,
+                event_key=event_key,
+                event_type=event_type,
+                order_ref=order_ref,
+            )
+
+    def mark_webhook_event(self, *, provider: str, event_key: str, status: str, order_ref: str = "") -> None:
+        from payment_integrity import mark_webhook_event_row
+
+        with self._conn() as conn:
+            mark_webhook_event_row(
+                conn,
+                provider=provider,
+                event_key=event_key,
+                status=status,
+                order_ref=order_ref,
+            )
 
     def update_order_status_by_id(self, order_id: str, status: str) -> Optional[dict]:
         self.ensure_schema()

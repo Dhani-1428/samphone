@@ -57,18 +57,30 @@ from wholesale import (
 from localization import normalize_language, tr
 from woocommerce_client import get_woo_db
 from security_hardening import (
+    GENERIC_AUTH_FAILURE,
     SecurityHeadersMiddleware,
+    admin_password_ok,
+    assert_admin_lockout,
+    assert_login_lockout,
     assert_safe_image_bytes,
     assert_token_not_revoked,
     auth_attempt_limit,
+    clear_admin_lockout,
+    clear_login_lockout,
     client_ip,
+    guest_allowlist_match,
+    normalize_login_identity,
     cors_origins,
     login_lockout,
     log_security_event,
     mark_webhook_once,
     production_mode,
     rate_limit,
+    record_admin_failure,
+    record_login_failure,
     reject_honeypot,
+    reserve_account_create,
+    reject_public_clerk_bootstrap,
     revoke_jti,
     revoke_ttl_seconds_from_claims,
     revoke_user_sessions,
@@ -563,6 +575,29 @@ def verify_password(pw: str, hashed: str) -> bool:
         return bcrypt.checkpw(pw.encode("utf-8"), hashed.encode("utf-8"))
     except Exception:
         return False
+
+
+_LOGIN_PAD_HASH = ""
+
+
+def _pad_locked_login(password: str) -> None:
+    """Spend a password hash when the account is already locked, so a lock is not a fast answer."""
+    global _LOGIN_PAD_HASH
+    if not _LOGIN_PAD_HASH:
+        _LOGIN_PAD_HASH = hash_password("timing-pad")
+    verify_password(password or "", _LOGIN_PAD_HASH)
+
+
+def _assert_account_lock(email: str, password: str, *, admin: bool) -> None:
+    try:
+        if admin:
+            assert_admin_lockout(email)
+        else:
+            assert_login_lockout(email)
+    except HTTPException as exc:
+        if exc.status_code == 429:
+            _pad_locked_login(password)
+        raise
 
 
 def create_token(email: str) -> str:
@@ -1611,7 +1646,7 @@ async def register(body: UserCreate, request: Request, background_tasks: Backgro
 
     reject_honeypot(body.website)
     await verify_recaptcha(body.recaptcha_token, request, action="register")
-    email = body.email.lower()
+    email = normalize_login_identity(body.email)
     auth_attempt_limit(request, email, bucket="auth_register", per_account=5, per_ip=40)
     # Uniform reject message — do not distinguish reserved vs already-registered (enumeration).
     register_reject = "Unable to register with this email"
@@ -1622,6 +1657,7 @@ async def register(body: UserCreate, request: Request, background_tasks: Backgro
         # Never overwrite password for an existing account (account-takeover vector).
         raise HTTPException(status_code=400, detail=register_reject)
 
+    reserve_account_create(client_ip(request))
     user = _build_user_from_register(body)
     await data_store.insert_user(user, db)
     pending_notice = user.get("role") != "admin" and (
@@ -1640,29 +1676,27 @@ async def login(body: UserLogin, request: Request, background_tasks: BackgroundT
     reject_honeypot(body.website)
     await verify_recaptcha(body.recaptcha_token, request, action="login")
     ADMIN_EMAIL, ADMIN_PASSWORD, ADMIN_EMAILS = _reload_admin_credentials()
-    email = body.email.strip().lower()
+    email = normalize_login_identity(body.email)
     from wholesale import match_temporary_clerk_b2c
 
     guest_login = match_temporary_clerk_b2c(email=email, phone="")
+    password = body.password.strip()
     if is_admin_email(email):
         rate_limit(request, "auth_login_ip", limit=80, window_sec=60)
-        login_lockout.clear(f"login:{email}")
+        _assert_account_lock(email, password, admin=True)
     elif guest_login:
-        login_lockout.clear(f"login:{email}")
         rate_limit(request, "auth_login_ip", limit=80, window_sec=60)
+        _assert_account_lock(email, password, admin=False)
     else:
         auth_attempt_limit(request, email, bucket="auth_login", per_account=8, per_ip=80)
-    password = body.password.strip()
-    lock_key = f"login:{email}"
-    if not is_admin_email(email) and not guest_login:
-        login_lockout.assert_allowed(lock_key)
+        _assert_account_lock(email, password, admin=False)
 
     # Single admin inbox — same credentials as /auth/admin-login.
     if email == ADMIN_EMAIL:
-        if not await _admin_password_matches(email, password):
-            login_lockout.record_failure(lock_key)
-            raise HTTPException(status_code=400, detail="Incorrect email or password")
-        login_lockout.clear(lock_key)
+        if not admin_password_ok(email, password, ADMIN_EMAIL, ADMIN_PASSWORD or "") and not await _admin_password_matches(email, password):
+            record_admin_failure(email, client_ip(request))
+            raise HTTPException(status_code=400, detail=GENERIC_AUTH_FAILURE)
+        clear_admin_lockout(email)
         from session_security import (
             AUTH_DB_UNAVAILABLE_DETAIL,
             raise_if_pending_blocks_login,
@@ -1727,8 +1761,8 @@ async def login(body: UserLogin, request: Request, background_tasks: BackgroundT
             authenticated = True
 
     if not authenticated or not user:
-        login_lockout.record_failure(lock_key)
-        raise HTTPException(status_code=400, detail="Incorrect email or password")
+        record_login_failure(email, client_ip(request))
+        raise HTTPException(status_code=400, detail=GENERIC_AUTH_FAILURE)
 
     if (user.get("role") or "") != "admin":
         try:
@@ -1766,7 +1800,7 @@ async def login(body: UserLogin, request: Request, background_tasks: BackgroundT
                 }
                 user = await data_store.update_user(email, updates, db) or {**user, **updates}
 
-    login_lockout.clear(lock_key)
+    clear_login_lockout(email)
 
     # Durable session-security recovery: password proven → revoke → clear pending.
     from session_security import (
@@ -1853,24 +1887,16 @@ async def admin_login(body: UserLogin, request: Request):
     global ADMIN_EMAIL, ADMIN_PASSWORD, ADMIN_EMAILS
     reject_honeypot(body.website)
     ADMIN_EMAIL, ADMIN_PASSWORD, ADMIN_EMAILS = _reload_admin_credentials()
-    email = body.email.strip().lower()
-    if is_admin_email(email):
-        rate_limit(request, "auth_admin_login_ip", limit=80, window_sec=60)
-        login_lockout.clear(f"admin_login:{email}")
-        login_lockout.clear(f"login:{email}")
-    else:
-        auth_attempt_limit(request, email, bucket="auth_admin_login", per_account=12, per_ip=40)
+    email = normalize_login_identity(body.email)
     password = body.password.strip()
-    lock_key = f"admin_login:{email}"
+    rate_limit(request, "auth_admin_login_ip", limit=80, window_sec=60)
     if not is_admin_email(email):
-        login_lockout.assert_allowed(lock_key)
-    if email != ADMIN_EMAIL:
-        login_lockout.record_failure(lock_key)
-        raise HTTPException(status_code=400, detail="Incorrect email or password")
-    if not await _admin_password_matches(email, password):
-        login_lockout.record_failure(lock_key)
-        raise HTTPException(status_code=400, detail="Incorrect email or password")
-    login_lockout.clear(lock_key)
+        auth_attempt_limit(request, email, bucket="auth_admin_login", per_account=12, per_ip=40)
+    _assert_account_lock(email, password, admin=True)
+    if not admin_password_ok(email, password, ADMIN_EMAIL, ADMIN_PASSWORD or "") and not await _admin_password_matches(email, password):
+        record_admin_failure(email, client_ip(request))
+        raise HTTPException(status_code=400, detail=GENERIC_AUTH_FAILURE)
+    clear_admin_lockout(email)
     from session_security import (
         AUTH_DB_UNAVAILABLE_DETAIL,
         raise_if_pending_blocks_login,
@@ -1950,18 +1976,18 @@ async def clerk_sync(body: ClerkSyncBody, request: Request, background_tasks: Ba
     meta = clerk.get("unsafe_metadata") or {}
     if not isinstance(meta, dict):
         meta = {}
-    phone = (body.phone or clerk.get("phone") or meta.get("phone") or "").strip()
-    from wholesale import is_business_account, match_temporary_clerk_b2c, preserve_business_account_type
+    verified_phone = str(clerk.get("phone") or "").strip()
+    phone = (body.phone or verified_phone or meta.get("phone") or "").strip()
+    from wholesale import is_business_account, preserve_business_account_type
 
-    guest = match_temporary_clerk_b2c(email=email, phone=phone) or match_temporary_clerk_b2c(
-        email=str(body.email or "").strip().lower(),
-        phone=phone,
+    guest = guest_allowlist_match(
+        verified_email=email,
+        verified_phone=verified_phone,
+        body_phone=str(body.phone or ""),
     )
     existing = await data_store.find_user(email, db)
     if guest:
-        login_lockout.clear(f"login:{email}")
         if guest.get("email"):
-            login_lockout.clear(f"login:{guest['email']}")
             email = str(guest["email"]).strip().lower()
             existing = await data_store.find_user(email, db) or existing
         if guest.get("phone"):
@@ -2079,6 +2105,7 @@ async def clerk_sync(body: ClerkSyncBody, request: Request, background_tasks: Ba
             country=(body.country or "").strip(),
         )
         user = _build_user_from_register(fake_body)
+        reserve_account_create(client_ip(request))
         await data_store.insert_user(user, db)
         is_new_signup = True
         send_pending = user.get("role") != "admin" and (
@@ -2117,7 +2144,7 @@ async def clerk_bootstrap(request: Request, body: ClerkBootstrapBody):
     """Disabled: unauthenticated Clerk user creation enabled account takeover (VULN-001)."""
     rate_limit(request, "auth_clerk_bootstrap", limit=5, window_sec=60)
     log_security_event("clerk_bootstrap_blocked", path="/auth/clerk-bootstrap")
-    raise HTTPException(status_code=404, detail="Not found")
+    reject_public_clerk_bootstrap(str(body.email or ""), str(body.password or ""))
 
 
 @api_router.get("/auth/me")
@@ -5295,31 +5322,46 @@ async def create_order(
     )
     stripe_claimed = False
     pay_id = ""
+    checkout_session_id = ""
     if stripe_service.is_stripe_paid_method(body.payment_method):
-        pay_id = (
+        submitted = (
             (body.stripe_payment_intent_id or "").strip()
             or (body.stripe_checkout_session_id or "").strip()
         )
-        if not pay_id:
+        if not submitted:
             raise HTTPException(
                 status_code=400,
                 detail="Card / MB WAY / Multibanco requires a paid Stripe intent or checkout session",
             )
         current_uid = str(current.get("id") or "")
+        owner_email = (current.get("email") or "").strip()
         if _app_mysql_enabled():
             from app_db import get_app_db
 
-            already = await asyncio.to_thread(get_app_db().find_order_by_stripe_payment_id, pay_id)
+            already = await asyncio.to_thread(
+                get_app_db().find_order_by_stripe_payment_id, submitted
+            )
             if already and str(already.get("user_id") or "") == current_uid:
                 return already
-        ok = await asyncio.to_thread(
-            stripe_service.verify_stripe_payment,
-            pay_id,
+        resolved = await asyncio.to_thread(
+            stripe_service.resolve_canonical_payment,
+            submitted,
             charge,
-            current_uid,
+            owner_email=owner_email,
+            owner_user_id=current_uid,
         )
-        if not ok:
+        if not resolved.ok or not (resolved.payment_intent_id or "").startswith("pi_"):
             raise HTTPException(status_code=402, detail="Payment not completed or amount mismatch")
+        pay_id = resolved.payment_intent_id
+        checkout_session_id = (resolved.checkout_session_id or "").strip()
+        if _app_mysql_enabled() and checkout_session_id and checkout_session_id != submitted:
+            from app_db import get_app_db
+
+            already = await asyncio.to_thread(
+                get_app_db().find_order_by_stripe_payment_id, pay_id
+            )
+            if already and str(already.get("user_id") or "") == current_uid:
+                return already
         try:
             stripe_claimed = await data_store.reserve_stripe_payment(pay_id, current_uid)
         except Exception as exc:
@@ -5337,6 +5379,12 @@ async def create_order(
                 )
                 if already and str(already.get("user_id") or "") == current_uid:
                     return already
+                if checkout_session_id:
+                    already = await asyncio.to_thread(
+                        get_app_db().find_order_by_stripe_payment_id, checkout_session_id
+                    )
+                    if already and str(already.get("user_id") or "") == current_uid:
+                        return already
             raise HTTPException(
                 status_code=409,
                 detail="This payment has already been used or is being processed.",
@@ -5440,8 +5488,19 @@ async def create_order(
             "notes": order_notes,
             "payment_method": payment_method,
             "payment_method_title": payment_method_title,
-            "stripe_payment_intent_id": body.stripe_payment_intent_id
-            or body.stripe_checkout_session_id,
+            "stripe_payment_intent_id": pay_id
+            if pay_id
+            else (
+                (body.stripe_payment_intent_id or "").strip()
+                if (body.stripe_payment_intent_id or "").strip().startswith("pi_")
+                else None
+            ),
+            "stripe_checkout_session_id": checkout_session_id
+            or (
+                (body.stripe_checkout_session_id or "").strip()
+                if (body.stripe_checkout_session_id or "").strip().startswith("cs_")
+                else None
+            ),
             "status": "order_placed",
             "language": normalize_language(current.get("language")),
             "source": order_channel,

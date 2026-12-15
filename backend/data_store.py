@@ -165,6 +165,24 @@ async def insert_order_without_stock(order: dict, mongo_db=None) -> dict:
     return await insert_order(order, mongo_db)
 
 
+async def reserve_stripe_payment(payment_id: str, user_id: str) -> bool:
+    if not app_mysql_enabled():
+        raise RuntimeError("Stripe payment protection requires active App MySQL")
+    return await asyncio.to_thread(
+        get_app_db().reserve_stripe_payment, payment_id, user_id
+    )
+
+
+async def mark_stripe_payment_claim(
+    payment_id: str, status: str, order_id: Optional[str] = None
+) -> None:
+    if not app_mysql_enabled():
+        raise RuntimeError("Stripe payment protection requires active App MySQL")
+    await asyncio.to_thread(
+        get_app_db().mark_stripe_payment_claim, payment_id, status, order_id
+    )
+
+
 async def list_orders(user_id: str, mongo_db=None) -> list[dict]:
     if USE_MEMORY:
         return memory_store.list_orders(user_id)
