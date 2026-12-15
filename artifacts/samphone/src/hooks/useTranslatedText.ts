@@ -124,12 +124,11 @@ function flush() {
         slice.forEach((src, j) => {
           const raw = got[j] && !isBadTranslation(got[j]) ? got[j] : src;
           const fixed = repairSimTray(src, raw);
-          // Do not remember failed identity results for non-English targets.
-          if (isIdentityPoison(lang, src, fixed)) {
+          // Do not remember failed / glossary-weak results for non-English targets.
+          if (isWeakTranslation(lang, src, fixed)) {
             memory.delete(cacheKey(lang, src));
             const glossed = applyCatalogGlossary(src, lang);
             const final = glossed !== src ? glossed : src;
-            if (final !== src) memory.set(cacheKey(lang, src), final);
             for (const w of waiters) {
               if (w.text === src) w.resolve(final);
             }
@@ -196,11 +195,33 @@ function isIdentityPoison(lang: Lang, source: string, translated: string): boole
   return looksLatinAscii(source);
 }
 
+/** Glossary-only swaps that leave most English tokens intact are not durable. */
+function mostlyStillEnglish(source: string, translated: string): boolean {
+  const srcWords = (source || "").toLowerCase().match(/[a-z]{3,}/g) || [];
+  if (srcWords.length < 6) return false;
+  const dst = (translated || "").toLowerCase();
+  const same = srcWords.filter((w) => dst.includes(w)).length;
+  return same / Math.max(srcWords.length, 1) >= 0.55;
+}
+
+function isWeakTranslation(lang: Lang, source: string, translated: string): boolean {
+  if (lang === "en") return false;
+  if (isIdentityPoison(lang, source, translated)) return true;
+  if (isBadTranslation(translated)) return true;
+  return mostlyStillEnglish(source, translated);
+}
+
+function immediateDisplay(raw: string, lang: Lang): string {
+  if (!raw || lang === "en" || skipTranslate(raw)) return raw;
+  const glossed = applyCatalogGlossary(raw, lang);
+  return glossed !== raw ? glossed : raw;
+}
+
 /** Live catalog titles/descriptions follow the selected site language. */
 export function useTranslatedText(text: string | null | undefined): string {
   const { lang } = useLang();
   const raw = (typeof text === "string" ? text : "").trim();
-  const [value, setValue] = useState(raw);
+  const [value, setValue] = useState(() => immediateDisplay(raw, lang));
 
   useEffect(() => {
     if (!raw || skipTranslate(raw)) {
@@ -209,25 +230,40 @@ export function useTranslatedText(text: string | null | undefined): string {
     }
     const key = cacheKey(lang, raw);
     const hit = memory.get(key);
-    if (hit && !isBadTranslation(hit) && !isIdentityPoison(lang, raw, hit)) {
+    if (hit && !isWeakTranslation(lang, raw, hit)) {
       setValue(hit);
       return;
     }
-    if (hit && (isBadTranslation(hit) || isIdentityPoison(lang, raw, hit))) memory.delete(key);
-    setValue(raw);
+    if (hit && isWeakTranslation(lang, raw, hit)) memory.delete(key);
+    setValue(immediateDisplay(raw, lang));
     let alive = true;
-    void translateLater(raw, lang).then((next) => {
+    let retryTimer: ReturnType<typeof setTimeout> | null = null;
+    const apply = (next: string) => {
       if (!alive) return;
-      if (isIdentityPoison(lang, raw, next)) {
+      if (isWeakTranslation(lang, raw, next)) {
         memory.delete(key);
-        const glossed = applyCatalogGlossary(raw, lang);
-        setValue(glossed !== raw ? glossed : raw);
+        const glossed = immediateDisplay(raw, lang);
+        setValue(glossed);
+        // Cloud may have been rate-limited; retry once after related-product bursts settle.
+        if (!retryTimer) {
+          retryTimer = setTimeout(() => {
+            void translateLater(raw, lang).then((again) => {
+              if (!alive) return;
+              if (!isWeakTranslation(lang, raw, again)) {
+                memory.set(key, again);
+                setValue(again);
+              }
+            });
+          }, 1600);
+        }
         return;
       }
       setValue(next);
-    });
+    };
+    void translateLater(raw, lang).then(apply);
     return () => {
       alive = false;
+      if (retryTimer) clearTimeout(retryTimer);
     };
   }, [raw, lang]);
 

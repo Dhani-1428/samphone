@@ -5939,7 +5939,7 @@ async def admin_product_360_reject(product_id: str, frame: int, _admin=Depends(g
 async def translate_texts(body: TranslateBody, request: Request):
     import asyncio
 
-    rate_limit(request, "translate", limit=30, window_sec=60)
+    rate_limit(request, "translate", limit=120, window_sec=60)
     if len(body.texts or []) > 50:
         raise HTTPException(status_code=400, detail="Too many texts (max 50)")
     target = normalize_language(body.target)

@@ -92,6 +92,14 @@ export default function ProductDetailLayout({
   useEffect(() => {
     setStockOn(inStock);
   }, [inStock, cartKey]);
+  useEffect(() => {
+    if (!displayTitle || typeof document === "undefined") return;
+    const prev = document.title;
+    document.title = `${displayTitle} | SAMPHONE`;
+    return () => {
+      document.title = prev;
+    };
+  }, [displayTitle]);
   const loginHref = `/login?next=${encodeURIComponent(loc)}`;
   const wished = wishHas(cartKey);
 
