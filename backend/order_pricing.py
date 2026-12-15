@@ -50,15 +50,38 @@ def prices_exclude_vat(
     return not is_portugal_country(account)
 
 
+_NEVER_GROSS_VAT_NEEDLES = (
+    "camera lens",
+    "lens complete",
+    "lens 3",
+    "3-in-1",
+    "3 in 1",
+    "tempered",
+    "protector",
+    "full glue",
+    "privacy glass",
+    "cover",
+    "case",
+    "jelly",
+    "capa",
+    "charger",
+    "cable",
+    "cabo",
+    "earphone",
+    "headset",
+    "lcd",
+    "oled",
+    "incell",
+    "digitizer",
+    "flex",
+    "housing",
+    "back glass",
+    "rear glass",
+)
+
+
 def is_mobile_phone_product(raw_product: dict) -> bool:
     """Finished mobile phones/tablets keep gross price when other goods are ex-VAT."""
-    try:
-        from category_groups import is_smartphone_product
-
-        if is_smartphone_product(raw_product):
-            return True
-    except Exception:
-        pass
     title = str(raw_product.get("title") or raw_product.get("name") or "")
     group = str(
         raw_product.get("catalogGroup")
@@ -66,7 +89,25 @@ def is_mobile_phone_product(raw_product: dict) -> bool:
         or raw_product.get("category")
         or ""
     )
-    hay = f"{group} {title}".lower()
+    leaf = str(
+        raw_product.get("leaf_category")
+        or raw_product.get("part_type")
+        or raw_product.get("partType")
+        or ""
+    )
+    hay = f"{group} {title} {leaf}".lower()
+    # Lens / glass / accessory titles often include a phone model — never keep gross VAT.
+    if any(part in hay for part in _NEVER_GROSS_VAT_NEEDLES):
+        return False
+    if "battery" in hay and "battery cover" not in hay:
+        return False
+    try:
+        from category_groups import is_smartphone_product
+
+        if is_smartphone_product(raw_product):
+            return True
+    except Exception:
+        pass
     if any(
         needle in hay
         for needle in (
@@ -77,25 +118,6 @@ def is_mobile_phone_product(raw_product: dict) -> bool:
             "tablet",
         )
     ):
-        # Exclude obvious parts/accessories
-        if any(
-            part in hay
-            for part in (
-                "lcd",
-                "oled",
-                "digitizer",
-                "flex",
-                "battery",
-                "charger",
-                "case",
-                "capa",
-                "cable",
-                "cabo",
-                "glass",
-                "protector",
-            )
-        ):
-            return False
         return True
     return False
 

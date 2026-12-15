@@ -147,18 +147,22 @@ function isPartName(n: string): boolean {
 /**
  * Complete phones / tablets / watches sold as-is (not a spare part or case).
  */
+/** Accessory / glass / lens titles that include a phone model name are not finished devices. */
+const FINISHED_DEVICE_BLOCK_RE =
+  /\b(cover|case|jelly|capa|capinha|funda|tempered|protector|full glue|privacy glass|charger|carregador|cable|cabo|earphone|headset|earbuds|tws|power bank|camera lens|lens complete|lens 3|3[\s-]*in[\s-]*1|cam(?:era)?\s*lens|back glass|rear glass|housing|digitizer|incell|oled|lcd)\b/i;
+
 export function looksLikeFinishedDevice(name: string, extraHay = ""): boolean {
   const h = `${name} ${extraHay}`.toLowerCase();
   if (isPartName(h) || PART_RE.test(h)) return false;
-  if (/\b(cover|case|jelly|capa|capinha|funda|tempered|protector|full glue|privacy glass|charger|carregador|cable|cabo|earphone|headset|earbuds|tws|power bank)\b/i.test(h)) {
-    return false;
-  }
+  if (FINISHED_DEVICE_BLOCK_RE.test(h)) return false;
   if (/\b(sd|microsd|micro-sd|memory card|tf card|pendrive)\b/i.test(h)) return false;
-  if (DEVICE_GROUP_RE.test(h) && !PART_GROUP_RE.test(h) && !PART_RE.test(h)) return true;
+  if (DEVICE_GROUP_RE.test(h) && !PART_GROUP_RE.test(h) && !PART_RE.test(h) && !FINISHED_DEVICE_BLOCK_RE.test(h)) {
+    return true;
+  }
   if (!/\b(iphone|ipad|apple watch|iwatch|galaxy|pixel|redmi|poco|xiaomi|oppo|realme|huawei|honor|motorola|oneplus|nokia|vivo|alcatel|smartphone|telem[oó]vel|mobile phone|tablet)\b/i.test(h)) {
     return false;
   }
-  return !PART_RE.test(h);
+  return !PART_RE.test(h) && !FINISHED_DEVICE_BLOCK_RE.test(h);
 }
 
 function isAccessoryName(n: string): boolean {

@@ -21,6 +21,10 @@ export function pricesExcludeVat(opts: {
   return !isPortugalCountry(account);
 }
 
+/** Titles that must never keep gross VAT (accessories / glass / lenses / parts). */
+const NEVER_GROSS_VAT_RE =
+  /\b(camera lens|lens complete|lens 3|3[\s-]*in[\s-]*1|tempered|protector|full glue|privacy glass|cover|case|jelly|capa|charger|cable|earphone|headset|lcd|oled|incell|digitizer|flex|battery(?!\s*cover)|housing|back glass)\b/i;
+
 /** Finished mobile phones / tablets — keep gross price even when other goods are ex-VAT. */
 export function isMobilePhoneProduct(
   product:
@@ -34,10 +38,16 @@ export function isMobilePhoneProduct(
   const cats = (product.categories || [])
     .map((c) => `${c?.name || ""} ${c?.slug || ""}`)
     .join(" ");
-  const hay = `${group} ${cats} ${product.partType || ""} ${product.subcategory || ""}`;
+  const hay = `${name} ${group} ${cats} ${product.partType || ""} ${product.subcategory || ""}`;
+  // Lens / glass / accessory titles often include "iPhone …" — never treat as phones.
+  if (NEVER_GROSS_VAT_RE.test(hay)) return false;
   if (looksLikeFinishedDevice(name, hay)) return true;
-  if (/\b(smartphones?|telem[oó]veis|mobile phones?|tablets?)\b/i.test(group)) return true;
-  if (String(product.subcategory || "").toLowerCase() === "device") return true;
+  if (/\b(smartphones?|telem[oó]veis|mobile phones?|tablets?)\b/i.test(group) && !NEVER_GROSS_VAT_RE.test(hay)) {
+    return true;
+  }
+  if (String(product.subcategory || "").toLowerCase() === "device" && !NEVER_GROSS_VAT_RE.test(name)) {
+    return true;
+  }
   return false;
 }
 
