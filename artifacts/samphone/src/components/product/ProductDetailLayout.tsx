@@ -95,8 +95,18 @@ export default function ProductDetailLayout({
   useEffect(() => {
     if (!displayTitle || typeof document === "undefined") return;
     const prev = document.title;
-    document.title = `${displayTitle} | SAMPHONE`;
+    const apply = () => {
+      document.title = `${displayTitle} | SAMPHONE`;
+    };
+    apply();
+    // ProductPage applySeo() may set the English name just after mount — re-assert.
+    const t0 = window.setTimeout(apply, 0);
+    const t1 = window.setTimeout(apply, 400);
+    const t2 = window.setTimeout(apply, 1500);
     return () => {
+      window.clearTimeout(t0);
+      window.clearTimeout(t1);
+      window.clearTimeout(t2);
       document.title = prev;
     };
   }, [displayTitle]);
