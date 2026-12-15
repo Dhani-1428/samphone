@@ -259,6 +259,16 @@ def _phrase_book_lookup(text: str, target: str) -> str:
     return _usable(row.get(code, ""))
 
 
+def _mostly_still_english(source: str, translated: str) -> bool:
+    """Glossary-only swaps leave most English tokens intact — do not treat as a real translate."""
+    src_words = re.findall(r"[A-Za-z]{3,}", (source or "").lower())
+    if len(src_words) < 6:
+        return False
+    dst = (translated or "").lower()
+    same = sum(1 for w in src_words if w in dst)
+    return same / max(len(src_words), 1) >= 0.55
+
+
 def _purge_bad_cache() -> None:
     bad = [key for key, value in _cache.items() if not _usable(str(value))]
     for key, value in list(_cache.items()):
@@ -270,6 +280,8 @@ def _purge_bad_cache() -> None:
             bad.append(key)
         if _is_identity_poison(src, str(value), code):
             bad.append(key)
+        if code not in {"en", "en-us", "en-gb"} and _mostly_still_english(src, str(value)):
+            bad.append(key)
     if not bad:
         return
     for key in set(bad):
@@ -279,6 +291,51 @@ def _purge_bad_cache() -> None:
 
 _load()
 _purge_bad_cache()
+
+
+def _parse_google_payload(data: object) -> str:
+    """Accept both gtx nested arrays and clients5 flat string arrays."""
+    if isinstance(data, list) and data:
+        if isinstance(data[0], str):
+            return "".join(part for part in data if isinstance(part, str)).strip()
+        chunks = data[0] if isinstance(data[0], list) else []
+        return "".join(
+            row[0] for row in chunks if isinstance(row, list) and isinstance(row[0], str)
+        ).strip()
+    return ""
+
+
+def _google_clients5_translate(text: str, target: str) -> str:
+    """Chrome-dict endpoint — still works when translate.googleapis.com gtx is IP-blocked."""
+    try:
+        import urllib.parse
+
+        code = _normalize_target(target)
+        # Keep requests short; long PDP copy is chunked by the caller.
+        q = urllib.parse.quote((text or "")[:1500])
+        if not q:
+            return ""
+        # Use en (not auto) — catalog copy is English; sl=auto often returns empty on this endpoint.
+        url = (
+            "https://clients5.google.com/translate_a/t"
+            f"?client=dict-chrome-ex&sl=en&tl={urllib.parse.quote(code)}&q={q}"
+        )
+        r = requests.get(
+            url,
+            timeout=20,
+            headers={
+                "User-Agent": (
+                    "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
+                    "AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36"
+                ),
+                "Accept": "application/json,text/plain,*/*",
+            },
+        )
+        if r.status_code >= 400:
+            return ""
+        return _usable(_parse_google_payload(r.json()))
+    except Exception:
+        return ""
 
 
 def _google_gtx_translate(text: str, target: str) -> str:
@@ -295,22 +352,26 @@ def _google_gtx_translate(text: str, target: str) -> str:
         r = requests.get(
             url,
             timeout=20,
-            headers={"User-Agent": "Mozilla/5.0 (compatible; SamphoneTranslate/1.0)"},
+            headers={
+                "User-Agent": (
+                    "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
+                    "AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36"
+                ),
+                "Referer": "https://translate.google.com/",
+            },
         )
         if r.status_code >= 400:
             return ""
-        data = r.json()
-        chunks = data[0] if isinstance(data, list) and data else []
-        joined = "".join(
-            row[0] for row in chunks if isinstance(row, list) and isinstance(row[0], str)
-        )
-        return _usable(joined)
+        return _usable(_parse_google_payload(r.json()))
     except Exception:
         return ""
 
 
 def _google_translate(text: str, target: str) -> str:
-    # Prefer the lightweight gtx endpoint — deep_translator hits rate limits hard on the VPS.
+    # clients5 first — VPS IP is often 429'd on translate.googleapis.com/gtx.
+    via_clients5 = _google_clients5_translate(text, target)
+    if via_clients5:
+        return via_clients5
     gtx = _google_gtx_translate(text, target)
     if gtx:
         return gtx
@@ -322,6 +383,27 @@ def _google_translate(text: str, target: str) -> str:
         return _usable(result or "")
     except Exception:
         return ""
+
+
+def _chunk_for_translate(text: str, max_len: int = 900) -> list[str]:
+    parts = re.split(r"(?<=[.!?])\s+|\n+", (text or "").strip())
+    parts = [p.strip() for p in parts if p and p.strip()]
+    if not parts:
+        return [text] if text else []
+    chunks: list[str] = []
+    buf = ""
+    for part in parts:
+        if not buf:
+            buf = part
+            continue
+        if len(buf) + 1 + len(part) <= max_len:
+            buf = f"{buf} {part}"
+        else:
+            chunks.append(buf)
+            buf = part
+    if buf:
+        chunks.append(buf)
+    return chunks
 
 
 def _mymemory_translate(text: str, target: str) -> str:
@@ -398,6 +480,25 @@ def _glossary_translate(text: str, target: str) -> str:
     return ""
 
 
+def _translate_one_chunk(text: str, code: str) -> tuple[str, bool]:
+    """Return (translated, durable). durable=False for glossary-only (do not cache)."""
+    for fn, durable in (
+        (_phrase_book_lookup, True),
+        (_google_translate, True),
+        (_mymemory_translate, True),
+        (_glossary_translate, False),
+    ):
+        translated = _usable(fn(text, code))
+        translated = _fix_sim_tray_corruption(str(text), translated or "") if translated else ""
+        if not translated or _is_identity_poison(text, translated, code):
+            continue
+        if not durable and _mostly_still_english(text, translated):
+            # Keep as last-resort display, but never persist.
+            return translated, False
+        return translated, durable
+    return "", False
+
+
 def translate_text(text: str, target: str = "pt") -> str:
     if not text or not str(text).strip():
         return text
@@ -407,24 +508,46 @@ def translate_text(text: str, target: str = "pt") -> str:
         return text
     key = f"{code}:{text}"
     cached = _usable(_cache.get(key, ""))
-    if cached and not _is_identity_poison(text, cached, code):
+    if cached and not _is_identity_poison(text, cached, code) and not _mostly_still_english(text, cached):
         return cached
     if key in _cache:
         _cache.pop(key, None)
-    translated = (
-        _phrase_book_lookup(text, code)
-        or _google_translate(text, code)
-        or _mymemory_translate(text, code)
-        or _glossary_translate(text, code)
-        or ""
-    )
-    translated = _usable(translated)
+
+    # Long PDP descriptions: translate sentence chunks so clients5 URL stays short.
+    pieces = _chunk_for_translate(str(text), 900) if len(str(text)) > 900 else [str(text)]
+    out_parts: list[str] = []
+    durable_all = True
+    for piece in pieces:
+        piece_key = f"{code}:{piece}"
+        hit = _usable(_cache.get(piece_key, ""))
+        if hit and not _is_identity_poison(piece, hit, code) and not _mostly_still_english(piece, hit):
+            out_parts.append(hit)
+            continue
+        got, durable = _translate_one_chunk(piece, code)
+        if got:
+            if durable:
+                _cache[piece_key] = got
+            else:
+                durable_all = False
+            out_parts.append(got)
+        else:
+            durable_all = False
+            out_parts.append(piece)
+
+    translated = " ".join(out_parts).strip()
     translated = _fix_sim_tray_corruption(str(text), translated or "") if translated else ""
-    # Never persist failed/identity results — that froze the storefront language switch.
-    if translated and not _is_identity_poison(text, translated, code):
+    # Never persist failed/identity/glossary-weak results — that froze storefront language.
+    if (
+        translated
+        and not _is_identity_poison(text, translated, code)
+        and not _mostly_still_english(text, translated)
+        and durable_all
+    ):
         _cache[key] = translated
         if len(_cache) % 10 == 0:
             _save()
+        return translated
+    if translated and not _is_identity_poison(text, translated, code):
         return translated
     return text
 

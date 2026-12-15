@@ -220,7 +220,8 @@ export function useTranslatedText(text: string | null | undefined): string {
       if (!alive) return;
       if (isIdentityPoison(lang, raw, next)) {
         memory.delete(key);
-        setValue(raw);
+        const glossed = applyCatalogGlossary(raw, lang);
+        setValue(glossed !== raw ? glossed : raw);
         return;
       }
       setValue(next);
@@ -255,15 +256,71 @@ function escapeHtml(s: string): string {
     .replace(/"/g, "&quot;");
 }
 
+/** Split long catalog HTML into shorter chunks so translators do not bail. */
+function chunkPlainForTranslate(plain: string, maxLen = 900): string[] {
+  const parts = plain
+    .split(/(?<=[.!?])\s+|\n+/)
+    .map((p) => p.trim())
+    .filter(Boolean);
+  if (parts.length === 0) return plain ? [plain] : [];
+  const chunks: string[] = [];
+  let buf = "";
+  for (const part of parts) {
+    if (!buf) {
+      buf = part;
+      continue;
+    }
+    if (buf.length + 1 + part.length <= maxLen) {
+      buf = `${buf} ${part}`;
+    } else {
+      chunks.push(buf);
+      buf = part;
+    }
+  }
+  if (buf) chunks.push(buf);
+  return chunks;
+}
+
 /** Catalog HTML descriptions follow the selected site language. */
 export function useTranslatedHtml(html: string | null | undefined): string | null | undefined {
+  const { lang } = useLang();
   const source = html ?? "";
   const plain = htmlToPlain(source);
   const translated = useTranslatedText(plain || null);
+  const [chunked, setChunked] = useState<string | null>(null);
+
+  useEffect(() => {
+    setChunked(null);
+    if (!plain || lang === "en") return;
+    if (translated && translated !== plain && !isIdentityPoison(lang, plain, translated)) return;
+    const chunks = chunkPlainForTranslate(plain);
+    if (chunks.length <= 1) return;
+    let alive = true;
+    void (async () => {
+      const out: string[] = [];
+      for (const chunk of chunks) {
+        const next = await translateLater(chunk, lang);
+        out.push(next && !isIdentityPoison(lang, chunk, next) ? next : chunk);
+      }
+      if (!alive) return;
+      const joined = out.join(" ").trim();
+      if (joined && joined !== plain) setChunked(joined);
+    })();
+    return () => {
+      alive = false;
+    };
+  }, [plain, lang, translated]);
+
   if (!html) return html;
   if (!plain) return html;
-  if (!translated || translated === plain) return html;
-  return translated
+  const finalText =
+    chunked && chunked !== plain
+      ? chunked
+      : translated && translated !== plain
+        ? translated
+        : null;
+  if (!finalText) return html;
+  return finalText
     .split(/\n+/)
     .map((p) => p.trim())
     .filter(Boolean)
