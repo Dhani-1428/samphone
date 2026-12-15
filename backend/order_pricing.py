@@ -39,19 +39,15 @@ def prices_exclude_vat(
 ) -> bool:
     """
     Match storefront VAT shelf rules:
-    - Portugal account → always VAT included
+    - Portugal account → VAT included
     - Missing account country → VAT included (default shop)
-    - Non-PT account + non-PT delivery (or missing delivery) → exclude VAT
+    - Non-PT account → exclude VAT on all catalog prices (phones kept gross)
+    Delivery country is ignored for the exclude decision.
     """
     account = (account_country or "").strip()
     if not account:
         return False
-    if is_portugal_country(account):
-        return False
-    delivery = (delivery_country or "").strip()
-    if not delivery:
-        return True
-    return not is_portugal_country(delivery)
+    return not is_portugal_country(account)
 
 
 def is_mobile_phone_product(raw_product: dict) -> bool:

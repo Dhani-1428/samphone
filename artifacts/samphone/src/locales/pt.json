@@ -191,7 +191,7 @@
   "cart_total": "Total",
   "cart_vat_note": "Preço com IVA incluído. Portes calculados no checkout.",
   "cart_vat_note_zero": "IVA excluído para entregas fora de Portugal.",
-  "cart_vat_note_excluded": "Preços sem IVA (exceto telemóveis). Portes calculados no checkout.",
+  "cart_vat_note_excluded": "Preços sem IVA para o país da sua conta (exceto telemóveis). Portes calculados no checkout.",
   "cart_we_accept": "Aceitamos",
   "cart_trust_secure": "Compra segura",
   "cart_trust_secure_sub": "Os seus dados estão protegidos com encriptação SSL.",

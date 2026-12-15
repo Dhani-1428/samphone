@@ -193,7 +193,7 @@
   "cart_total": "Total",
   "cart_vat_note": "Price includes VAT. Shipping calculated at checkout.",
   "cart_vat_note_zero": "VAT excluded for delivery outside Portugal.",
-  "cart_vat_note_excluded": "Prices exclude VAT (except mobile phones). Shipping calculated at checkout.",
+  "cart_vat_note_excluded": "Prices exclude VAT for your account country (except mobile phones). Shipping calculated at checkout.",
   "cart_we_accept": "We accept",
   "cart_trust_secure": "Secure Shopping",
   "cart_trust_secure_sub": "Your data is protected with SSL encryption.",

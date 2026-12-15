@@ -8,9 +8,9 @@ export function isPortugalCountry(country: string | null | undefined): boolean {
 }
 
 /**
- * Show catalog prices excluding Portuguese VAT only when both account and
- * delivery are outside Portugal. Portugal account → always VAT included.
- * Guests / missing account country → VAT included (default shop).
+ * Shelf/cart prices exclude Portuguese VAT when the shopper's account country
+ * is outside Portugal (every page). Portugal account / guests / missing
+ * country → VAT included. Delivery address no longer gates this.
  */
 export function pricesExcludeVat(opts: {
   accountCountry?: string | null;
@@ -18,10 +18,7 @@ export function pricesExcludeVat(opts: {
 }): boolean {
   const account = (opts.accountCountry || "").trim();
   if (!account) return false;
-  if (isPortugalCountry(account)) return false;
-  const delivery = (opts.deliveryCountry || "").trim();
-  if (!delivery) return true;
-  return !isPortugalCountry(delivery);
+  return !isPortugalCountry(account);
 }
 
 /** Finished mobile phones / tablets — keep gross price even when other goods are ex-VAT. */
