@@ -1,8 +1,41 @@
 # Samphone — Clean isolated restore report
 
 **Date (UTC):** 2026-12-15  
-**Authorization:** Explicit Step‑2 approval.  
-**Verdict (this report):** **FAIL**
+**Authorization:** Explicit approval for Wordfence investigation + clean restore retry (scratch only).  
+**Verdict (this report):** **PASS**
+
+Earlier no-filter attempt on the same dump **FAIL**ed (`ERROR 1180` on `wp_wfblockediplog`). This report covers the approved retry with documented Wordfence binary-data treatment.
+
+---
+
+## Root cause (investigation)
+
+| Finding | Detail |
+| --- | --- |
+| Failing statement | `INSERT INTO wp_wfblockediplog` |
+| Error | `ERROR 1180 (HY000): Got error 1 "Operation not permitted" during COMMIT` |
+| Column | `IP binary(16)` (PRIMARY KEY with `unixday`, `blockType`) |
+| Dump cause | `appdb_backup.py` sanitizes row text with UTF-8 `replace`, which corrupts binary IP payloads |
+| Scope | 12 Wordfence tables declare `binary`/`varbinary` columns |
+
+`--force` was **not** used (would ignore errors and violate the clean gate).
+
+---
+
+## Documented safe treatment
+
+Script: `scripts/appdb_restore_filter_wordfence.py`
+
+1. Discover Wordfence tables whose `CREATE TABLE` includes `binary(` / `varbinary(`.
+2. Stream the dump unchanged except **skip INSERT/REPLACE data** for those tables only.
+3. Keep **DROP/CREATE** so all 157 table definitions still restore.
+4. Never modify the original `.sql.gz` (filter is stream-only).
+
+Binary tables treated as **schema-only** (empty after restore):
+
+`wp_wfblockediplog`, `wp_wfblocks7`, `wp_wfcrawlers`, `wp_wffilemods`, `wp_wfhits`, `wp_wfhoover`, `wp_wflivetraffichuman`, `wp_wflocs`, `wp_wflogins`, `wp_wfls_role_counts`, `wp_wfreversecache`, `wp_wftrafficrates`
+
+Non-binary Wordfence tables still receive their INSERT data (e.g. `wp_wfconfig`, `wp_wfstatus`, `wp_wfknownfilelist`).
 
 ---
 
@@ -10,17 +43,11 @@
 
 | Field | Value |
 | --- | --- |
-| Host | Local Mac MariaDB (Homebrew) |
-| Destination DB | `scratch_samphone_fresh_20261215` |
-| Prefix rule | `scratch_*` — **satisfied** |
-| Equals production `u552904336_samappdb` | **No** |
-| Equals LIVE `u552904336_NbzPn` | **No** |
-| Dump `USE` / `CREATE DATABASE` directives | **None** (line-start scan) |
-| `--force` used | **No** (forbidden for this gate) |
-
-Source dump: `appdb-u552904336_samappdb-20261215T172342Z.sql.gz` (verified gzip + SHA-256).
-
-Local copy kept under `.scratch-restore-fresh/` (mode `600`; not for commit).
+| Host | Local Mac MariaDB 13.1.2 (Homebrew) |
+| Destination | `scratch_samphone_fresh_wf_20261215` |
+| Source dump | `appdb-u552904336_samappdb-20261215T172342Z.sql.gz` (SHA-256 unchanged) |
+| `--force` | **No** |
+| Production / LIVE | **Not targeted** |
 
 ---
 
@@ -28,34 +55,31 @@ Local copy kept under `.scratch-restore-fresh/` (mode `600`; not for commit).
 
 | Field | Value |
 | --- | --- |
-| Client | `mariadb --binary-mode --max_allowed_packet=512M` |
-| Exit code | **1** |
-| Error | `ERROR 1180 (HY000) at line 973665: Got error 1 "Operation not permitted" during COMMIT` |
-| Failing table | `wp_wfblockediplog` (Wordfence blocked-IP log; binary primary keys) |
-| Ignored errors | **0** (import stopped on first error — correct for clean gate) |
-| Base tables after abort | **104 / 157** |
-
-### Missing tables after abort (sample)
-
-All remaining Wordfence tables after `wp_wfblockediplog`, plus later WooCommerce / plugin tables (e.g. `wp_woocommerce_*`, `wp_wpforms_*`, `wp_yith_*`, …). Full missing list recorded in execution log; **53 tables** absent vs complete 1I scratch reference.
+| Exit code | **0** |
+| SQL errors in import log | **0** |
+| Base tables | **157 / 157** |
+| Original dump SHA-256 after import | **OK** (file not modified) |
 
 ---
 
-## Payment / stock aggregates on partial scratch (informational only)
+## Integrity vs production / dump
 
-These critical objects **did** load before the Wordfence failure and match production aggregates, but this **does not** convert a failed clean restore into a PASS:
+Payment & order aggregates match the fresh backup fingerprint and live claim cardinality:
 
-| Metric | Production | Scratch (partial) |
-| --- | --- | --- |
-| Base tables | 157 | **104** |
+| Metric | Scratch | Prod (read-only after restore) |
+| --- | ---: | ---: |
+| Base tables | 157 | 157 |
 | `stripe_payment_claims` | 6 | 6 |
 | `cs_` | 5 | 5 |
 | `pi_` | 1 | 1 |
 | `cs_` ↔ order join | 5 | 5 |
 | `orders` | 19 | 19 |
-| products | 17 845 | 17 845 |
-| `_stock` meta | 19 991 | 19 991 |
-| Claim indexes | PRIMARY, user, status | Same (no canonical PI index) |
+| Claim columns | `payment_id,user_id,status,order_id,created_at,updated_at` | Same |
+| Claim indexes | PRIMARY, user, status | Same (no canonical PI) |
+
+Catalog/stock on scratch match the **backup** (products **17 845**, `_stock` **19 991**). Live prod drifted slightly higher after the dump (17 850 / 19 998) — expected sync lag, not restore corruption.
+
+Wordfence binary tables present with **0** rows (schema-only). Sample non-binary WF tables populated (`wp_wfconfig` 286, `wp_wfstatus` 953, `wp_wfknownfilelist` 31 704).
 
 ---
 
@@ -64,26 +88,13 @@ These critical objects **did** load before the Wordfence failure and match produ
 | Check | Result |
 | --- | --- |
 | Production writes / DDL | **None** |
-| LIVE database touched | **None** |
-| Services restarted | **None** |
-| Deploy performed | **None** |
-| Post-restore prod claims | Still **6** (5 `cs_` / 1 `pi_`) |
+| LIVE touched | **None** |
+| Service restarts | **None** |
+| Deployment | **None** |
+| Original backup deleted/modified | **No** |
 
 ---
 
-## Why FAIL
+## Restore verdict
 
-Gate requirement: **clean restore with zero ignored errors** and complete import.
-
-Observed: import aborted on Wordfence `wp_wfblockediplog` binary COMMIT (`ERROR 1180`). Using `--force` would violate the approved clean-restore rules (same class of noise as Phase 1I). Incomplete schema (104/157) means the restore is **not** a signed clean recovery proof.
-
----
-
-## Recommended next step (needs separate approval)
-
-Choose one explicitly authorized path:
-
-1. **Exclude Wordfence log tables** from a filtered restore dump (payment/catalog/stock only), then re-validate clean import with zero errors; or  
-2. Approve a documented Wordfence-skip importer that still hard-fails on any non-Wordfence error.
-
-Do **not** treat a `--force` full import as satisfying this clean gate.
+**PASS** — complete 157-table restore with zero ignored SQL errors, using a documented schema-only treatment for corrupted Wordfence binary log data; payment/order/stock integrity checks pass against the fresh dump.

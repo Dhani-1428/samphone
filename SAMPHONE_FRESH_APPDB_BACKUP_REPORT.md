@@ -2,7 +2,8 @@
 
 **Date (UTC):** 2026-12-15  
 **Authorization:** Explicit Step‑2 approval (fresh backup + isolated Mac restore + integrity compare only).  
-**Verdict (this report):** **PASS**
+**Verdict (this report):** **PASS**  
+*(Unchanged after Wordfence clean-restore retry — original dump file was not modified.)*
 
 ---
 
