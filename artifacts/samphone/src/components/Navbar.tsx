@@ -1,74 +1,26 @@
-import { useState, useEffect, useMemo, type ReactNode } from "react";
+import { useState, useEffect, useMemo, type CSSProperties, type ReactNode } from "react";
 import { Link, useLocation } from "wouter";
-import { Menu, X, Heart, Phone, ChevronDown, Gift, Globe, ShoppingBag, User, Shield, Wrench } from "lucide-react";
+import { Menu, X, Heart, Phone, ChevronDown, Gift, Globe, ShoppingBag, User, Shield, Wrench, Package } from "lucide-react";
 import MobileNavDrawer from "@/components/MobileNavDrawer";
 import { motion, AnimatePresence } from "framer-motion";
 import AccessoryPageButtons from "@/components/AccessoryPageButtons";
-import { smartphonesColumns } from "@/data/categories";
-import {
-  APPLE_IPHONE_MODELS,
-  APPLE_WATCH_MODELS,
-  APPLE_IPAD_MODELS,
-} from "@/data/nav-apple";
-import { NAV_OTHER_BRANDS, type NavOtherBrand } from "@/data/nav-others";
-import {
-  SAMSUNG_A_SERIES_MODELS,
-  SAMSUNG_S_SERIES_MODELS,
-  SAMSUNG_Z_SERIES_MODELS,
-  SAMSUNG_M_SERIES_MODELS,
-  SAMSUNG_J_SERIES_MODELS,
-  SAMSUNG_NOTE_SERIES_MODELS,
-  XIAOMI_REDMI_SERIES_MODELS,
-  XIAOMI_POCO_SERIES_MODELS,
-  XIAOMI_REDMI_NOTE_SERIES_MODELS,
-  XIAOMI_MI_SERIES_MODELS,
-  OPPO_RENO_SERIES_MODELS,
-  OPPO_A_SERIES_MODELS,
-  OPPO_F_SERIES_MODELS,
-  OPPO_FIND_X_SERIES_MODELS,
-  REALME_C_SERIES_MODELS,
-  REALME_NUMBER_SERIES_MODELS,
-  REALME_NARZO_SERIES_MODELS,
-  HUAWEI_P_SERIES_MODELS,
-  HUAWEI_Y_SERIES_MODELS,
-  HUAWEI_HONOR_SERIES_MODELS,
-  HUAWEI_MATE_SERIES_MODELS,
-  HUAWEI_NOVA_SERIES_MODELS,
-  ONEPLUS_SERIES_MODELS,
-  ONEPLUS_NORD_SERIES_MODELS,
-  MOTOROLA_G_SERIES_MODELS,
-  MOTOROLA_EDGE_SERIES_MODELS,
-  MOTOROLA_E_SERIES_MODELS,
-  MOTOROLA_ONE_SERIES_MODELS,
-  ALCATEL_SERIES_MODELS,
-  TCL_SERIES_MODELS,
-  ZTE_SERIES_MODELS,
-  VIVO_SERIES_MODELS,
-  NOKIA_SERIES_MODELS,
-  GOOGLE_PIXEL_SERIES_MODELS,
-  TABLET_IPADS_MODELS,
-  TABLET_TCL_MODELS,
-  TABLET_LENOVO_MODELS,
-  TABLET_SAMSUNG_MODELS,
-  TABLET_XIAOMI_MODELS,
-  TABLET_HUAWEI_MODELS,
-  LG_SERIES_MODELS,
-} from "@/data/nav-brand-models";
+import { NAV_OTHER_BRANDS } from "@/data/nav-others";
 import { useProductCatalog } from "@/contexts/ProductCatalogContext";
 import { buildWooBrandGroups, type NavBrandGroup } from "@/lib/woo-category-nav";
-import { compareModelSerial } from "@/lib/model-sort";
-import { fetchCloudAllModels } from "@/lib/samphone-cloud";
-import { assignNavFamily, canonicalMenuLabel, familyMenuLabel, isCatalogDeviceModel, menuBrandsForModel, menuLabelKey } from "@/lib/nav-model-menu";
-import { useTheme } from "@/contexts/ThemeContext";
+import { mergeLiveModelsIntoGroups, otherBrandsWithLiveModels } from "@/lib/live-model-nav";
+import type { WooCategory } from "@/lib/woocommerce";
 import { useLang, LANG_OPTIONS } from "@/contexts/LanguageContext";
 import { useCart } from "@/contexts/CartContext";
 import { useAuth } from "@/contexts/AuthContext";
-import { isAdminRole, ADMIN_HOME } from "@/lib/admin-access";
+import { isAdminUser, ADMIN_HOME } from "@/lib/admin-access";
 import { hideStoreCart } from "@/lib/storefront-preview";
+import { loginHref, registerHref } from "@/lib/safeRedirect";
+import { ClerkNavAuth } from "@/components/ClerkNavAuth";
 import { useWishlist } from "@/contexts/WishlistContext";
 import SmartSearch from "@/components/SmartSearch";
 import BrandLogo from "@/components/BrandLogo";
 import ThemeToggle from "@/components/ThemeToggle";
+import HeaderSocialIcons from "@/components/HeaderSocialIcons";
 
 type DropdownKey = "accessories" | "cards" | "brands" | "others" | "categories" | null;
 
@@ -141,19 +93,9 @@ function CountBadge({
 
 /** Shared horizontal inset so top bar, logo row, and blue nav align and do not hug the viewport edges */
 const navShell =
-  "w-full max-w-[1600px] mx-auto px-5 sm:px-8 md:px-10 lg:px-14 xl:px-16";
+  "w-full max-w-[1600px] mx-auto px-3 sm:px-8 md:px-10 lg:px-14 xl:px-16";
 
 // BrandIcon removed: brand tabs are text-only in the white bar
-
-function slugifyModelLabel(label: string): string {
-  return label
-    .toLowerCase()
-    .replace(/[()]/g, " ")
-    .replace(/[/+,]/g, " ")
-    .replace(/[^a-z0-9]+/g, "-")
-    .replace(/^-+|-+$/g, "")
-    .replace(/-{2,}/g, "-");
-}
 
 /** Map Woo / nav category slug (e.g. iphone-parts) to :brand segment used by ModelCatalogPage. */
 function catalogBrandForModelRoutes(partsSlug: string): string {
@@ -164,137 +106,6 @@ function catalogBrandForModelRoutes(partsSlug: string): string {
   return s.replace(/-parts$/i, "") || s;
 }
 
-function makeFamilyChildren(brandPartsSlug: string, family: string, labels: string[]) {
-  const brand = catalogBrandForModelRoutes(brandPartsSlug);
-  return [...labels]
-    .sort(compareModelSerial)
-    .map((label) => {
-      const slug = slugifyModelLabel(label);
-      return {
-        label,
-        slug,
-        href: `/model/${brand}/${family}/${slug}`,
-      };
-    });
-}
-
-const HONOR_MAGIC_MODELS = [
-  "Honor Magic",
-  "Honor Magic8 Pro",
-  "Honor Magic8 Lite",
-  "Honor Magic7 Pro",
-  "Honor Magic7 Lite",
-  "Honor Magic6 Pro",
-  "Honor Magic6 Lite",
-  "Honor Magic5 Pro",
-  "Honor Magic5 Lite",
-  "Honor Magic4 Pro",
-  "Honor Magic4 Lite 5G",
-  "Honor Magic4 Lite 4G",
-  "Honor Magic V5",
-  "Honor Magic V3",
-];
-
-const HONOR_N_MODELS = [
-  "Honor 600 Smart",
-  "Honor 600 Lite",
-  "Honor 600 Pro",
-  "Honor 600",
-  "Honor 400 Smart 5G",
-  "Honor 400 Smart 4G",
-  "Honor 400 Pro",
-  "Honor 400 Lite",
-  "Honor 400",
-  "Honor 200 Pro",
-  "Honor 200",
-  "Honor 200 Smart",
-  "Honor 200 Lite",
-  "Honor 90",
-  "Honor 90 Smart",
-  "Honor 90 Lite",
-  "Honor 70",
-  "Honor 70 Lite",
-  "Honor 50",
-  "Honor 50 Lite",
-  "Honor 20 Pro",
-  "Honor 20",
-  "Honor 20 Lite",
-  "Honor 10",
-  "Honor 10 Lite",
-  "Honor 9X Pro",
-  "Honor 9X Lite",
-  "Honor 9X",
-  "Honor 9A",
-  "Honor 9",
-  "Honor 9 Lite",
-  "Honor 8X",
-  "Honor 8S",
-  "Honor 8A",
-  "Honor 8",
-  "Honor 8 Lite",
-  "Honor 7X",
-  "Honor 7S",
-  "Honor 6X",
-];
-
-const HONOR_X_MODELS = [
-  "Honor X",
-  "Honor X8b",
-  "Honor X8a",
-  "Honor X8 5G",
-  "Honor X8",
-  "Honor X7b",
-  "Honor X7a",
-  "Honor X7",
-  "Honor X6b",
-  "Honor X6a",
-  "Honor X6",
-];
-
-const HONOR_AUTRES_MODELS = [
-  "Honor View 20",
-  "Honor View 10",
-  "Honor Play",
-];
-
-const HONOR_PAD_MODELS = TABLET_HUAWEI_MODELS.filter((label) => /honor/i.test(label));
-
-function mergeLiveModels(group: NavBrandGroup, names: string[]): NavBrandGroup {
-  const clean = names.map((name) => name.trim()).filter((name) => isCatalogDeviceModel(name));
-  if (!clean.length) return group;
-  const brand = catalogBrandForModelRoutes(group.brand.slug);
-  const items = group.items.map((item) => ({ ...item, children: item.children ? [...item.children] : item.children }));
-  const used = new Set<string>();
-  for (const item of items) {
-    for (const child of item.children ?? []) used.add(menuLabelKey(child.label, brand));
-  }
-  for (const name of clean) {
-    const label = canonicalMenuLabel(name, brand);
-    const key = menuLabelKey(label, brand);
-    if (used.has(key)) continue;
-    used.add(key);
-    const family = assignNavFamily(brand, label);
-    const slug = slugifyModelLabel(label);
-    const child = { label, slug, href: `/model/${brand}/${family}/${slug}` };
-    let item = items.find((row) => row.slug === family);
-    if (!item) {
-      item = { label: familyMenuLabel(family), slug: family, children: [] };
-      items.push(item);
-    }
-    item.children = [...(item.children ?? []), child];
-  }
-  for (const item of items) {
-    if (item.children?.length) item.children.sort((a, b) => compareModelSerial(a.label, b.label));
-  }
-  return { ...group, items };
-}
-
-function appendMissingFamilies(rows: NavFamily[][][], families: NavFamily[]): NavFamily[][][] {
-  const packed = new Set(rows.flat(2).map((family) => family.slug));
-  const rest = families.filter((family) => (family.children?.length ?? 0) > 0 && !packed.has(family.slug));
-  if (!rest.length) return rows;
-  return [...rows, rest.map((family) => [family])];
-}
 
 type NavFamily = NavBrandGroup["items"][number];
 
@@ -346,8 +157,8 @@ function packMegaRows(brand: NavBrandGroup, families: NavFamily[]): NavFamily[][
     const row = [
       pick("a-series"),
       pick("s-series", "j-series"),
-      pick("z-series", "m-series"),
-      pick("samsung-tablets", "note-series"),
+      pick("z-series", "m-series", "note-series"),
+      pick("samsung-tablets"),
     ].filter((col) => col.length > 0);
     return row.length ? [row] : [families.map((family) => [family])];
   }
@@ -355,9 +166,9 @@ function packMegaRows(brand: NavBrandGroup, families: NavFamily[]): NavFamily[][
   if (isXiaomiBrand(brand)) {
     const row = [
       pick("redmi-series"),
+      pick("poco-series"),
       pick("redmi-note-series"),
-      pick("mi-series"),
-      pick("xiaomi-redmi-tablets", "poco-series"),
+      pick("mi-series", "xiaomi-redmi-tablets"),
     ].filter((col) => col.length > 0);
     return row.length ? [row] : [families.map((family) => [family])];
   }
@@ -386,22 +197,13 @@ function packMegaRows(brand: NavBrandGroup, families: NavFamily[]): NavFamily[][
   return [families.map((family) => [family])];
 }
 
-function megaRowGridClass(row: NavFamily[][], apple: boolean, fourCol: boolean) {
-  if (fourCol) {
-    return "grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4";
-  }
-  if (apple) {
-    return "grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3";
-  }
-  return row.length >= 5
-    ? "grid grid-cols-2 sm:grid-cols-3 xl:grid-cols-5"
-    : "grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4";
+function megaRowStyle(columnCount: number): CSSProperties {
+  const columns = Math.max(columnCount, 1);
+  return {
+    gridTemplateColumns: `repeat(${columns}, minmax(11rem, 18rem))`,
+    justifyContent: "start",
+  };
 }
-
-const megaLinkClass =
-  "block text-[14px] leading-5 text-[#333333] hover:text-brand dark:text-white";
-const megaHeadingClass =
-  "mb-3 text-[16px] font-bold uppercase leading-6 text-[#111111] dark:text-white";
 
 function BrandMegaPanel({
   brand,
@@ -414,44 +216,46 @@ function BrandMegaPanel({
   const families = brand.items.filter((item) => (item.children?.length ?? 0) > 0);
   const looseItems = brand.items.filter((item) => !(item.children?.length ?? 0));
   const brandRoute = catalogBrandForModelRoutes(brand.brand.slug);
-  const rows = appendMissingFamilies(packMegaRows(brand, families), families);
-  const apple = isAppleBrand(brand);
-  const fourCol = isSamsungBrand(brand) || isXiaomiBrand(brand) || isMotorolaBrand(brand);
+  const rows = packMegaRows(brand, families);
 
   return (
-    <div className={`${navShell} dropdown-type bg-white py-6 dark:bg-[#12192A]`}>
+    <div className="dropdown-type w-max max-w-full px-3 py-4">
       {families.length > 0 ? (
-        <div className="flex flex-col gap-8">
+        <div className="flex flex-col gap-4">
           {rows.map((row, rowIdx) => (
-            <div key={`${brand.brand.slug}-row-${rowIdx}`} className={megaRowGridClass(row, apple, fourCol)}>
+            <div
+              key={`${brand.brand.slug}-row-${rowIdx}`}
+              className="mega-menu-grid"
+              style={megaRowStyle(row.length)}
+            >
               {row.map((column, colIdx) => (
                 <div
                   key={`${brand.brand.slug}-r${rowIdx}-c${colIdx}-${column.map((f) => f.slug).join("-")}`}
-                  className={`min-w-0 px-5 py-2 ${
-                    colIdx < row.length - 1 ? "sm:border-r sm:border-black/15 dark:sm:border-white/15" : ""
-                  }`}
+                  className="mega-model-column"
                 >
                   {column.map((family) => {
+                    // Preserve curated samphone.pt serial (already ordered in fallback).
                     const models = family.children ?? [];
                     return (
-                      <div key={`${brand.brand.slug}-${family.slug}`} className="mb-6 last:mb-0">
-                        <p className={megaHeadingClass}>{family.label.toUpperCase()}</p>
-                        <ul className="space-y-1.5">
-                          {models.map((model, midx) => (
-                            <li key={`${family.slug}-${midx}-${model.slug}`}>
-                              <Link
-                                href={
-                                  model.href ??
-                                  `/model/${brandRoute}/${family.slug}/${model.slug}`
-                                }
-                                onClick={onClose}
-                                className={megaLinkClass}
-                              >
-                                {model.label}
-                              </Link>
-                            </li>
-                          ))}
-                        </ul>
+                      <div key={`${brand.brand.slug}-${family.slug}`}>
+                        <p className="mega-column-title">{family.label}</p>
+                        <div className="mega-model-frame">
+                          <ul className="dropdown-compact-list">
+                            {models.map((model, midx) => (
+                              <li key={`${family.slug}-${midx}-${model.slug}`}>
+                                <Link
+                                  href={
+                                    model.href ??
+                                    `/model/${brandRoute}/${family.slug}/${model.slug}`
+                                  }
+                                  onClick={onClose}
+                                >
+                                  {model.label}
+                                </Link>
+                              </li>
+                            ))}
+                          </ul>
+                        </div>
                       </div>
                     );
                   })}
@@ -461,99 +265,77 @@ function BrandMegaPanel({
           ))}
         </div>
       ) : (
-        <div className="grid grid-cols-2 gap-x-8 gap-y-2 sm:grid-cols-3 lg:grid-cols-5">
-          {looseItems.map((item) => (
-            <Link
-              key={item.slug}
-              href={item.href ?? `/category/${item.slug}`}
-              onClick={onClose}
-              className={megaLinkClass}
-            >
-              {item.label}
-            </Link>
-          ))}
+        <div className="mega-model-column">
+          <div className="mega-model-frame">
+            <ul className="dropdown-compact-list grid grid-cols-2 gap-x-2 sm:grid-cols-3 lg:grid-cols-5">
+              {looseItems.map((item) => (
+                <li key={item.slug}>
+                  <Link href={item.href ?? `/category/${item.slug}`} onClick={onClose}>
+                    {item.label}
+                  </Link>
+                </li>
+              ))}
+            </ul>
+          </div>
         </div>
       )}
     </div>
   );
 }
 
-function withLiveOtherModels(brand: NavOtherBrand, liveByBrand: Record<string, string[]>): NavOtherBrand {
-  if (brand.slug === "repair-tools") return brand;
-  const extra = liveByBrand[brand.slug] ?? [];
-  if (!extra.length) return brand;
-  const seen = new Set(brand.models.map((model) => model.label.trim().toLowerCase()));
-  const models = [...brand.models];
-  for (const label of extra) {
-    const key = label.trim().toLowerCase();
-    if (!key || seen.has(key)) continue;
-    seen.add(key);
-    models.push({ label: label.trim() });
-  }
-  return { ...brand, models };
+function slugifyModelLabel(label: string): string {
+  return label
+    .toLowerCase()
+    .replace(/[()]/g, " ")
+    .replace(/[/+,]/g, " ")
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-+|-+$/g, "")
+    .replace(/-{2,}/g, "-");
 }
 
-function OthersMegaPanel({
-  onClose,
-  liveByBrand,
-}: {
-  onClose: () => void;
-  liveByBrand: Record<string, string[]>;
-}) {
-  const brands = NAV_OTHER_BRANDS.map((brand) => withLiveOtherModels(brand, liveByBrand));
-  const lenovo = (liveByBrand.lenovo ?? []).map((label) => label.trim()).filter(Boolean);
-  if (lenovo.length && !brands.some((brand) => brand.slug === "lenovo")) {
-    brands.push({
-      name: "Lenovo",
-      slug: "lenovo",
-      models: lenovo.map((label) => ({ label })),
-    });
-  }
-  const bySlug = new Map(brands.map((brand) => [brand.slug, brand]));
-  const columns: NavOtherBrand[][] = [
-    ["alcatel", "google-pixel", "repair-tools"],
-    ["lg", "nokia"],
-    ["tcl"],
-    ["zte"],
-    ["vivo"],
-  ]
-    .map((slugs) => slugs.map((slug) => bySlug.get(slug)).filter((brand): brand is NavOtherBrand => Boolean(brand)))
-    .filter((col) => col.length > 0);
+function packOtherBrandColumns<T extends { models: unknown[] }>(brands: T[], columnCount: number): T[][] {
+  const columns = Array.from({ length: columnCount }, () => ({ brands: [] as T[], weight: 0 }));
+  brands.forEach((brand, index) => {
+    const weight = brand.models.length + 2;
+    const target =
+      index < columnCount
+        ? index
+        : columns.reduce((shortest, column, columnIndex) =>
+            column.weight < columns[shortest].weight ? columnIndex : shortest,
+          0);
+    columns[target].brands.push(brand);
+    columns[target].weight += weight;
+  });
+  return columns.map((column) => column.brands).filter((column) => column.length > 0);
+}
 
-  const placed = new Set(columns.flat().map((brand) => brand.slug));
-  for (const brand of brands) {
-    if (!placed.has(brand.slug)) columns[columns.length - 1]?.push(brand);
-  }
-
+function OthersMegaPanel({ onClose, categories }: { onClose: () => void; categories: WooCategory[] }) {
+  const columns = packOtherBrandColumns(otherBrandsWithLiveModels(NAV_OTHER_BRANDS, categories), 5);
   return (
-    <div className={`${navShell} dropdown-type bg-white py-4 dark:bg-[#12192A]`}>
-      <div className="grid grid-cols-5 items-start bg-white dark:bg-[#12192A]">
-        {columns.map((column, colIdx) => (
-          <div
-            key={column.map((brand) => brand.slug).join("-")}
-            className={`min-w-0 px-5 py-1 ${
-              colIdx < columns.length - 1 ? "border-r border-black/15 dark:border-white/15" : ""
-            }`}
-          >
-            {column.map((brand) => (
-              <div key={brand.slug} className="py-3">
-                <p className={megaHeadingClass}>{brand.name.toUpperCase()}</p>
-                <ul className="space-y-1.5">
-                  {[...brand.models].sort((a, b) => compareModelSerial(a.label, b.label)).map((model) => {
-                    const slug = slugifyModelLabel(model.label);
-                    return (
-                      <li key={`${brand.slug}-${slug}`}>
-                        <Link
-                          href={model.href ?? `/model/${brand.slug}/models/${slug}`}
-                          onClick={onClose}
-                          className={megaLinkClass}
-                        >
-                          {model.label}
-                        </Link>
-                      </li>
-                    );
-                  })}
-                </ul>
+    <div className="dropdown-type w-max max-w-full px-3 py-4">
+      <div className="mega-menu-grid" style={megaRowStyle(columns.length)}>
+        {columns.map((brands) => (
+          <div key={brands.map((brand) => brand.slug).join("-")} className="flex flex-col gap-4">
+            {brands.map((brand) => (
+              <div key={brand.slug} className="mega-model-column h-auto w-full">
+                <p className="mega-column-title">{brand.name.toUpperCase()}</p>
+                <div className="mega-model-frame">
+                  <ul className="dropdown-compact-list">
+                    {brand.models.map((model) => {
+                      const slug = slugifyModelLabel(model.label);
+                      return (
+                        <li key={`${brand.slug}-${slug}`}>
+                          <Link
+                            href={model.href ?? `/model/${brand.slug}/models/${slug}`}
+                            onClick={onClose}
+                          >
+                            {model.label}
+                          </Link>
+                        </li>
+                      );
+                    })}
+                  </ul>
+                </div>
               </div>
             ))}
           </div>
@@ -576,9 +358,7 @@ export default function Navbar() {
   const { user } = useAuth();
   const { keys: wishlistKeys } = useWishlist();
   const { categories: wooCategories } = useProductCatalog();
-  const [liveModelNames, setLiveModelNames] = useState<Record<string, string[]>>({});
   const [activeBrandIdx, setActiveBrandIdx] = useState(0);
-  const { theme, toggleTheme } = useTheme();
   const { lang, setLang, t } = useLang();
 
   const closeMenu = () => {
@@ -601,378 +381,54 @@ export default function Navbar() {
     return () => window.removeEventListener("resize", onResize);
   }, []);
 
-  const fallbackBrandGroups = useMemo<NavBrandGroup[]>(() => {
-    const brands = smartphonesColumns.flatMap((col) => col.items);
-    return brands.map((b) => {
-      const base = b.label.replace(/\s*Parts$/i, "").trim();
-      const isIphone = base.toLowerCase() === "iphone";
-      return {
-        brand: { label: base, slug: b.slug },
-            items: isIphone
-          ? [
-              {
-                label: "I PHONE",
-                slug: "iphones",
-                children: makeFamilyChildren(b.slug, "iphones", APPLE_IPHONE_MODELS),
-              },
-              {
-                label: "I PAD",
-                slug: "ipad",
-                children: makeFamilyChildren(b.slug, "ipad", APPLE_IPAD_MODELS),
-              },
-              {
-                label: "APPLE WATCH",
-                slug: "iwatch",
-                children: makeFamilyChildren(b.slug, "iwatch", APPLE_WATCH_MODELS),
-              },
-            ]
-          : base.toLowerCase() === "samsung"
-            ? [
-                {
-                  label: "A series",
-                  slug: "a-series",
-                  children: makeFamilyChildren(b.slug, "a-series", SAMSUNG_A_SERIES_MODELS),
-                },
-                {
-                  label: "S series",
-                  slug: "s-series",
-                  children: makeFamilyChildren(b.slug, "s-series", SAMSUNG_S_SERIES_MODELS),
-                },
-                {
-                  label: "Z series",
-                  slug: "z-series",
-                  children: makeFamilyChildren(b.slug, "z-series", SAMSUNG_Z_SERIES_MODELS),
-                },
-                {
-                  label: "M series",
-                  slug: "m-series",
-                  children: makeFamilyChildren(b.slug, "m-series", SAMSUNG_M_SERIES_MODELS),
-                },
-                {
-                  label: "J series",
-                  slug: "j-series",
-                  children: makeFamilyChildren(b.slug, "j-series", SAMSUNG_J_SERIES_MODELS),
-                },
-                {
-                  label: "Samsung Tablets",
-                  slug: "samsung-tablets",
-                  children: makeFamilyChildren(b.slug, "samsung-tablets", TABLET_SAMSUNG_MODELS),
-                },
-                {
-                  label: "Note series",
-                  slug: "note-series",
-                  children: makeFamilyChildren(b.slug, "note-series", SAMSUNG_NOTE_SERIES_MODELS),
-                },
-              ]
-          : base.toLowerCase() === "xiaomi"
-            ? [
-                {
-                  label: "Redmi series",
-                  slug: "redmi-series",
-                  children: makeFamilyChildren(b.slug, "redmi-series", XIAOMI_REDMI_SERIES_MODELS),
-                },
-                {
-                  label: "Redmi Note series",
-                  slug: "redmi-note-series",
-                  children: makeFamilyChildren(b.slug, "redmi-note-series", XIAOMI_REDMI_NOTE_SERIES_MODELS),
-                },
-                {
-                  label: "Mi series",
-                  slug: "mi-series",
-                  children: makeFamilyChildren(b.slug, "mi-series", XIAOMI_MI_SERIES_MODELS),
-                },
-                {
-                  label: "Xiaomi+Redmi Tablets",
-                  slug: "xiaomi-redmi-tablets",
-                  children: makeFamilyChildren(b.slug, "xiaomi-redmi-tablets", TABLET_XIAOMI_MODELS),
-                },
-                {
-                  label: "Poco series",
-                  slug: "poco-series",
-                  children: makeFamilyChildren(b.slug, "poco-series", XIAOMI_POCO_SERIES_MODELS),
-                },
-              ]
-          : base.toLowerCase().includes("oppo")
-            ? [
-                {
-                  label: "Reno series",
-                  slug: "reno-series",
-                  children: makeFamilyChildren(b.slug, "reno-series", OPPO_RENO_SERIES_MODELS),
-                },
-                {
-                  label: "A series",
-                  slug: "a-series",
-                  children: makeFamilyChildren(b.slug, "a-series", OPPO_A_SERIES_MODELS),
-                },
-                {
-                  label: "F series",
-                  slug: "f-series",
-                  children: makeFamilyChildren(b.slug, "f-series", OPPO_F_SERIES_MODELS),
-                },
-                {
-                  label: "Find X series",
-                  slug: "find-x-series",
-                  children: makeFamilyChildren(b.slug, "find-x-series", OPPO_FIND_X_SERIES_MODELS),
-                },
-              ]
-          : base.toLowerCase() === "realme"
-            ? [
-                {
-                  label: "C series",
-                  slug: "c-series",
-                  children: makeFamilyChildren(b.slug, "c-series", REALME_C_SERIES_MODELS),
-                },
-                {
-                  label: "Series",
-                  slug: "series",
-                  children: makeFamilyChildren(b.slug, "series", REALME_NUMBER_SERIES_MODELS),
-                },
-                {
-                  label: "Narzo series",
-                  slug: "narzo-series",
-                  children: makeFamilyChildren(b.slug, "narzo-series", REALME_NARZO_SERIES_MODELS),
-                },
-              ]
-          : base.toLowerCase() === "honor"
-            ? [
-                {
-                  label: "Honor Magic",
-                  slug: "magic",
-                  children: makeFamilyChildren(b.slug, "magic", HONOR_MAGIC_MODELS),
-                },
-                {
-                  label: "Honor N",
-                  slug: "n-series",
-                  children: makeFamilyChildren(b.slug, "n-series", HONOR_N_MODELS),
-                },
-                {
-                  label: "Honor X",
-                  slug: "x-series",
-                  children: makeFamilyChildren(b.slug, "x-series", HONOR_X_MODELS),
-                },
-                {
-                  label: "Autres",
-                  slug: "autres",
-                  children: makeFamilyChildren(b.slug, "autres", HONOR_AUTRES_MODELS),
-                },
-                {
-                  label: "Honor Pad",
-                  slug: "honor-pad",
-                  children: makeFamilyChildren(b.slug, "honor-pad", HONOR_PAD_MODELS),
-                },
-              ]
-          : base.toLowerCase() === "huawei"
-            ? [
-                {
-                  label: "P series",
-                  slug: "p-series",
-                  children: makeFamilyChildren(b.slug, "p-series", HUAWEI_P_SERIES_MODELS),
-                },
-                {
-                  label: "Y series",
-                  slug: "y-series",
-                  children: makeFamilyChildren(b.slug, "y-series", HUAWEI_Y_SERIES_MODELS),
-                },
-                {
-                  label: "Honor series",
-                  slug: "honor-series",
-                  children: makeFamilyChildren(b.slug, "honor-series", HUAWEI_HONOR_SERIES_MODELS),
-                },
-                {
-                  label: "Mate series",
-                  slug: "mate-series",
-                  children: makeFamilyChildren(b.slug, "mate-series", HUAWEI_MATE_SERIES_MODELS),
-                },
-                {
-                  label: "Nova series",
-                  slug: "nova-series",
-                  children: makeFamilyChildren(b.slug, "nova-series", HUAWEI_NOVA_SERIES_MODELS),
-                },
-                {
-                  label: "Huawei Tablets",
-                  slug: "huawei-tablets",
-                  children: makeFamilyChildren(b.slug, "huawei-tablets", TABLET_HUAWEI_MODELS),
-                },
-              ]
-          : base.toLowerCase() === "one plus" || base.toLowerCase() === "oneplus"
-            ? [
-                {
-                  label: "One Plus series",
-                  slug: "oneplus-series",
-                  children: makeFamilyChildren(b.slug, "oneplus-series", ONEPLUS_SERIES_MODELS),
-                },
-                {
-                  label: "One Plus Nord series",
-                  slug: "oneplus-nord-series",
-                  children: makeFamilyChildren(b.slug, "oneplus-nord-series", ONEPLUS_NORD_SERIES_MODELS),
-                },
-              ]
-          : base.toLowerCase() === "motorola"
-            ? [
-                {
-                  label: "G series",
-                  slug: "g-series",
-                  children: makeFamilyChildren(b.slug, "g-series", MOTOROLA_G_SERIES_MODELS),
-                },
-                {
-                  label: "Edge series",
-                  slug: "edge-series",
-                  children: makeFamilyChildren(b.slug, "edge-series", MOTOROLA_EDGE_SERIES_MODELS),
-                },
-                {
-                  label: "E series",
-                  slug: "e-series",
-                  children: makeFamilyChildren(b.slug, "e-series", MOTOROLA_E_SERIES_MODELS),
-                },
-                {
-                  label: "One series",
-                  slug: "one-series",
-                  children: makeFamilyChildren(b.slug, "one-series", MOTOROLA_ONE_SERIES_MODELS),
-                },
-              ]
-          : base.toLowerCase() === "alcatel"
-            ? [
-                {
-                  label: "Alcatel series",
-                  slug: "alcatel-series",
-                  children: makeFamilyChildren(b.slug, "alcatel-series", ALCATEL_SERIES_MODELS),
-                },
-              ]
-          : base.toLowerCase() === "tcl"
-            ? [
-                {
-                  label: "TCL series",
-                  slug: "tcl-series",
-                  children: makeFamilyChildren(b.slug, "tcl-series", TCL_SERIES_MODELS),
-                },
-              ]
-          : base.toLowerCase() === "zte"
-            ? [
-                {
-                  label: "ZTE series",
-                  slug: "zte-series",
-                  children: makeFamilyChildren(b.slug, "zte-series", ZTE_SERIES_MODELS),
-                },
-              ]
-          : base.toLowerCase() === "vivo"
-            ? [
-                {
-                  label: "Vivo",
-                  slug: "vivo-series",
-                  children: makeFamilyChildren(b.slug, "vivo-series", VIVO_SERIES_MODELS),
-                },
-              ]
-          : base.toLowerCase() === "tablets"
-            ? [
-                {
-                  label: "I Pads",
-                  slug: "ipads",
-                  children: makeFamilyChildren(b.slug, "ipads", TABLET_IPADS_MODELS),
-                },
-                {
-                  label: "TCL",
-                  slug: "tcl-tablets",
-                  children: makeFamilyChildren(b.slug, "tcl-tablets", TABLET_TCL_MODELS),
-                },
-                {
-                  label: "Lenovo",
-                  slug: "lenovo-tablets",
-                  children: makeFamilyChildren(b.slug, "lenovo-tablets", TABLET_LENOVO_MODELS),
-                },
-                {
-                  label: "Samsung Tablets",
-                  slug: "samsung-tablets",
-                  children: makeFamilyChildren(b.slug, "samsung-tablets", TABLET_SAMSUNG_MODELS),
-                },
-                {
-                  label: "Xiaomi+Redmi Tablets",
-                  slug: "xiaomi-redmi-tablets",
-                  children: makeFamilyChildren(b.slug, "xiaomi-redmi-tablets", TABLET_XIAOMI_MODELS),
-                },
-                {
-                  label: "Huawei",
-                  slug: "huawei-tablets",
-                  children: makeFamilyChildren(b.slug, "huawei-tablets", TABLET_HUAWEI_MODELS),
-                },
-              ]
-          : base.toLowerCase() === "nokia"
-            ? [
-                {
-                  label: "Nokia series",
-                  slug: "nokia-series",
-                  children: makeFamilyChildren(b.slug, "nokia-series", NOKIA_SERIES_MODELS),
-                },
-              ]
-          : base.toLowerCase() === "google pixel"
-            ? [
-                {
-                  label: "Google Pixel series",
-                  slug: "google-pixel-series",
-                  children: makeFamilyChildren(b.slug, "google-pixel-series", GOOGLE_PIXEL_SERIES_MODELS),
-                },
-              ]
-          : base.toLowerCase() === "lg"
-            ? [
-                {
-                  label: "LG",
-                  slug: "lg-series",
-                  children: makeFamilyChildren(b.slug, "lg-series", LG_SERIES_MODELS),
-                },
-              ]
-          : [
-              { label: `${base} Parts`, slug: b.slug },
-              { label: `${base} Accessories`, slug: `accessories-${b.slug}` },
-              { label: `${base} Chargers`, slug: `chargers-${b.slug}` },
-              { label: `${base} Screens`, slug: `screens-${b.slug}` },
-            ],
-      };
-    });
-  }, []);
+  const [fallbackBrandGroups, setFallbackBrandGroups] = useState<NavBrandGroup[]>([]);
 
   useEffect(() => {
     let alive = true;
-    void fetchCloudAllModels()
-      .then((rows) => {
-        if (!alive) return;
-        const next: Record<string, string[]> = {};
-        for (const row of rows) {
-          for (const brand of menuBrandsForModel(row.name, row.brand)) {
-            const list = next[brand] ?? [];
-            const key = row.name.trim().toLowerCase();
-            if (!key || list.some((name) => name.toLowerCase() === key)) continue;
-            list.push(row.name.trim());
-            next[brand] = list;
-          }
-        }
-        setLiveModelNames(next);
-      })
-      .catch(() => {
-        /* keep the built-in model lists */
+    let started = false;
+    const load = () => {
+      if (started) return;
+      started = true;
+      void import("@/lib/nav-brand-fallback").then((mod) => {
+        if (alive) setFallbackBrandGroups(mod.buildFallbackBrandGroups());
       });
+    };
+    const idle = window.requestIdleCallback?.(load, { timeout: 1200 });
+    window.addEventListener("pointerover", load, { once: true });
+    const timer = idle == null ? window.setTimeout(load, 400) : null;
     return () => {
       alive = false;
+      window.removeEventListener("pointerover", load);
+      if (idle != null) window.cancelIdleCallback(idle);
+      if (timer != null) window.clearTimeout(timer);
     };
   }, []);
+
 
   const brandGroups = useMemo(() => {
     const apiGroups = buildWooBrandGroups(wooCategories);
     const apiBySlug = new Map(apiGroups.map((g) => [g.brand.slug, g]));
     const apiByName = new Map(apiGroups.map((g) => [g.brand.label.toLowerCase(), g]));
 
-    // Keep brand list fixed, then add every live catalog model in series order.
-    return fallbackBrandGroups.map((fb) => {
+    // Keep the fixed brand list. Nested menus used to ignore the live catalog,
+    // so new samphone.pt models never appeared. Merge those in, and still fill
+    // brands that have no fixed model list from the API.
+    const withLive = fallbackBrandGroups.map((fb) => {
       const fallbackNested = fb.items.some((item) => (item.children?.length ?? 0) > 0);
-      let group = fb;
-      if (!fallbackNested) {
-        const bySlug = apiBySlug.get(fb.brand.slug);
-        const byName = apiByName.get(fb.brand.label.toLowerCase());
-        if (bySlug && bySlug.items.length > 0) group = { ...fb, items: bySlug.items };
-        else if (byName && byName.items.length > 0) group = { ...fb, items: byName.items };
+      if (fallbackNested) return fb;
+
+      const bySlug = apiBySlug.get(fb.brand.slug);
+      if (bySlug && bySlug.items.length > 0) {
+        return { ...fb, items: bySlug.items };
       }
-      const names = liveModelNames[catalogBrandForModelRoutes(fb.brand.slug)] ?? [];
-      return names.length ? mergeLiveModels(group, names) : group;
+      const byName = apiByName.get(fb.brand.label.toLowerCase());
+      if (byName && byName.items.length > 0) {
+        return { ...fb, items: byName.items };
+      }
+      return fb;
     });
-  }, [wooCategories, fallbackBrandGroups, liveModelNames]);
+    return mergeLiveModelsIntoGroups(withLive, wooCategories);
+  }, [wooCategories, fallbackBrandGroups]);
 
   const activeBrand = brandGroups[activeBrandIdx] ?? brandGroups[0] ?? null;
 
@@ -1025,9 +481,7 @@ export default function Navbar() {
     motorola: findBrandIdx(["motorola"]),
   };
 
-  const othersActive =
-    (menuOpen && openDropdown === "others") ||
-    location.startsWith("/multi-brand");
+  const othersActive = menuOpen && openDropdown === "others";
   const categoriesActive = menuOpen && openDropdown === "categories";
 
   const brandRouteActive = (slug: string) => {
@@ -1055,17 +509,15 @@ export default function Navbar() {
     <header className="sticky top-0 z-50 w-full">
       {/* ── Light utility bar (phones, tablets, and desktops) ── */}
       <div className="border-b border-black/[0.05] bg-[#F5F5F5] typo-topbar text-[#4A4A4A] dark:border-white/10 dark:bg-[#12192A] dark:text-[#C5D0E8]">
-        <div className={`${navShell} flex flex-wrap items-center justify-between gap-x-4 gap-y-1.5 py-2 lg:h-9 lg:py-0`}>
-          <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1">
-            <span className="inline-flex min-w-0 items-center gap-1.5">
-              <Gift className="h-3.5 w-3.5 shrink-0" strokeWidth={1.8} />
-              {t("welcome")}
-            </span>
-          </div>
-          <div className="flex shrink-0 items-center gap-2.5 sm:gap-3">
-            <a href="tel:+351937119295" className="typo-phone inline-flex items-center gap-1.5 text-[#333333] hover:text-brand dark:hover:text-white">
+        <div className={`${navShell} flex flex-col gap-y-1.5 py-1.5 sm:py-2 lg:h-9 lg:flex-row lg:items-center lg:justify-between lg:gap-x-4 lg:py-0`}>
+          <span className="inline-flex items-center gap-1.5">
+            <Gift className="h-3.5 w-3.5 shrink-0" strokeWidth={1.8} />
+            <span>{t("welcome")}</span>
+          </span>
+          <div className="flex w-full items-center gap-1.5 sm:gap-3 lg:w-auto">
+            <a href="tel:+351937119295" className="typo-phone inline-flex items-center gap-1.5 text-[#333333] hover:text-brand dark:hover:text-white" aria-label={t("phone")}>
               <Phone className="h-3.5 w-3.5 shrink-0" strokeWidth={1.8} />
-              {t("phone")}
+              <span className="hidden sm:inline">{t("phone")}</span>
             </a>
             <ThemeToggle />
             <div className="relative">
@@ -1075,7 +527,7 @@ export default function Navbar() {
                   className="max-w-[7.5rem] bg-transparent typo-topbar outline-none"
                   value={lang}
                   aria-label="Language"
-                  onChange={(e) => setLang(e.target.value as (typeof LANG_OPTIONS)[number]["id"])}
+                  onChange={(e) => setLang(e.target.value as (typeof LANG_OPTIONS)[number]["id"], { fromUser: true })}
                 >
                   {LANG_OPTIONS.map((o) => (
                     <option key={o.id} value={o.id}>
@@ -1085,25 +537,30 @@ export default function Navbar() {
                 </select>
               </label>
             </div>
+            <HeaderSocialIcons className="ml-auto lg:ml-0" />
           </div>
         </div>
       </div>
 
       {/* ── White logo / search / actions ── */}
       <div className="border-b border-black/[0.06] bg-white dark:border-white/10 dark:bg-[#12192A]">
-        <div className={`${navShell} flex items-center gap-4 py-3 lg:py-3.5`}>
+        <div className={`${navShell} flex items-center gap-2 py-2 sm:gap-4 sm:py-2.5 lg:py-3`}>
           <button
             type="button"
-            className="flex h-9 w-9 shrink-0 items-center justify-center text-brand-dark dark:text-white xl:hidden"
+            className="flex h-11 w-11 shrink-0 items-center justify-center text-brand-dark dark:text-white xl:hidden"
             aria-expanded={drawerOpen}
             aria-label={t("header_menu")}
             data-testid="button-nav-menu"
             onClick={() => setDrawerOpen((open) => !open)}
           >
-            {drawerOpen ? <X className="h-7 w-7" strokeWidth={1.75} /> : <Menu className="h-7 w-7" strokeWidth={1.75} />}
+            {drawerOpen ? <X className="h-6 w-6" strokeWidth={1.75} /> : <Menu className="h-6 w-6" strokeWidth={1.75} />}
           </button>
 
-          <BrandLogo className="h-8 w-auto sm:h-9" onClick={closeMenu} />
+          <BrandLogo
+            linkClassName="flex min-w-0 shrink items-center"
+            className="h-auto w-[14rem] max-w-full object-contain sm:h-9 sm:w-auto"
+            onClick={closeMenu}
+          />
 
           <div className="hidden min-w-0 flex-1 lg:block">
             <div className="flex items-center overflow-visible rounded-md border border-black/[0.08] bg-[#F3F4F6] dark:border-white/15 dark:bg-[#1B2436]">
@@ -1111,84 +568,72 @@ export default function Navbar() {
             </div>
           </div>
 
-          <div className="ml-auto flex items-center lg:ml-0">
+          <div className="ml-auto flex shrink-0 items-center lg:ml-0">
             <Link
               href="/book-repair"
-              className="mr-1 inline-flex items-center gap-1.5 rounded-lg bg-sam px-3 py-2 text-[13px] font-extrabold text-white shadow-sm hover:bg-sam-dark sm:px-3.5"
+              className="hidden items-center gap-2 px-2.5 lg:flex lg:px-3"
               onClick={closeMenu}
+              aria-label={t("nav_book_repair")}
+              data-testid="nav-book-repair"
             >
-              <Wrench className="h-4 w-4" strokeWidth={2.2} />
-              <span className="hidden sm:inline">{t("nav_book_repair")}</span>
+              <Wrench className="h-[22px] w-[22px] text-navy dark:text-white" strokeWidth={1.7} />
+              <span className="typo-header-action text-[#1a2b5a] dark:text-white">{t("nav_book_repair")}</span>
             </Link>
+            <span className="hidden h-7 w-px bg-black/[0.08] dark:bg-white/15 lg:block" aria-hidden />
+            <Link
+              href="/track"
+              className="hidden items-center gap-2 px-2.5 lg:flex lg:px-3"
+              onClick={closeMenu}
+              aria-label={t("nav_track")}
+              data-testid="nav-track-order"
+            >
+              <Package className="h-[22px] w-[22px] text-navy dark:text-white" strokeWidth={1.7} />
+              <span className="typo-header-action text-[#1a2b5a] dark:text-white">{t("nav_track")}</span>
+            </Link>
+            <span className="hidden h-7 w-px bg-black/[0.08] dark:bg-white/15 lg:block" aria-hidden />
             <Link
               href="/wishlist"
-              className="hidden items-center gap-2.5 px-4 lg:flex"
+              className="hidden items-center gap-2.5 px-3.5 lg:flex"
               onClick={closeMenu}
               aria-label={t("wishlist")}
             >
               <span className="relative text-[#333333] dark:text-white">
-                <Heart className="h-6 w-6" strokeWidth={1.7} />
+                <Heart className="h-[22px] w-[22px]" strokeWidth={1.7} />
                 <CountBadge count={wishlistKeys.length} tone="danger" />
               </span>
               <span className="typo-header-action dark:text-white">{t("wishlist")}</span>
             </Link>
-            <span className="hidden h-8 w-px bg-black/[0.08] dark:bg-white/15 lg:block" aria-hidden />
+            <span className="hidden h-7 w-px bg-black/[0.08] dark:bg-white/15 lg:block" aria-hidden />
             {hideStoreCart() ? null : (
             <Link
               href="/cart"
-              className="flex items-center gap-2.5 px-4"
+              className="flex items-center gap-1 px-1.5 sm:gap-2.5 sm:px-3.5"
               onClick={closeMenu}
               aria-label={t("nav_cart")}
             >
               <span className="relative text-sam">
-                <ShoppingBag className="h-6 w-6" strokeWidth={1.7} />
+                <ShoppingBag className="h-[22px] w-[22px]" strokeWidth={1.7} />
                 <CountBadge count={cartCount} tone="danger" showZero />
               </span>
-              <span className="typo-header-action dark:text-white">{t("nav_cart")}</span>
+              <span className="typo-header-action hidden dark:text-white sm:inline">{t("nav_cart")}</span>
             </Link>
             )}
             {hideStoreCart() ? null : (
-            <span className="hidden h-8 w-px bg-black/[0.08] dark:bg-white/15 lg:block" aria-hidden />
+            <span className="hidden h-7 w-px bg-black/[0.08] dark:bg-white/15 lg:block" aria-hidden />
             )}
-            {user ? (
-              <>
-                {isAdminRole(user.role) ? (
-                  <Link
-                    href={ADMIN_HOME}
-                    className="hidden items-center gap-2.5 px-4 lg:flex"
-                    onClick={closeMenu}
-                    aria-label="Admin"
-                  >
-                    <Shield className="h-6 w-6 text-[#333333] dark:text-white" strokeWidth={1.7} />
-                    <span className="typo-header-action dark:text-white">Admin</span>
-                  </Link>
-                ) : null}
-                <Link
-                href="/account"
-                className="hidden items-center gap-2.5 px-4 lg:flex"
+            {user && isAdminUser(user) ? (
+              <Link
+                href={ADMIN_HOME}
+                className="flex items-center gap-1 px-1.5 sm:gap-2.5 sm:px-3.5"
                 onClick={closeMenu}
-                aria-label={t("auth_my_account")}
+                aria-label="Admin"
+                data-testid="nav-admin"
               >
-                <User className="h-6 w-6 text-[#333333] dark:text-white" strokeWidth={1.7} />
-                <span className="typo-header-action dark:text-white">{t("auth_my_account")}</span>
+                <Shield className="h-[22px] w-[22px] text-brand dark:text-white" strokeWidth={1.7} />
+                <span className="typo-header-action hidden dark:text-white sm:inline">Admin</span>
               </Link>
-              </>
-            ) : (
-              <div className="hidden items-center gap-2.5 px-4 lg:flex">
-                <User className="h-6 w-6 shrink-0 text-[#333333] dark:text-white" strokeWidth={1.7} />
-                <span className="typo-header-action inline-flex items-center gap-1.5 dark:text-white">
-                  <Link href="/login" className="hover:text-brand" onClick={closeMenu}>
-                    {t("login")}
-                  </Link>
-                  <span className="text-black/25 dark:text-white/30" aria-hidden>
-                    |
-                  </span>
-                  <Link href="/register" className="hover:text-brand" onClick={closeMenu}>
-                    {t("registration")}
-                  </Link>
-                </span>
-              </div>
-            )}
+            ) : null}
+            <ClerkNavAuth onNavigate={closeMenu} />
           </div>
         </div>
 
@@ -1201,7 +646,7 @@ export default function Navbar() {
 
       {/* Brand row only on wide desktops — mobile uses the hamburger */}
       <nav className="site-navbar relative z-[55] hidden w-full overflow-visible bg-brand xl:block">
-        <div className="mx-auto flex h-[50px] w-full max-w-[1600px] items-center justify-start px-3 sm:px-4 md:px-6 lg:px-8 xl:px-10">
+        <div className="mx-auto flex h-[42px] w-full max-w-[1600px] items-center justify-start px-3 sm:px-4 md:px-6 lg:px-8 xl:px-10">
           <div className="relative shrink-0 self-stretch">
             <button
               type="button"
@@ -1224,14 +669,14 @@ export default function Navbar() {
                   animate={{ opacity: 1, y: 0 }}
                   exit={{ opacity: 0, y: -6 }}
                   transition={{ duration: 0.14 }}
-                  className="absolute left-0 top-full z-[60] overflow-hidden rounded-b-2xl rounded-tr-2xl border border-black/[0.06] bg-white shadow-[0_22px_55px_rgba(15,23,42,0.16)]"
+                  className="absolute left-0 top-full z-[60] overflow-hidden rounded-b-2xl rounded-tr-2xl border border-[#d7dbe3] bg-white shadow-[0_22px_55px_rgba(15,23,42,0.16)]"
                 >
                   <AllAccessoriesMegaPanel onClose={closeMenu} />
                 </motion.div>
               ) : null}
             </AnimatePresence>
           </div>
-          <div className="ml-5 flex min-w-0 flex-1 items-center overflow-x-auto hide-dropdown-scrollbar sm:ml-6 md:ml-8">
+          <div className="ml-4 flex min-w-0 flex-1 items-center overflow-x-auto hide-dropdown-scrollbar sm:ml-5 md:ml-6">
             <div className="flex min-w-0 items-center gap-x-1">
               <Link href="/" className={navItemClass(location === "/" || location === "")} onClick={closeMenu}>
                 {t("nav_home")}
@@ -1329,14 +774,14 @@ export default function Navbar() {
             animate={{ opacity: 1, y: 0 }}
             exit={{ opacity: 0, y: -8 }}
             transition={{ duration: 0.16 }}
-            className="absolute left-0 right-0 top-full z-50 hidden overflow-hidden border-b border-black/[0.06] bg-white shadow-[0_16px_40px_rgba(15,23,42,0.12)] dark:border-white/10 dark:bg-[#12192A] xl:block"
+            className="pointer-events-none absolute left-0 right-0 top-full z-50 hidden xl:block"
           >
             <div
-              className="max-h-[calc(100dvh-var(--site-header-h,9rem))] overflow-y-auto overscroll-contain"
+              className="pointer-events-auto mx-auto w-max max-h-[min(78vh,calc(100dvh-var(--site-header-h,8rem)))] max-w-[calc(100vw-1.5rem)] overflow-y-auto overscroll-contain rounded-b-2xl border border-[#d7dbe3] bg-white shadow-[0_16px_40px_rgba(15,23,42,0.12)] dark:border-white/15 dark:bg-[#12192A]"
               onWheel={(e) => e.stopPropagation()}
             >
               {openDropdown === "others" ? (
-                <OthersMegaPanel onClose={closeMenu} liveByBrand={liveModelNames} />
+                <OthersMegaPanel onClose={closeMenu} categories={wooCategories} />
               ) : (
                 <BrandMegaPanel brand={activeBrand} onClose={closeMenu} />
               )}
@@ -1350,10 +795,7 @@ export default function Navbar() {
         onClose={() => setDrawerOpen(false)}
         cartCount={cartCount}
         wishlistCount={wishlistKeys.length}
-        theme={theme}
-        onToggleTheme={toggleTheme}
         brandGroups={brandGroups}
-        extraModels={liveModelNames}
       />
     </header>
   );

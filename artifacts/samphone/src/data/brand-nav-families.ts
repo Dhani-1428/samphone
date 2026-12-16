@@ -1,4 +1,3 @@
-import { sortModelLabels } from "@/lib/model-sort";
 import {
   APPLE_IPHONE_MODELS,
   APPLE_IPAD_MODELS,
@@ -34,6 +33,7 @@ import {
   XIAOMI_REDMI_NOTE_SERIES_MODELS,
   XIAOMI_REDMI_SERIES_MODELS,
 } from "@/data/nav-brand-models";
+import { sortPhoneModelLabels } from "@/lib/model-aliases";
 
 export type BrandNavModel = { id: string; label: string };
 export type BrandNavFamily = {
@@ -52,8 +52,15 @@ function slugify(label: string): string {
     .replace(/-{2,}/g, "-");
 }
 
-function modelsFrom(labels: string[]): BrandNavModel[] {
-  return sortModelLabels(labels).map((label) => ({ id: slugify(label), label }));
+function modelsFrom(labels: string[], stripPrefix?: RegExp, sortByNumber = false): BrandNavModel[] {
+  // Default false: nav-brand-models.ts is authored in samphone.pt menu serial.
+  const source = sortByNumber ? sortPhoneModelLabels(labels) : labels;
+  return source.map((label) => {
+    // Keep Galaxy J model codes capital (J710, not j710).
+    const fixed = label.replace(/(^|[^A-Za-z])j(?=\d)/g, "$1J");
+    const shown = stripPrefix ? fixed.replace(stripPrefix, "") : fixed;
+    return { id: slugify(fixed), label: shown };
+  });
 }
 
 const APPLE_FAMILIES: BrandNavFamily[] = [
@@ -82,15 +89,15 @@ const SAMSUNG_FAMILIES: BrandNavFamily[] = [
   { id: "s-series", label: "S series", test: (h) => /\b(galaxy|samsung)\s*s\d/.test(h), models: modelsFrom(SAMSUNG_S_SERIES_MODELS) },
   { id: "z-series", label: "Z series", test: (h) => /\bgalaxy\s*z|\bz\s*(fold|flip)/.test(h), models: modelsFrom(SAMSUNG_Z_SERIES_MODELS) },
   { id: "m-series", label: "M series", test: (h) => /\b(galaxy|samsung)\s*m\d/.test(h), models: modelsFrom(SAMSUNG_M_SERIES_MODELS) },
-  { id: "j-series", label: "J series", test: (h) => /\b(galaxy|samsung)\s*j\d/.test(h), models: modelsFrom(SAMSUNG_J_SERIES_MODELS) },
   { id: "note-series", label: "Note", test: (h) => /\b(galaxy\s*)?note\s*\d/.test(h), models: modelsFrom(SAMSUNG_NOTE_SERIES_MODELS) },
+  { id: "j-series", label: "J Series", test: (h) => /\b(galaxy|samsung)\s*j\d/.test(h), models: modelsFrom(SAMSUNG_J_SERIES_MODELS) },
 ];
 
 const XIAOMI_FAMILIES: BrandNavFamily[] = [
-  { id: "redmi-series", label: "Redmi", test: (h) => /\bredmi\b/.test(h) && !/\bnote\b/.test(h) && !/\bpad\b/.test(h) && !/\bpoco\b/.test(h), models: modelsFrom(XIAOMI_REDMI_SERIES_MODELS) },
-  { id: "poco-series", label: "Poco", test: (h) => /\bpoco\b/.test(h), models: modelsFrom(XIAOMI_POCO_SERIES_MODELS) },
-  { id: "redmi-note-series", label: "Redmi Note", test: (h) => /\bredmi\s*note\b/.test(h), models: modelsFrom(XIAOMI_REDMI_NOTE_SERIES_MODELS) },
-  { id: "mi-series", label: "Mi series", test: (h) => /\b(\bmi\s+\d|xiaomi\s+\d|xiaomi\s+mi)\b/.test(h) && !/\bredmi\b/.test(h) && !/\bpoco\b/.test(h), models: modelsFrom(XIAOMI_MI_SERIES_MODELS) },
+  { id: "redmi-series", label: "Redmi Series", test: (h) => /\bredmi\b/.test(h) && !/\bnote\b/.test(h) && !/\bpad\b/.test(h) && !/\bpoco\b/.test(h), models: modelsFrom(XIAOMI_REDMI_SERIES_MODELS, /^Xiaomi\s+/i) },
+  { id: "poco-series", label: "Poco Series", test: (h) => /\bpoco\b/.test(h), models: modelsFrom(XIAOMI_POCO_SERIES_MODELS) },
+  { id: "redmi-note-series", label: "Redmi Note Series", test: (h) => /\bredmi\s*note\b/.test(h), models: modelsFrom(XIAOMI_REDMI_NOTE_SERIES_MODELS, /^Xiaomi\s+/i) },
+  { id: "mi-series", label: "Mi Series", test: (h) => /\b(\bmi\s+\d|xiaomi\s+\d|xiaomi\s+mi)\b/.test(h) && !/\bredmi\b/.test(h) && !/\bpoco\b/.test(h), models: modelsFrom(XIAOMI_MI_SERIES_MODELS) },
 ];
 
 const HONOR_FAMILIES: BrandNavFamily[] = [
@@ -101,9 +108,9 @@ const HONOR_FAMILIES: BrandNavFamily[] = [
 ];
 
 const MOTOROLA_FAMILIES: BrandNavFamily[] = [
-  { id: "g-series", label: "G series", test: (h) => /\b(moto\s*)?g\s*\d|\bg\s*(play|power|plus|5g)\b/.test(h) && !/\bedge\b/.test(h), models: modelsFrom(MOTOROLA_G_SERIES_MODELS) },
-  { id: "edge-series", label: "Edge series", test: (h) => /\bedge\b/.test(h), models: modelsFrom(MOTOROLA_EDGE_SERIES_MODELS) },
-  { id: "e-series", label: "E series", test: (h) => /\b(moto\s*)?e\s*\d/.test(h) && !/\bedge\b/.test(h), models: modelsFrom(MOTOROLA_E_SERIES_MODELS) },
+  { id: "g-series", label: "G series", test: (h) => /\b(moto\s*)?g\s*\d|\bg\s*(play|power|plus|5g)\b/.test(h) && !/\bedge\b/.test(h), models: modelsFrom(MOTOROLA_G_SERIES_MODELS, undefined, false) },
+  { id: "edge-series", label: "Edge series", test: (h) => /\bedge\b/.test(h), models: modelsFrom(MOTOROLA_EDGE_SERIES_MODELS, undefined, false) },
+  { id: "e-series", label: "E series", test: (h) => /\b(moto\s*)?e\s*\d/.test(h) && !/\bedge\b/.test(h), models: modelsFrom(MOTOROLA_E_SERIES_MODELS, undefined, false) },
   { id: "one-series", label: "One series", test: (h) => /\b(moto\s*)?one\b/.test(h), models: modelsFrom(MOTOROLA_ONE_SERIES_MODELS) },
 ];
 
@@ -133,7 +140,7 @@ const HUAWEI_FAMILIES: BrandNavFamily[] = [
   { id: "p-series", label: "P series", test: (h) => /\bhuawei\s*p\d|\bp\d{2}\b/.test(h), models: modelsFrom(HUAWEI_P_SERIES_MODELS) },
   { id: "y-series", label: "Y series", test: (h) => /\bhuawei\s*y\d|\by\d{2}\b/.test(h), models: modelsFrom(HUAWEI_Y_SERIES_MODELS) },
   { id: "mate-series", label: "Mate", test: (h) => /\bmate\b/.test(h) && !/\bpad\b/.test(h), models: modelsFrom(HUAWEI_MATE_SERIES_MODELS) },
-  { id: "nova-series", label: "Nova", test: (h) => /\bnova\b/.test(h), models: modelsFrom(HUAWEI_NOVA_SERIES_MODELS) },
+  { id: "nova-series", label: "Nova", test: (h) => /\bnova\b/.test(h), models: modelsFrom(HUAWEI_NOVA_SERIES_MODELS, /^Huawei\s+/i) },
 ];
 
 const BY_SLUG: Record<string, BrandNavFamily[]> = {
@@ -152,9 +159,6 @@ const BY_SLUG: Record<string, BrandNavFamily[]> = {
 
 export function familiesForBrandSlug(slug: string): BrandNavFamily[] {
   const key = slug.toLowerCase().replace(/\s+/g, "").replace(/-parts$/, "");
-  if (key === "oppo-reno" || key === "opporeno") return OPPO_FAMILIES;
-  if (key === "one-plus") return ONEPLUS_FAMILIES;
-  if (key === "google-pixel" || key === "googlepixel") return BY_SLUG.google ?? [];
   return BY_SLUG[key] ?? [];
 }
 

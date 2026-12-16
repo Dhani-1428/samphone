@@ -58,15 +58,18 @@ export type NavSearchModel = {
 };
 
 function pack(brand: string, family: string, labels: string[]): NavSearchModel[] {
+  const stripXiaomi =
+    family === "redmi-series" || family === "redmi-note-series" ? /^Xiaomi\s+/i : null;
   return labels.map((label) => {
-    const slug = slugifyModelLabel(label);
+    const display = stripXiaomi ? label.replace(stripXiaomi, "") : label;
+    const slug = slugifyModelLabel(stripXiaomi ? label : display);
     const aliases = modelAliases(brand, label).filter((a) => compactModel(a).length >= 4);
     return {
       id: slug,
       brand,
       family,
       slug,
-      label,
+      label: display,
       href: `/model/${brand}/${family}/${slug}`,
       aliases,
     };
