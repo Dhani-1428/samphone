@@ -44,6 +44,11 @@ export function productBelongsToModel(p: WooProduct, modelLabel: string, brand =
     return false;
   }
   const hay = productHaystack(p);
+  // Hard guard: Note-series titles never belong on non-Note model pages (and vice versa),
+  // even if Woo categories or API stamps incorrectly associate them.
+  const hayNote = /\bnote\b/i.test(hay);
+  const modelNote = /\bnote\b/i.test(modelLabel || "");
+  if (hayNote !== modelNote) return false;
   if (hayMatchesModel(hay, brand, modelLabel)) return true;
   const names = modelSearchNames(brand, modelLabel);
   return names.some((n) => n !== modelLabel && hayMatchesModel(hay, brand, n));

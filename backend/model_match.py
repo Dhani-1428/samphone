@@ -262,6 +262,10 @@ def product_matches_model(
     title = product.get("title") or product.get("name") or ""
     if brand and title_conflicts_with_brand(title, brand):
         return False
+    # Note vs non-Note is never compatible — even when a product was wrongly
+    # placed in the Woo model category (or stamped with that model_wc_id).
+    if model_name and title_has_note_line(title) != model_has_note_line(model_name):
+        return False
     prod_brand = product.get("brand") or ""
     if brand and prod_brand and not brands_compatible(brand, prod_brand):
         family = _family_for(brand)
@@ -279,7 +283,7 @@ def product_matches_model(
     except (TypeError, ValueError):
         want_wc = None
 
-    # Exact WC model category match — authoritative.
+    # Exact WC model category match — authoritative after brand/Note guards above.
     if want_wc is not None and prod_wc_int == want_wc:
         return True
     # Tagged to a different model category → never show under this model.

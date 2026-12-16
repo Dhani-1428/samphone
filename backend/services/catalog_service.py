@@ -757,7 +757,14 @@ class CatalogService:
         Full model catalog: every product in the WC model category, plus
         title-matched accessories/parts, then filter + parts-first sort.
         """
-        from model_match import filter_by_model, is_bare_generation_alias, model_aliases, title_conflicts_with_brand
+        from model_match import (
+            filter_by_model,
+            is_bare_generation_alias,
+            model_aliases,
+            model_has_note_line,
+            title_conflicts_with_brand,
+            title_has_note_line,
+        )
 
         _, model_ids = self._load_models()
         rec = self._find_catalog_model(brand=brand, model=model, model_wc_id=model_wc_id)
@@ -790,6 +797,9 @@ class CatalogService:
             for doc in self._hydrate_docs(rows, model_ids):
                 title = str(doc.get("title") or doc.get("name") or "")
                 if match_brand and title_conflicts_with_brand(title, str(match_brand)):
+                    continue
+                # Drop Note-series covers that were miscategorised under iPhone/etc.
+                if model_name and title_has_note_line(title) != model_has_note_line(model_name):
                     continue
                 if model_wc_id is not None:
                     doc["model_wc_id"] = int(model_wc_id)

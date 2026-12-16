@@ -56,6 +56,32 @@ def test_note_17_pro_max_never_on_iphone_17_pro_max():
     )
 
 
+def test_note_jelly_rejected_even_when_stamped_with_iphone_model_wc_id():
+    """Miscategorised Woo term / collect stamp must not force Note covers onto iPhone."""
+    iphone_wc = 17001
+    for title in (
+        "Note 17 Pro Max Silicon Soft Jelly Red",
+        "NOTE 17 PRO MAX SILICON SOFT JELLY BLUE",
+        "Note 17 Pro Max Silicon Soft Jelly Black",
+    ):
+        assert not product_matches_model(
+            {"title": title, "model_wc_id": iphone_wc, "model": "iPhone 17 Pro Max"},
+            "Apple",
+            "iPhone 17 Pro Max",
+            iphone_wc,
+        )
+    assert product_matches_model(
+        {
+            "title": "iPhone 17 Pro Max Silicon Soft Jelly Black",
+            "model_wc_id": iphone_wc,
+            "brand": "Apple",
+        },
+        "Apple",
+        "iPhone 17 Pro Max",
+        iphone_wc,
+    )
+
+
 def test_note_model_rejects_non_note_sibling_via_bare_alias():
     assert not title_matches_model(
         "Xiaomi 17 Pro Max Back Cover Green",
