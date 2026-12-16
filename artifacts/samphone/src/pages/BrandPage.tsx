@@ -21,7 +21,12 @@ import {
 } from "@/lib/woo-product-filters";
 import type { WooProduct } from "@/lib/woocommerce";
 import { fetchCloudProductsForModel, fetchCloudAllProducts, peekModelCatalogMemory } from "@/lib/samphone-cloud";
-import { modelSearchNames, productBelongsToModel, splitModelCatalog } from "@/lib/model-catalog";
+import {
+  modelSearchNames,
+  productBelongsToModel,
+  productConflictsWithModelPage,
+  splitModelCatalog,
+} from "@/lib/model-catalog";
 import { compareModelSerial } from "@/lib/model-sort";
 import { fetchCloudAllModels } from "@/lib/samphone-cloud";
 import { assignNavFamily, canonicalMenuLabel, isCatalogDeviceModel, menuBrandsForModel, menuLabelKey } from "@/lib/nav-model-menu";
@@ -482,10 +487,12 @@ export default function BrandPage() {
     }
     let alive = true;
     const names = modelSearchNames(routeBrand, selectedModel.label);
-    const belongs = (p: WooProduct) => names.some((n) => productBelongsToModel(p, n, routeBrand));
+    // Server already matched the model — only drop clear Note/brand conflicts.
+    const acceptRemote = (p: WooProduct) =>
+      !productConflictsWithModelPage(p, selectedModel.label, routeBrand);
     const seed = peekModelCatalogMemory(routeBrand, selectedModel.id, names);
     if (seed.length > 0) {
-      setRemoteModel(seed.filter(belongs));
+      setRemoteModel(seed.filter(acceptRemote));
       setModelLoading(false);
     } else {
       setRemoteModel(null);
@@ -493,12 +500,12 @@ export default function BrandPage() {
     }
     void fetchCloudProductsForModel(names, routeBrand, selectedModel.id, (list) => {
       if (!alive) return;
-      setRemoteModel(list.filter(belongs));
+      setRemoteModel(list.filter(acceptRemote));
       setModelLoading(false);
     })
       .then((list) => {
         if (!alive) return;
-        setRemoteModel(list.filter(belongs));
+        setRemoteModel(list.filter(acceptRemote));
       })
       .catch(() => {
         if (alive) setRemoteModel([]);
@@ -548,11 +555,20 @@ export default function BrandPage() {
 
     if (selectedModel) {
       const names = modelSearchNames(routeBrand, selectedModel.label);
-      const byModel = list.filter(
-        (p) =>
-          names.some((n) => productBelongsToModel(p, n, routeBrand)) ||
-          productBelongsToModel(p, selectedModel.label, routeBrand),
+      const remoteIds = new Set(
+        (remoteModel ?? []).map((p) => String(p.cloudId || p.id)),
       );
+      const byModel = list.filter((p) => {
+        const key = String(p.cloudId || p.id);
+        // Keep API model hits (incl. WC-category LCDs) — do not re-drop via fuzzy title match.
+        if (remoteIds.has(key)) {
+          return !productConflictsWithModelPage(p, selectedModel.label, routeBrand);
+        }
+        return (
+          names.some((n) => productBelongsToModel(p, n, routeBrand)) ||
+          productBelongsToModel(p, selectedModel.label, routeBrand)
+        );
+      });
       list = byModel;
     } else if (activeFamily) {
       list = list.filter((p) => activeFamily.test(productSearchHaystack(p)));

@@ -43,15 +43,32 @@ export function productBelongsToModel(p: WooProduct, modelLabel: string, brand =
   if (brand && p.brand && !brandsCompatible(brand, p.brand) && titleConflictsWithBrand(`${p.name} ${p.brand}`, brand)) {
     return false;
   }
-  const hay = productHaystack(p);
-  // Hard guard: Note-series titles never belong on non-Note model pages (and vice versa),
-  // even if Woo categories or API stamps incorrectly associate them.
-  const hayNote = /\bnote\b/i.test(hay);
+  // Note guard on the product title only — never on categories/SKU/haystack
+  // (those false-drop Oppo Reno / Samsung LCDs when an unrelated field contains "note").
+  const title = String(p.name || "");
+  const titleNote = /\bnote\b/i.test(title);
   const modelNote = /\bnote\b/i.test(modelLabel || "");
-  if (hayNote !== modelNote) return false;
+  if (titleNote !== modelNote) return false;
+  const hay = productHaystack(p);
   if (hayMatchesModel(hay, brand, modelLabel)) return true;
   const names = modelSearchNames(brand, modelLabel);
   return names.some((n) => n !== modelLabel && hayMatchesModel(hay, brand, n));
+}
+
+/**
+ * Soft gate for products already returned by `/products?model=…`.
+ * The API has already applied model matching; only drop clear Note/brand conflicts.
+ */
+export function productConflictsWithModelPage(p: WooProduct, modelLabel: string, brand = ""): boolean {
+  const title = String(p.name || "");
+  const titleNote = /\bnote\b/i.test(title);
+  const modelNote = /\bnote\b/i.test(modelLabel || "");
+  if (titleNote !== modelNote) return true;
+  if (brand && titleConflictsWithBrand(title, brand)) return true;
+  if (brand && p.brand && !brandsCompatible(brand, p.brand) && titleConflictsWithBrand(`${title} ${p.brand}`, brand)) {
+    return true;
+  }
+  return false;
 }
 
 export type ModelTypeKind = "part" | "accessory";

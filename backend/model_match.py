@@ -205,6 +205,18 @@ def resolve_model_name(brand: Optional[str], model: Optional[str], model_wc_id: 
     return None
 
 
+def _compact_alnum(value: str) -> str:
+    return re.sub(r"[^a-z0-9]+", "", (value or "").lower())
+
+
+def _alias_in_title(alias: str, title_l: str, title_c: str) -> bool:
+    a_l = (alias or "").lower()
+    if a_l and a_l in title_l:
+        return True
+    a_c = _compact_alnum(alias)
+    return len(a_c) >= 5 and a_c in title_c
+
+
 def title_matches_model(title: str, model_name: str, brand: str) -> bool:
     if not title or not model_name:
         return False
@@ -215,11 +227,13 @@ def title_matches_model(title: str, model_name: str, brand: str) -> bool:
     if title_has_note_line(title) != model_has_note_line(model_name):
         return False
     t = title.lower()
-    matched = [alias for alias in model_aliases(model_name, brand) if alias.lower() in t]
+    t_compact = _compact_alnum(title)
+    matched = [alias for alias in model_aliases(model_name, brand) if _alias_in_title(alias, t, t_compact)]
     if not matched:
         return False
     best = max(matched, key=len)
     best_l = best.lower()
+    best_c = _compact_alnum(best)
     # Bare generation alone is not enough — require a brand-family token in the title
     # unless a longer branded alias also matched.
     non_bare = [a for a in matched if not is_bare_generation_alias(a)]
@@ -228,11 +242,12 @@ def title_matches_model(title: str, model_name: str, brand: str) -> bool:
             return False
     # Avoid "iPhone 17 Pro" matching "iPhone 17 Pro Max", or "S24" matching "S24 Ultra".
     want_l = model_name.strip().lower()
+    want_c = _compact_alnum(model_name)
     for other in _brand_model_names(brand):
         if other.strip().lower() == want_l:
             continue
         for alias in model_aliases(other, brand):
-            if len(alias) > len(best) and alias.lower() in t:
+            if len(alias) > len(best) and _alias_in_title(alias, t, t_compact):
                 return False
     # Seed list may omit siblings — still reject base when title has Pro/Ultra/etc.
     extender_re = re.compile(
@@ -240,6 +255,10 @@ def title_matches_model(title: str, model_name: str, brand: str) -> bool:
     )
     if extender_re.search(t):
         return False
+    for extra in _MODEL_EXTENDERS:
+        ext_c = _compact_alnum(extra)
+        if ext_c and best_c + ext_c in t_compact and not want_c.endswith(ext_c):
+            return False
     # Reject glued suffixes: "Redmi 13" must not match "Redmi 13C".
     idx = 0
     while True:
@@ -250,6 +269,11 @@ def title_matches_model(title: str, model_name: str, brand: str) -> bool:
         if end < len(t) and t[end].isalnum():
             return False
         idx = end
+    # Compact-only tails (title used "Reno10" not "Reno 10"): allow 5G/4G, reject "13c".
+    if best_l not in t and best_c and best_c in t_compact:
+        rest = t_compact.split(best_c, 1)[-1]
+        if rest and not rest.startswith(("5g", "4g", "lte")) and re.match(r"^[a-z]{1,3}\d*$", rest):
+            return False
     return True
 
 

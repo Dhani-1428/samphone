@@ -29,6 +29,7 @@ import {
   displayBrandName,
   modelSearchNames,
   productBelongsToModel,
+  productConflictsWithModelPage,
   splitModelCatalog,
   typesWithCounts,
 } from "@/lib/model-catalog";
@@ -203,11 +204,12 @@ export default function ModelCatalogPage() {
     }
     let alive = true;
     const names = modelSearchNames(brand, model);
-    const belongs = (p: WooProduct) =>
-      names.some((n) => productBelongsToModel(p, n, brand)) || productBelongsToModel(p, parseModelName(model), brand);
+    const label = parseModelName(model);
+    // API model lists are already matched server-side — only drop clear Note/brand conflicts.
+    const acceptRemote = (p: WooProduct) => !productConflictsWithModelPage(p, label, brand);
     const seed = peekModelCatalogMemory(brand, model, names);
     if (seed.length > 0) {
-      setRemote(seed.filter(belongs));
+      setRemote(seed.filter(acceptRemote));
       setModelFetching(false);
     } else {
       setRemote(null);
@@ -215,12 +217,12 @@ export default function ModelCatalogPage() {
     }
     void fetchCloudProductsForModel(names, brand, model, (list) => {
       if (!alive) return;
-      setRemote(list.filter(belongs));
+      setRemote(list.filter(acceptRemote));
       setModelFetching(false);
     })
       .then((list) => {
         if (!alive) return;
-        setRemote(list.filter(belongs));
+        setRemote(list.filter(acceptRemote));
       })
       .catch(() => {
         if (alive) setRemote([]);
@@ -242,10 +244,12 @@ export default function ModelCatalogPage() {
         const label = parseModelName(model);
         const belongs = (p: WooProduct) =>
           names.some((n) => productBelongsToModel(p, n, brand)) || productBelongsToModel(p, label, brand);
+        const acceptRemote = (p: WooProduct) => !productConflictsWithModelPage(p, label, brand);
         const remoteList = remote ?? [];
         const seen = new Set<string>();
         const out: WooProduct[] = [];
-        for (const p of [...remoteList.filter(belongs), ...products.filter(belongs)]) {
+        // Prefer API model results (soft gate); local catalog still uses strict belongs.
+        for (const p of [...remoteList.filter(acceptRemote), ...products.filter(belongs)]) {
           const key = String(p.cloudId || p.id);
           if (seen.has(key)) continue;
           seen.add(key);
