@@ -19,4 +19,13 @@ describe("model aliases for non-Apple titles", () => {
     assert.ok(hayMatchesModel("Xiaomi 17 Pro Max Back Cover Green", "xiaomi", "Xiaomi 17 Pro Max"));
     assert.ok(!hayMatchesModel("iPhone 17 Pro Max Back Cover Black", "xiaomi", "Xiaomi 17 Pro Max"));
   });
+
+  it("keeps NOTE 17 PRO MAX covers off iPhone 17 Pro Max pages", () => {
+    assert.ok(!hayMatchesModel("NOTE 17 PRO MAX Soft Cover Black", "iphone", "iPhone 17 Pro Max"));
+    assert.ok(!hayMatchesModel("Note 17 Pro Max Back Cover", "apple", "iPhone 17 Pro Max"));
+    assert.ok(!hayMatchesModel("Redmi Note 17 Pro Max Cover Green", "iphone", "iPhone 17 Pro Max"));
+    assert.ok(hayMatchesModel("iPhone 17 Pro Max Back Cover Black", "iphone", "iPhone 17 Pro Max"));
+    assert.ok(!hayMatchesModel("iPhone 17 Pro Soft Cover", "iphone", "iPhone 17 Pro Max"));
+    assert.ok(!hayMatchesModel("Samsung Galaxy S24 Ultra Cover", "iphone", "iPhone 17 Pro Max"));
+  });
 });

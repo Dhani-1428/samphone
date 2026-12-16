@@ -77,6 +77,26 @@ def is_bare_generation_alias(alias: str) -> bool:
     return bool(_BARE_GENERATION_RE.match((alias or "").strip()))
 
 
+_NOTE_LINE_RE = re.compile(r"\bnote\b", re.I)
+
+
+def title_has_note_line(title: str) -> bool:
+    """True when the title names a Note-series device (Redmi Note, Galaxy Note, …)."""
+    return bool(_NOTE_LINE_RE.search(title or ""))
+
+
+def model_has_note_line(model_name: str) -> bool:
+    return bool(_NOTE_LINE_RE.search(model_name or ""))
+
+
+def _title_has_family_token(title: str, brand: str) -> bool:
+    family = _family_for(brand)
+    if not family:
+        return True
+    padded = f" {(title or '').lower()} "
+    return any(f" {w} " in padded for w in family)
+
+
 _MODEL_EXTENDERS = (
     "pro max",
     "pro plus",
@@ -190,12 +210,22 @@ def title_matches_model(title: str, model_name: str, brand: str) -> bool:
         return False
     if brand and title_conflicts_with_brand(title, brand):
         return False
+    # Note-series titles must only match Note models (and vice versa).
+    # Bare aliases like "17 Pro Max" otherwise pull NOTE covers onto iPhone pages.
+    if title_has_note_line(title) != model_has_note_line(model_name):
+        return False
     t = title.lower()
     matched = [alias for alias in model_aliases(model_name, brand) if alias.lower() in t]
     if not matched:
         return False
     best = max(matched, key=len)
     best_l = best.lower()
+    # Bare generation alone is not enough — require a brand-family token in the title
+    # unless a longer branded alias also matched.
+    non_bare = [a for a in matched if not is_bare_generation_alias(a)]
+    if not non_bare and is_bare_generation_alias(best) and brand:
+        if not _title_has_family_token(title, brand):
+            return False
     # Avoid "iPhone 17 Pro" matching "iPhone 17 Pro Max", or "S24" matching "S24 Ultra".
     want_l = model_name.strip().lower()
     for other in _brand_model_names(brand):

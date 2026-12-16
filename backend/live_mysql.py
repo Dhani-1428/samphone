@@ -306,6 +306,41 @@ def push_via_woocommerce_rest(
         return {"ok": False, "error": str(exc), "wc_id": int(wc_id)}
 
 
+def push_product_content_to_site(
+    wc_id: int,
+    *,
+    name: str | None = None,
+    description: str | None = None,
+    short_description: str | None = None,
+) -> dict[str, Any]:
+    """Mirror title/description edits onto live WooCommerce so sync does not overwrite the clone."""
+    store, key, secret = _wc_rest_config()
+    if not (store and key and secret):
+        return {"ok": False, "skipped": True, "reason": "WooCommerce REST keys not configured"}
+
+    import requests
+
+    payload: dict[str, Any] = {}
+    if name is not None:
+        payload["name"] = str(name).strip()
+    if description is not None:
+        payload["description"] = str(description)
+    if short_description is not None:
+        payload["short_description"] = str(short_description)
+    if not payload:
+        return {"ok": False, "skipped": True, "reason": "no content fields"}
+
+    url = f"{store}/wp-json/wc/v3/products/{int(wc_id)}"
+    params = {"consumer_key": key, "consumer_secret": secret}
+    try:
+        r = requests.put(url, params=params, json=payload, timeout=45)
+        if r.status_code >= 400:
+            return {"ok": False, "error": f"HTTP {r.status_code}: {r.text[:300]}", "wc_id": int(wc_id)}
+        return {"ok": True, "via": "woocommerce_rest", "wc_id": int(wc_id)}
+    except Exception as exc:
+        return {"ok": False, "error": str(exc), "wc_id": int(wc_id)}
+
+
 def push_stock_to_site(wc_id: int, stock_quantity: int) -> dict[str, Any]:
     """Mirror managed stock onto live WooCommerce (samphone.pt) via REST."""
     store, key, secret = _wc_rest_config()

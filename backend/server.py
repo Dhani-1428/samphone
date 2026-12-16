@@ -443,6 +443,14 @@ class StripeLineItem(BaseModel):
     quantity: int = Field(ge=1, le=999)
 
 
+class QrShopPaymentCreate(BaseModel):
+    """Customer-entered EUR amount for the permanent shop QR (/pay). Not an order."""
+    amount: Any = None
+    customer_name: str = Field(default="", max_length=120)
+    customer_email: str = Field(default="", max_length=255)
+    payment_reference: str = Field(default="", max_length=120)
+
+
 class StripePaymentIntentCreate(BaseModel):
     """Amount is computed server-side from items + authenticated user pricing."""
     items: List[StripeLineItem] = Field(min_length=1)
@@ -3094,6 +3102,10 @@ def _clear_home_rails_cache() -> None:
     Also drop new-arrivals cache so admin flags show up quickly. The disk
     snapshot is removed too. Otherwise the next guest request seeds the old
     B2B/public price and keeps showing it until a later refresh.
+
+    Redis catalog:gen is bumped so every website API worker drops shared
+    list/detail keys. Anonymous search pages are scanned out separately
+    because they do not use the generation prefix.
     """
     _new_arrivals_cache.clear()
     _home_rails_cache.clear()
@@ -3112,6 +3124,12 @@ def _clear_home_rails_cache() -> None:
         redis_cache.bump_catalog_generation_sync()
     except Exception:
         logger.warning("Redis catalog invalidation failed", exc_info=True)
+    try:
+        from search_cache import invalidate_public_search
+
+        invalidate_public_search()
+    except Exception:
+        logger.warning("Search cache invalidation failed", exc_info=True)
 
 
 def _home_rails_cache_bucket(viewer: Optional[dict]) -> str:
@@ -3728,6 +3746,7 @@ async def admin_create_product(body: AdminProductCreate, _admin=Depends(get_curr
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     except Exception as exc:
         raise HTTPException(status_code=502, detail=str(exc)) from exc
+    _clear_home_rails_cache()
     return created
 
 
@@ -3744,6 +3763,7 @@ async def admin_delete_product(product_id: str, _admin=Depends(get_current_admin
         raise HTTPException(status_code=502, detail=str(exc)) from exc
     if not ok:
         raise HTTPException(status_code=404, detail="Product not found")
+    _clear_home_rails_cache()
     return {"ok": True}
 
 
@@ -3812,6 +3832,7 @@ async def admin_upload_product_image(
         await asyncio.to_thread(woo.update_product_admin, product_id, image_url=image_url)
     except RuntimeError as exc:
         raise HTTPException(status_code=502, detail=str(exc)[:300]) from exc
+    _clear_home_rails_cache()
     updated = await asyncio.to_thread(woo.get_admin_product, product_id)
     return {
         "ok": True,
@@ -4867,7 +4888,180 @@ async def stripe_config():
         "checkout_available": True,
         "checkout_path": "/api/payments/stripe/checkout-session",
         "payment_methods": ["card", "mb_way", "multibanco"],
+        "qr_pay_path": "/api/payments/qr/intent",
+        "qr_pay_min_cents": __import__("qr_shop_payments").min_amount_cents(),
+        "qr_pay_max_cents": __import__("qr_shop_payments").max_amount_cents(),
     }
+
+
+# ---------------- QR shop payments (/pay) ----------------
+@api_router.post("/payments/qr/intent")
+async def qr_shop_create_intent(body: QrShopPaymentCreate, request: Request):
+    """
+    Public endpoint: customer enters EUR amount on https://samphone.eu/pay.
+    Creates a PaymentIntent with purpose=qr_shop_payment. Not a product order.
+    """
+    import stripe_service
+    import qr_shop_payments as qr_pay
+
+    rate_limit(request, "qr_shop_intent", limit=20, window_sec=60)
+    if not stripe_service.stripe_enabled():
+        raise HTTPException(status_code=503, detail="Stripe is not configured")
+    try:
+        amount_cents = qr_pay.parse_amount_to_cents(body.amount)
+        fields = qr_pay.sanitize_customer_fields(
+            name=body.customer_name,
+            email=body.customer_email,
+            reference=body.payment_reference,
+        )
+    except qr_pay.QrAmountError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    payment_id = str(uuid.uuid4())
+    status_token = qr_pay.new_status_token()
+    try:
+        created = await asyncio.to_thread(
+            qr_pay.create_qr_payment_intent,
+            amount_cents=amount_cents,
+            customer_name=fields["customer_name"],
+            customer_email=fields["customer_email"],
+            payment_reference=fields["payment_reference"],
+            payment_id=payment_id,
+        )
+    except qr_pay.QrAmountError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except Exception as exc:
+        raise safe_http_error(502, "Payment setup failed", exc, log_msg="qr shop intent") from exc
+
+    # Persist after Stripe create. Amount stored is the Stripe intent amount (server truth).
+    db = get_app_db()
+    try:
+        row = await asyncio.to_thread(
+            db.insert_qr_shop_payment,
+            {
+                "id": payment_id,
+                "stripe_payment_intent_id": created["payment_intent_id"],
+                "amount_cents": int(created["amount_cents"]),
+                "currency": created.get("currency") or "eur",
+                "status": created.get("status") or "requires_payment_method",
+                "customer_name": fields["customer_name"],
+                "customer_email": fields["customer_email"],
+                "payment_reference": fields["payment_reference"],
+                "status_token": status_token,
+                "purpose": qr_pay.PURPOSE,
+            },
+        )
+    except Exception as exc:
+        # Best-effort cancel so an orphaned PI is not left open for abuse.
+        try:
+            import stripe as _stripe
+
+            if _stripe.api_key and created.get("payment_intent_id"):
+                await asyncio.to_thread(
+                    _stripe.PaymentIntent.cancel, created["payment_intent_id"]
+                )
+        except Exception:
+            logging.getLogger(__name__).warning("QR PI cancel after DB insert failure failed")
+        raise safe_http_error(502, "Payment setup failed", exc, log_msg="qr shop persist") from exc
+
+    return {
+        "payment_id": row["id"],
+        "status_token": status_token,
+        "client_secret": created["client_secret"],
+        "amount_cents": int(row["amount_cents"]),
+        "amount_eur": round(int(row["amount_cents"]) / 100, 2),
+        "currency": row.get("currency") or "eur",
+        "status": qr_pay.public_status(str(row.get("status") or "")),
+        "publishable_key": stripe_service.get_publishable_key(),
+        "purpose": qr_pay.PURPOSE,
+        # Do not claim specific methods — Stripe Payment Element shows eligible ones.
+        "payment_method_types": created.get("payment_method_types") or [],
+    }
+
+
+@api_router.get("/payments/qr/{payment_id}")
+async def qr_shop_payment_status(payment_id: str, request: Request, token: str = ""):
+    """
+    Public status lookup. Requires the opaque status_token issued at create time.
+    Never trusts URL flags alone for success — client must poll this after confirm.
+    """
+    import qr_shop_payments as qr_pay
+    import stripe_service
+
+    rate_limit(request, "qr_shop_status", limit=60, window_sec=60)
+    db = get_app_db()
+    row = await asyncio.to_thread(
+        db.get_qr_shop_payment_for_status, payment_id, (token or "").strip()
+    )
+    if not row:
+        raise HTTPException(status_code=404, detail="Payment not found")
+
+    # Optionally refresh from Stripe for async methods (Multibanco / Klarna / etc.).
+    status = str(row.get("status") or "")
+    pi_id = str(row.get("stripe_payment_intent_id") or "")
+    if (
+        stripe_service.stripe_enabled()
+        and pi_id.startswith("pi_")
+        and status not in {"succeeded", "canceled", "cancelled", "refunded"}
+    ):
+        try:
+            import stripe as _stripe
+
+            intent = await asyncio.to_thread(_stripe.PaymentIntent.retrieve, pi_id)
+            live = str(getattr(intent, "status", "") or "")
+            live_amount = int(getattr(intent, "amount", 0) or 0)
+            # Never accept a browser-supplied amount; reject mismatched PI amounts.
+            if live_amount and live_amount != int(row.get("amount_cents") or 0):
+                logging.getLogger(__name__).error(
+                    "QR PI amount mismatch payment=%s stored=%s live=%s",
+                    payment_id[:8],
+                    row.get("amount_cents"),
+                    live_amount,
+                )
+            elif live and live != status:
+                updated = await asyncio.to_thread(
+                    db.update_qr_shop_payment_status, payment_id, live
+                )
+                if updated:
+                    row = updated
+        except Exception as exc:
+            logging.getLogger(__name__).warning("QR status Stripe refresh failed: %s", exc)
+
+    view = qr_pay.public_payment_view(row)
+    # Never expose status_token or raw Stripe errors here.
+    return view
+
+
+@api_router.get("/admin/qr-payments")
+async def admin_list_qr_payments(
+    limit: int = 100,
+    offset: int = 0,
+    _admin=Depends(get_current_admin),
+):
+    """Admin-only QR shop payment history. Isolated from product orders."""
+    db = get_app_db()
+    rows = await asyncio.to_thread(
+        db.list_qr_shop_payments, limit=limit, offset=offset
+    )
+    items = []
+    for row in rows:
+        items.append(
+            {
+                "id": row.get("id"),
+                "payment_reference": row.get("payment_reference") or "",
+                "customer_name": row.get("customer_name") or "",
+                "customer_email": row.get("customer_email") or "",
+                "amount_cents": int(row.get("amount_cents") or 0),
+                "amount_eur": round(int(row.get("amount_cents") or 0) / 100, 2),
+                "currency": row.get("currency") or "eur",
+                "status": row.get("status") or "",
+                "stripe_payment_intent_id": row.get("stripe_payment_intent_id") or "",
+                "created_at": row.get("created_at"),
+                "updated_at": row.get("updated_at"),
+                "purpose": row.get("purpose") or "qr_shop_payment",
+            }
+        )
+    return {"items": items, "count": len(items)}
 
 
 async def _fetch_product_for_pricing(product_id: str):
@@ -5134,16 +5328,22 @@ async def stripe_webhook(request: Request):
     except RuntimeError as exc:
         raise HTTPException(status_code=503, detail=str(exc)) from exc
 
-    event_id = str(getattr(event, "id", "") or "")
-    if isinstance(event, dict):
-        event_id = str(event.get("id") or event_id)
-    if event_id and not mark_webhook_once("stripe", event_id):
-        return {"ok": True, "duplicate": True}
-
+    # Phase 2: durable replay protection lives in processed_webhook_events
+    # (UNIQUE event_key). Redis mark_webhook_once is optional soft cache only —
+    # never the sole guard, and never used to skip before DB claim (a Redis hit
+    # before a failed apply would drop retries).
     try:
         result = await asyncio.to_thread(stripe_service.handle_webhook_event, event)
     except Exception as exc:
         raise safe_http_error(500, "Webhook handling failed", exc, log_msg="stripe webhook") from exc
+    event_id = str(getattr(event, "id", "") or "")
+    if isinstance(event, dict):
+        event_id = str(event.get("id") or event_id)
+    if event_id and result.get("ok") and not result.get("audit_failed"):
+        try:
+            mark_webhook_once("stripe", event_id)
+        except Exception:
+            pass
     return {"ok": True, **result}
 
 
@@ -5502,6 +5702,9 @@ async def create_order(
                 else None
             ),
             "status": "order_placed",
+            "payment_state": "paid",
+            "amount_total_cents": int(round(float(server_subtotal) * 100)),
+            "amount_refunded_cents": 0,
             "language": normalize_language(current.get("language")),
             "source": order_channel,
             "created_at": datetime.now(timezone.utc).isoformat(),

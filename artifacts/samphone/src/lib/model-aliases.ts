@@ -226,6 +226,32 @@ export function modelSearchNames(brand: string, modelSlug: string): string[] {
   return [...names].filter((n) => n.length >= 3);
 }
 
+const BARE_GENERATION_RE =
+  /^\d{1,2}(?:\s+(?:pro(?:\s+max)?|plus|ultra|max|mini|air|lite|fe))*$/i;
+
+export function isBareGenerationAlias(alias: string): boolean {
+  return BARE_GENERATION_RE.test((alias || "").trim());
+}
+
+function titleHasNoteLine(hayRaw: string): boolean {
+  return /\bnote\b/i.test(spacedModel(hayRaw));
+}
+
+function modelHasNoteLine(modelName: string): boolean {
+  return /\bnote\b/i.test(spacedModel(modelName));
+}
+
+function titleHasFamilyToken(hayRaw: string, brand: string): boolean {
+  const family = brandFamilyTokens(brand);
+  if (!family.size) return true;
+  const hay = spacedModel(hayRaw);
+  const padded = ` ${hay} `;
+  for (const w of family) {
+    if (padded.includes(` ${w} `) || hay.startsWith(`${w} `) || hay.endsWith(` ${w}`)) return true;
+  }
+  return false;
+}
+
 function hasExtenderBeyond(hay: string, matched: string, model: string): boolean {
   const h = spacedModel(hay);
   const best = spacedModel(matched);
@@ -252,22 +278,29 @@ function missingRequiredExtender(hayRaw: string, modelName: string): boolean {
 /** True when a product title/fields belong to this model (short Galaxy/Redmi titles included). */
 export function hayMatchesModel(hayRaw: string, brand: string, modelName: string): boolean {
   if (brand && titleConflictsWithBrand(hayRaw, brand)) return false;
+  // Note-series titles must only match Note models (bare "17 Pro Max" must not bridge them).
+  if (titleHasNoteLine(hayRaw) !== modelHasNoteLine(modelName)) return false;
   if (missingRequiredExtender(hayRaw, modelName)) return false;
   const hay = spacedModel(hayRaw);
   const hc = compactModel(hayRaw);
   if (!hay) return false;
   const aliases = modelAliases(brand, modelName).sort((a, b) => compactModel(b).length - compactModel(a).length);
+  const matched: string[] = [];
   let best: string | null = null;
   for (const alias of aliases) {
     const a = spacedModel(alias);
     const ac = compactModel(alias);
     if (ac.length < 4 && !/^[a-z]{1,3}\d{3}/i.test(ac)) continue;
     if (hay.includes(a) || (ac.length >= 5 && hc.includes(ac))) {
-      best = alias;
-      break;
+      matched.push(alias);
+      if (!best) best = alias;
     }
   }
   if (!best) return false;
+  const nonBare = matched.filter((a) => !isBareGenerationAlias(a));
+  if (!nonBare.length && isBareGenerationAlias(best) && brand && !titleHasFamilyToken(hayRaw, brand)) {
+    return false;
+  }
   if (hasExtenderBeyond(hayRaw, best, modelName)) return false;
   const bestL = spacedModel(best);
   let idx = hay.indexOf(bestL);

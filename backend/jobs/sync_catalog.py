@@ -495,6 +495,44 @@ def sync_orders(*, batch_size: int = 2000) -> dict[str, Any]:
     }
 
 
+def _invalidate_website_caches_after_sync(changed: dict[str, Any], prices: dict[str, Any]) -> dict[str, Any]:
+    """After clone commits, bump shared Redis so every website API worker sees fresh rows."""
+    posts_changed = int(changed.get("changed_posts") or changed.get("changed") or changed.get("posts") or 0)
+    # Only count actual meta writes — product cursor advances even when values are unchanged.
+    prices_changed = int(prices.get("meta_rows") or prices.get("updated") or prices.get("changed") or 0)
+    if posts_changed <= 0 and prices_changed <= 0 and not changed.get("ok"):
+        return {"bumped": False, "reason": "no_successful_sync"}
+    if posts_changed <= 0 and prices_changed <= 0:
+        return {"bumped": False, "reason": "no_rows"}
+    out: dict[str, Any] = {"bumped": False, "posts_changed": posts_changed, "prices_changed": prices_changed}
+    try:
+        from redis_cache import bump_catalog_generation_sync
+
+        gen = bump_catalog_generation_sync()
+        out["catalog_gen"] = gen
+        out["bumped"] = True
+    except Exception as exc:
+        logger.warning("Post-sync catalog Redis bump failed: %s", exc)
+        out["catalog_error"] = str(exc)
+    try:
+        from search_cache import invalidate_public_search
+
+        out["search_deleted"] = invalidate_public_search()
+    except Exception as exc:
+        logger.warning("Post-sync search cache invalidate failed: %s", exc)
+        out["search_error"] = str(exc)
+    try:
+        from woocommerce_client import get_woo_db
+
+        woo = get_woo_db()
+        if hasattr(woo, "clear_list_cache"):
+            woo.clear_list_cache()
+            out["list_cache_cleared"] = True
+    except Exception as exc:
+        logger.debug("Post-sync in-process list cache clear skipped: %s", exc)
+    return out
+
+
 def sync_catalog_tick(
     *,
     since_minutes: int = 180,
@@ -519,12 +557,14 @@ def sync_catalog_tick(
             public = {"ok": False, "error": str(exc)}
     if sync_orders_too:
         orders = sync_orders()
+    invalidation = _invalidate_website_caches_after_sync(changed, prices)
     return {
         "ok": bool(changed.get("ok") and prices.get("ok")),
         "changed": changed,
         "prices": prices,
         "public_prices": public,
         "orders": orders,
+        "cache_invalidation": invalidation,
     }
 
 

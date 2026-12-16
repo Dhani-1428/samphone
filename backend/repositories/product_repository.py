@@ -27,6 +27,7 @@ META_KEYS = (
     "wholesale_customer_have_wholesale_price",
     "_samphone_top",
     "_samphone_sub",
+    "_samphone_new_arrival",
 )
 
 
@@ -447,6 +448,54 @@ class ProductRepository:
             with conn.cursor() as cur:
                 self._set_postmeta(cur, int(product_id), META_TOP, top)
                 self._set_postmeta(cur, int(product_id), META_SUB, sub)
+            conn.commit()
+
+    def update_product_content(
+        self,
+        product_id: int,
+        *,
+        title: str | None = None,
+        description: str | None = None,
+        short_description: str | None = None,
+    ) -> None:
+        """Write title / HTML description / excerpt onto the catalog clone posts row."""
+        sets: list[str] = []
+        params: list[Any] = []
+        if title is not None:
+            sets.append("post_title=%s")
+            params.append(str(title).strip())
+        if description is not None:
+            sets.append("post_content=%s")
+            params.append(str(description))
+        if short_description is not None:
+            sets.append("post_excerpt=%s")
+            params.append(str(short_description))
+        if not sets:
+            return
+        sets.append("post_modified=%s")
+        sets.append("post_modified_gmt=%s")
+        from datetime import datetime, timezone
+
+        now = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S")
+        params.extend([now, now, int(product_id)])
+        posts = self._t("posts")
+        with self.db.connect() as conn:
+            with conn.cursor() as cur:
+                cur.execute(
+                    f"UPDATE `{posts}` SET {', '.join(sets)} WHERE ID=%s AND post_type='product'",
+                    params,
+                )
+            conn.commit()
+
+    def set_new_arrival_flag(self, product_id: int, enabled: bool) -> None:
+        with self.db.connect() as conn:
+            with conn.cursor() as cur:
+                self._set_postmeta(
+                    cur,
+                    int(product_id),
+                    "_samphone_new_arrival",
+                    "1" if enabled else "0",
+                )
             conn.commit()
 
     def update_wc_prices(
@@ -903,6 +952,7 @@ class ProductRepository:
                     pass
         return total, rows
 
+
     def weighted_search_page(
         self,
         *,
@@ -916,295 +966,25 @@ class ProductRepository:
         include_description: bool = False,
         fuzzy: bool = True,
     ) -> tuple[int, list[dict]]:
+        """Title and SKU search. Does not scan post content or taxonomy per word.
+
+        Description matches are no longer included. See
+        SAMPHONE_PERFORMANCE_PHASE1_IMPLEMENTATION.md.
         """
-        Amazon / Flipkart style weighted search.
+        from fast_product_search import run_title_sku_search
 
-        Match via LIKE (never '=') across:
-          name(100), SKU(90), category(80), brand(70), tags(60),
-          short+long description(50), attributes(40).
-
-        Include product if ANY keyword hits ANY field. Sort by relevance DESC.
-        Synonyms expand the query; fuzzy broadening runs when hits are scarce.
-        """
-        from weighted_search import (
-            AMBIGUOUS_TOKENS,
-            WEIGHT_ATTRIBUTES,
-            WEIGHT_BRAND,
-            WEIGHT_CATEGORY,
-            WEIGHT_DESCRIPTION,
-            WEIGHT_MULTI_TOKEN_BONUS,
-            WEIGHT_NAME,
-            WEIGHT_PHRASE_BONUS,
-            WEIGHT_SKU,
-            WEIGHT_TAGS,
-            build_search_terms,
-            fuzzy_variants,
-            like_pattern,
-            mysql_generation_regexp,
+        return run_title_sku_search(
+            self,
+            q=q,
+            extra_keywords=extra_keywords,
+            min_price=min_price,
+            max_price=max_price,
+            in_stock=in_stock,
+            limit=limit,
+            offset=offset,
+            include_description=include_description,
+            fuzzy=fuzzy,
         )
-
-        terms = build_search_terms(q, extra_keywords=extra_keywords)
-        expanded = terms["expanded"]
-        tokens = terms["tokens"]
-        phrase = terms["phrase"]
-        score_keywords = terms.get("score_keywords") or list(tokens or [])
-        required_tokens = list(terms.get("required_tokens") or [])
-        if not expanded and not phrase:
-            return self.search_page(
-                q=None,
-                min_price=min_price,
-                max_price=max_price,
-                in_stock=in_stock,
-                sort="date_desc",
-                limit=limit,
-                offset=offset,
-                include_description=include_description,
-            )
-
-        posts = self._t("posts")
-        postmeta = self._t("postmeta")
-        tr = self._t("term_relationships")
-        tt = self._t("term_taxonomy")
-        terms_t = self._t("terms")
-
-        # Precompute taxonomy SQL fragments (avoid backslashes inside f-string expressions)
-        tax_cat = "taxonomy = 'product_cat'"
-        tax_tag = "taxonomy = 'product_tag'"
-        tax_attr = "taxonomy LIKE 'pa\\_%%'"
-        tax_brand = (
-            "taxonomy LIKE 'pa\\_%%brand%%' OR taxonomy = 'product_brand' OR taxonomy = 'pa_brand'"
-        )
-
-        def _price_stock_clauses() -> tuple[str, list[Any]]:
-            clauses: list[str] = []
-            params: list[Any] = []
-            if min_price is not None:
-                clauses.append("AND CAST(pm_price.meta_value AS DECIMAL(12,2)) >= %s")
-                params.append(min_price)
-            if max_price is not None:
-                clauses.append("AND CAST(pm_price.meta_value AS DECIMAL(12,2)) <= %s")
-                params.append(max_price)
-            if in_stock is True:
-                clauses.append(
-                    f"""
-                    AND EXISTS (
-                      SELECT 1 FROM `{postmeta}` st
-                      WHERE st.post_id=p.ID AND st.meta_key='_stock_status' AND st.meta_value='instock'
-                    )
-                    """
-                )
-            elif in_stock is False:
-                clauses.append(
-                    f"""
-                    AND EXISTS (
-                      SELECT 1 FROM `{postmeta}` st
-                      WHERE st.post_id=p.ID AND st.meta_key='_stock_status' AND st.meta_value='outofstock'
-                    )
-                    """
-                )
-            return "\n".join(clauses), params
-
-        def _exists_taxonomy(alias: str, tax_cond: str) -> str:
-            # Rewrite bare "taxonomy" references to aliased column
-            cond = tax_cond.replace("taxonomy", f"tt{alias}.taxonomy")
-            return f"""
-            EXISTS (
-              SELECT 1
-              FROM `{tr}` tr{alias}
-              INNER JOIN `{tt}` tt{alias}
-                ON tt{alias}.term_taxonomy_id = tr{alias}.term_taxonomy_id
-              INNER JOIN `{terms_t}` t{alias}
-                ON t{alias}.term_id = tt{alias}.term_id
-              WHERE tr{alias}.object_id = p.ID
-                AND ({cond})
-                AND t{alias}.name LIKE %s
-            )
-            """
-
-        def _field_match_ors(patterns: list[str]) -> tuple[str, list[Any]]:
-            parts: list[str] = []
-            params: list[Any] = []
-            for i, pat in enumerate(patterns):
-                a = str(i)
-                cat_ex = _exists_taxonomy(a + "c", tax_cat)
-                tag_ex = _exists_taxonomy(a + "g", tax_tag)
-                attr_ex = _exists_taxonomy(a + "a", tax_attr)
-                brand_ex = _exists_taxonomy(a + "b", tax_brand)
-                parts.append(
-                    "("
-                    "p.post_title LIKE %s"
-                    " OR IFNULL(pm_sku.meta_value,'') LIKE %s"
-                    " OR IFNULL(p.post_excerpt,'') LIKE %s"
-                    " OR LEFT(IFNULL(p.post_content,''), 6000) LIKE %s"
-                    f" OR {cat_ex}"
-                    f" OR {tag_ex}"
-                    f" OR {attr_ex}"
-                    f" OR {brand_ex}"
-                    ")"
-                )
-                params.extend([pat, pat, pat, pat, pat, pat, pat, pat])
-            return "(" + " OR ".join(parts) + ")", params
-
-        def _score_expr(keyword_pats: list[str], phrase_pat: Optional[str]) -> tuple[str, list[Any]]:
-            chunks: list[str] = []
-            params: list[Any] = []
-            if phrase_pat:
-                chunks.append(
-                    f"(CASE WHEN LOWER(p.post_title) LIKE %s THEN {WEIGHT_PHRASE_BONUS} ELSE 0 END)"
-                )
-                params.append(phrase_pat)
-
-            for i, pat in enumerate(keyword_pats):
-                a = str(i)
-                cat_ex = _exists_taxonomy(a + "sc", tax_cat)
-                brand_ex = _exists_taxonomy(a + "sb", tax_brand)
-                tag_ex = _exists_taxonomy(a + "st", tax_tag)
-                attr_ex = _exists_taxonomy(a + "sa", tax_attr)
-                chunks.append(
-                    "("
-                    "CASE "
-                    f"WHEN p.post_title LIKE %s THEN {WEIGHT_NAME} "
-                    f"WHEN IFNULL(pm_sku.meta_value,'') LIKE %s THEN {WEIGHT_SKU} "
-                    f"WHEN {cat_ex} THEN {WEIGHT_CATEGORY} "
-                    f"WHEN {brand_ex} THEN {WEIGHT_BRAND} "
-                    f"WHEN {tag_ex} THEN {WEIGHT_TAGS} "
-                    f"WHEN IFNULL(p.post_excerpt,'') LIKE %s "
-                    f"  OR LEFT(IFNULL(p.post_content,''), 6000) LIKE %s "
-                    f"  THEN {WEIGHT_DESCRIPTION} "
-                    f"WHEN {attr_ex} THEN {WEIGHT_ATTRIBUTES} "
-                    "ELSE 0 END"
-                    ")"
-                )
-                params.extend([pat, pat, pat, pat, pat, pat, pat, pat])
-
-            if len(keyword_pats) > 1:
-                hit_sum = " + ".join(
-                    ["(CASE WHEN p.post_title LIKE %s THEN 1 ELSE 0 END)"] * len(keyword_pats)
-                )
-                chunks.append(
-                    f"(CASE WHEN ({hit_sum}) > 1 THEN (({hit_sum}) - 1) * {WEIGHT_MULTI_TOKEN_BONUS} ELSE 0 END)"
-                )
-                params.extend(list(keyword_pats))
-                params.extend(list(keyword_pats))
-
-            if not chunks:
-                return "0", []
-            return "(" + " + ".join(chunks) + ")", params
-
-        match_patterns = [like_pattern(t) for t in expanded[:24]]
-        score_terms = list(score_keywords[:10]) or list(tokens[:8]) or expanded[:8]
-        score_token_patterns = [like_pattern(t) for t in score_terms]
-        phrase_pat = like_pattern(phrase) if phrase else None
-
-        def _run(match_pats: list[str], score_pats: list[str], ph_pat: Optional[str]) -> tuple[int, list[int]]:
-            if not match_pats:
-                return 0, []
-            wm, mp = _field_match_ors(match_pats)
-            sc, sp = _score_expr(score_pats, ph_pat)
-            psql, pparams = _price_stock_clauses()
-            exclude_orphans = self._sql_exclude_orphan_variations("p")
-            req_sql = ""
-            req_params: list[Any] = []
-            for tok in required_tokens[:4]:
-                req_sql += " AND LOWER(p.post_title) REGEXP %s"
-                req_params.append(mysql_generation_regexp(tok))
-            frm = f"""
-            FROM `{posts}` p
-            LEFT JOIN `{postmeta}` pm_price
-              ON pm_price.post_id = p.ID AND pm_price.meta_key = '_price'
-            LEFT JOIN `{postmeta}` pm_sku
-              ON pm_sku.post_id = p.ID AND pm_sku.meta_key = '_sku'
-            WHERE p.post_type = 'product' AND p.post_status = 'publish'
-              AND {wm}
-              {psql}
-              {exclude_orphans}
-              {req_sql}
-            """
-            c_sql = f"SELECT COUNT(DISTINCT p.ID) AS c {frm}"
-            i_sql = f"""
-            SELECT p.ID AS id, {sc} AS relevance
-            {frm}
-            GROUP BY p.ID
-            ORDER BY relevance DESC, p.ID DESC
-            LIMIT %s OFFSET %s
-            """
-            c_params = list(mp) + list(pparams) + list(req_params)
-            i_params = list(sp) + list(mp) + list(pparams) + list(req_params) + [int(limit), int(offset)]
-            with self.db.connect() as conn:
-                with conn.cursor() as cur:
-                    cur.execute(c_sql, c_params)
-                    total = int(cur.fetchone()["c"])
-                    cur.execute(i_sql, i_params)
-                    ids = [int(r["id"]) for r in cur.fetchall()]
-            return total, ids
-
-        try:
-            total, ids = _run(match_patterns, score_token_patterns, phrase_pat)
-        except Exception as exc:
-            logger.warning("weighted_search_page failed, falling back to title LIKE: %s", exc)
-            return self.search_page(
-                q=q,
-                min_price=min_price,
-                max_price=max_price,
-                in_stock=in_stock,
-                sort="date_desc",
-                limit=limit,
-                offset=offset,
-                include_description=include_description,
-            )
-
-        if fuzzy and total < 3 and tokens:
-            distinctive: list[str] = []
-            for t in tokens[:8]:
-                if t in AMBIGUOUS_TOKENS:
-                    continue
-                if len(t) >= 3 or t.isdigit():
-                    distinctive.append(t)
-                for fv in fuzzy_variants(t):
-                    distinctive.append(fv)
-            collapsed = re.sub(r"[\s\-]+", "", phrase or "")
-            if collapsed and len(collapsed) >= 4:
-                distinctive.append(collapsed)
-            seen_d: set[str] = set()
-            loose_terms: list[str] = []
-            for t in distinctive:
-                if t not in seen_d:
-                    seen_d.add(t)
-                    loose_terms.append(t)
-            if loose_terms:
-                loose = [like_pattern(t) for t in loose_terms[:10]]
-                try:
-                    total2, ids2 = _run(loose, loose[:8], phrase_pat)
-                    if total2 > total:
-                        total, ids = total2, ids2
-                        logger.info("weighted_search fuzzy broaden q=%r total=%s", q, total)
-                except Exception as exc:
-                    logger.debug("weighted_search fuzzy pass skipped: %s", exc)
-
-        with self.db.connect() as conn:
-            rows = self._hydrate_products(conn, ids, include_description=include_description)
-            if ids:
-                try:
-                    with conn.cursor() as cur:
-                        pairs = [
-                            (str(uuid.uuid5(uuid.NAMESPACE_URL, f"samphone:{i}")), i) for i in ids
-                        ]
-                        if getattr(self, "_uuid_index", None) is not None:
-                            for u, i in pairs:
-                                self._uuid_index[u] = i
-                        cur.executemany(
-                            """
-                            INSERT INTO samphone_id_map (product_uuid, wc_id)
-                            VALUES (%s, %s)
-                            ON DUPLICATE KEY UPDATE wc_id=VALUES(wc_id)
-                            """,
-                            pairs,
-                        )
-                except Exception:
-                    pass
-            by_id = {int(r.get("wc_id") or r.get("id")): r for r in rows}
-            ordered = [by_id[i] for i in ids if i in by_id]
-            return total, ordered if ordered else rows
 
     def get_products_by_ids(self, ids: list[int], *, include_description: bool = False) -> list[dict]:
         if not ids:

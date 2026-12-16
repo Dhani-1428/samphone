@@ -8,11 +8,11 @@ import {
   preferOriginalUpload,
   setStoredApiJwt,
 } from "@/config/samphone";
-import { hayMatchesModel, modelAliases, titleConflictsWithBrand } from "@/lib/model-aliases";
-import { canonicalMenuLabel, isCatalogDeviceModel, menuBrandsForModel, menuLabelKey } from "@/lib/nav-model-menu";
+import { isBareGenerationAlias, modelAliases, slugifyModelLabel } from "@/lib/model-aliases";
 import type { WooCategory, WooProduct } from "@/lib/woocommerce";
-import { WooCommerceFetchError, catalogHasRealImage, normalizeProductGallery, fillColorSwatchImages } from "@/lib/woocommerce";
-import { parseAccountDiscountPercent, parsePersonalPricing } from "@/lib/customer-price";
+import { WooCommerceFetchError, normalizeProductGallery, fillColorSwatchImages } from "@/lib/woocommerce";
+import { parseAccountDiscountPercent, parsePersonalPricing, pricingAudience } from "@/lib/customer-price";
+import { capitalizeGalaxyJ } from "@/lib/galaxy-j-casing";
 import { sortNewest } from "@/lib/woo-product-filters";
 
 export { catalogImageReferrerPolicy };
@@ -112,30 +112,27 @@ function isPublicAuthPath(path: string): boolean {
     p === "/auth/register" ||
     p === "/auth/admin-login" ||
     p === "/auth/clerk-sync" ||
+    p === "/auth/clerk-bootstrap" ||
     p === "/auth/mfa/setup" ||
     p === "/auth/mfa/verify" ||
+    p === "/auth/password-reset/request" ||
+    p === "/auth/password-reset/verify" ||
+    p === "/auth/password-reset/confirm" ||
+    p === "/orders/track" ||
     p === "/contact" ||
     p === "/newsletter" ||
     p.startsWith("/leads/") ||
-    p === "/translate"
+    p === "/translate" ||
+    p === "/payments/qr/intent" ||
+    p.startsWith("/payments/qr/") ||
+    p === "/payments/stripe/config"
   );
 }
 
-function isPublicCatalogPath(path: string): boolean {
+/** Paths that stay anonymous even when a JWT is stored (no user-specific payload). */
+function isAnonymousCatalogPath(path: string): boolean {
   const p = path.split("?")[0];
-  return (
-    p === "/products" ||
-    p === "/products-search" ||
-    p === "/featured" ||
-    p === "/new-arrivals" ||
-    p === "/home-rails" ||
-    p === "/categories" ||
-    p === "/banners" ||
-    p === "/related" ||
-    p === "/brands" ||
-    p.startsWith("/brands/") ||
-    p === "/health"
-  );
+  return p === "/categories" || p === "/banners" || p === "/brands" || p === "/health";
 }
 
 function cloudRequestUrls(path: string): string[] {
@@ -170,22 +167,31 @@ async function cloudFetchJson<T>(path: string, init?: RequestInit): Promise<T> {
     headers.delete("Authorization");
   }
   const jwt = getStoredApiJwt();
-  if (jwt && !headers.has("Authorization") && !isPublicAuthPath(path) && !isPublicCatalogPath(path)) {
+  // Always send JWT on product catalog calls so approved B2B get wholesale-sanitized prices.
+  // (Previously catalog paths skipped auth and always returned guest/retail prices.)
+  if (jwt && !headers.has("Authorization") && !isPublicAuthPath(path) && !isAnonymousCatalogPath(path)) {
     headers.set("Authorization", `Bearer ${jwt}`);
   }
   const urls = cloudRequestUrls(path);
   let lastError: WooCommerceFetchError | null = null;
+  // A guest list is cached as public. Reuse it for an admin and both card
+  // prices become the shelf price, because wholesale was stripped.
+  const requestInit: RequestInit = {
+    ...init,
+    headers,
+    cache: headers.has("Authorization") ? "no-store" : init?.cache,
+  };
   for (let i = 0; i < urls.length; i += 1) {
     const url = urls[i];
     let res: Response;
     try {
-      res = await fetchWithTimeout(url, { ...init, headers });
+      res = await fetchWithTimeout(url, requestInit);
     } catch {
       lastError = new WooCommerceFetchError(`Network request failed: ${url.split("?")[0]}`);
       if (i === 0) {
         await new Promise((r) => setTimeout(r, 350));
         try {
-          res = await fetchWithTimeout(url, { ...init, headers });
+          res = await fetchWithTimeout(url, requestInit);
         } catch {
           continue;
         }
@@ -238,13 +244,13 @@ function positiveInt(v: unknown): number | undefined {
 
 function dealerFields(p: CloudProduct): { dealerOnly?: boolean; minOrderQty?: number } {
   const specs = p.specs && typeof p.specs === "object" ? p.specs : {};
+  // Explicit flags only — never scan the whole payload (false positives emptied model pages).
   const dealerOnly =
     truthyFlag(p.dealerOnly) ||
     truthyFlag(p.dealer_only) ||
     truthyFlag(specs.dealerOnly) ||
     truthyFlag(specs.dealer_only) ||
-    truthyFlag(specs["Dealer only"]) ||
-    /dealer[\s_-]*only/i.test(JSON.stringify(p));
+    truthyFlag(specs["Dealer only"]);
   const minOrderQty =
     positiveInt(p.moq) ||
     positiveInt(p.minOrderQty) ||
@@ -317,14 +323,18 @@ export function mapCloudProduct(p: CloudProduct): WooProduct | null {
     : p.category
       ? [{ id: 0, name: p.category, slug: "" }]
       : [];
-  const retail = money(p.retailPrice) || money(p.b2c_price) || money(p.price);
   const wholesale = money(p.wholesalePrice) || money(p.b2b_price);
-  const price = retail || wholesale;
+  const retail = money(p.retailPrice) || money(p.b2c_price);
+  // Prefer wholesale when the API exposed it (approved B2B). Do not let a leftover
+  // retail field win over wholesale on dual-price / partially cached rows.
+  const price = wholesale || retail || money(p.price);
   const extras = dealerFields(p);
+  const rawName = p.title || p.name || "";
+  const rawModel = typeof p.model === "string" && p.model.trim() ? p.model.trim() : undefined;
   return normalizeProductGallery({
     id: wcId || Math.abs(hashString(uuid)),
     cloudId: uuid || undefined,
-    name: p.title || p.name || "",
+    name: capitalizeGalaxyJ(rawName),
     slug: p.slug || "",
     permalink: p.permalink || "",
     price,
@@ -354,7 +364,8 @@ export function mapCloudProduct(p: CloudProduct): WooProduct | null {
     taxonomyTop: typeof p.taxonomy_top === "string" ? p.taxonomy_top : undefined,
     taxonomySub: typeof p.taxonomy_sub === "string" ? p.taxonomy_sub : undefined,
     subcategory: typeof p.subcategory === "string" ? p.subcategory : undefined,
-    modelLabel: typeof p.model === "string" && p.model.trim() ? p.model.trim() : undefined,
+    modelLabel: rawModel ? capitalizeGalaxyJ(rawModel) : undefined,
+    newArrival: Boolean(p.new_arrival),
   });
 }
 
@@ -443,7 +454,7 @@ function mapItems(raw: unknown): WooProduct[] {
   const seen = new Set<string>();
   for (const row of items) {
     const p = mapCloudProduct(row as CloudProduct);
-    if (!p || !catalogHasRealImage(p)) continue;
+    if (!p) continue;
     const key = p.cloudId || `wc:${p.id}:${p.slug || p.name}`;
     if (seen.has(key)) continue;
     seen.add(key);
@@ -458,22 +469,35 @@ export async function fetchCloudProductsPage(offset: number, limit = 100): Promi
 }
 
 export async function fetchCloudNewArrivals(limit = 100): Promise<WooProduct[]> {
-  const want = Math.max(8, Math.min(Math.floor(limit) || 100, 100));
+  /** Admin-curated only — never fall back to newest catalog products. */
+  const want = Math.max(1, Math.min(Math.floor(limit) || 100, 100));
   try {
     const items = mapItems(
       await cloudFetchJson<ListEnvelope<CloudProduct>>(`/new-arrivals?limit=${want}`),
     );
-    if (items.length) return sortNewest(items).slice(0, want);
+    return sortNewest(items).slice(0, want);
   } catch {
-    /* /products still has newest-first when this route is down */
+    return [];
   }
-  const page = await fetchCloudProductList({ sort: "date_desc" }, want);
-  return sortNewest(page.items).slice(0, want);
+}
+
+function takeGuestPrefetch(key: "rails" | "banners" | "featured"): Promise<unknown> | null {
+  if (typeof window === "undefined" || getStoredApiJwt()) return null;
+  const bag = window.__SAMPHONE_PREFETCH__;
+  const pending = bag?.[key];
+  if (!bag || !pending) return null;
+  delete bag[key];
+  return pending;
 }
 
 export async function fetchCloudFeatured(limit = 24): Promise<WooProduct[]> {
   try {
-    const data = await cloudFetchJson<ListEnvelope<CloudProduct>>(`/featured?limit=${limit}`);
+    let data: ListEnvelope<CloudProduct> | null = null;
+    if (limit === 18) {
+      const prefetched = await takeGuestPrefetch("featured");
+      if (prefetched && typeof prefetched === "object") data = prefetched as ListEnvelope<CloudProduct>;
+    }
+    if (!data) data = await cloudFetchJson<ListEnvelope<CloudProduct>>(`/featured?limit=${limit}`);
     const items = mapItems(data);
     if (items.length) return items;
   } catch {
@@ -517,83 +541,14 @@ export async function fetchCloudCategories(): Promise<WooCategory[]> {
     }));
 }
 
-type CloudModelRow = { name: string; slug: string; brand: string };
-
-function parseCloudModelRows(data: unknown): CloudModelRow[] {
-  const rows = Array.isArray(data) ? data : [];
-  const out: CloudModelRow[] = [];
-  const seen = new Set<string>();
-  for (const row of rows) {
-    if (!row || typeof row !== "object") continue;
-    const name = String((row as { name?: string }).name || "").trim();
-    if (!name) continue;
-    const id = name.toLowerCase();
-    if (seen.has(id)) continue;
-    seen.add(id);
-    out.push({
-      name,
-      slug: String((row as { slug?: string }).slug || "").trim(),
-      brand: String((row as { brand?: string }).brand || "").trim(),
-    });
-  }
-  return out;
-}
-
-async function fetchBrandModelRows(brand: string): Promise<CloudModelRow[]> {
-  const data = await cloudFetchJson<unknown>(`/brands/${encodeURIComponent(brand)}/models`);
-  return parseCloudModelRows(data);
-}
-
-/** Every phone model category on samphone.pt, including count-0 listings. */
-export async function fetchCloudAllModels(): Promise<CloudModelRow[]> {
-  const data = await cloudFetchJson<unknown>("/brands/all/models");
-  return parseCloudModelRows(data);
-}
-
-export async function fetchCloudBrandModels(brand: string): Promise<{ name: string; slug: string; brand: string }[]> {
-  const key = brand.trim().toLowerCase();
-  if (!key) return [];
-  const want = key === "apple" ? "iphone" : key;
-  const keys =
-    key === "honor"
-      ? ["honor", "huawei"]
-      : key === "oppo-reno"
-        ? ["oppo-reno", "oppo"]
-        : key === "iphone" || key === "apple"
-          ? [key, key === "iphone" ? "apple" : "iphone"]
-          : [key];
-  const [batches, catalog] = await Promise.all([
-    Promise.all(keys.map((item) => fetchBrandModelRows(item).catch(() => [] as CloudModelRow[]))),
-    fetchCloudAllModels().catch(() => [] as CloudModelRow[]),
-  ]);
-  const seen = new Set<string>();
-  const out: CloudModelRow[] = [];
-  const push = (row: CloudModelRow) => {
-    const label = canonicalMenuLabel(row.name, want);
-    if (!isCatalogDeviceModel(label) && !isCatalogDeviceModel(row.name)) return;
-    const id = menuLabelKey(label, want);
-    if (!id || seen.has(id)) return;
-    seen.add(id);
-    out.push({ ...row, name: label });
-  };
-  for (const batch of batches) {
-    for (const row of batch) {
-      if (key === "honor" && !/\bhonor\b/i.test(row.name) && row.brand.toLowerCase() !== "honor") continue;
-      if (!menuBrandsForModel(row.name, row.brand || want).includes(want) && key !== "honor") continue;
-      push(row);
-    }
-  }
-  for (const row of catalog) {
-    if (!menuBrandsForModel(row.name, row.brand).includes(want)) continue;
-    push(row);
-  }
-  return out;
-}
-
 export async function fetchCloudBanners(): Promise<{ id: number; src: string; alt: string }[]> {
-  const data = await cloudFetchJson<ListEnvelope<{ id?: string | number; wc_id?: number; src?: string; image?: string; image_url?: string; title?: string }>>(
-    "/banners",
-  );
+  type BannerRow = { id?: string | number; wc_id?: number; src?: string; image?: string; image_url?: string; title?: string };
+  let data: ListEnvelope<BannerRow> | null = null;
+  const prefetched = await takeGuestPrefetch("banners");
+  if (prefetched && typeof prefetched === "object") data = prefetched as ListEnvelope<BannerRow>;
+  if (!data) {
+    data = await cloudFetchJson<ListEnvelope<BannerRow>>("/banners");
+  }
   const items = data.items ?? [];
   const out: { id: number; src: string; alt: string }[] = [];
   const seen = new Set<string>();
@@ -623,6 +578,7 @@ export function firstCatalogImage(products: WooProduct[]): string | null {
 export async function fetchCloudProductList(
   query: Record<string, string>,
   limit = 16,
+  init?: RequestInit,
 ): Promise<{ items: WooProduct[]; total: number; hasMore: boolean; rawCount: number }> {
   const offset = query.offset ?? "0";
   const params = new URLSearchParams();
@@ -632,7 +588,7 @@ export async function fetchCloudProductList(
     if (k === "limit" || k === "offset") continue;
     if (v != null && v !== "") params.set(k, v);
   }
-  const data = await cloudFetchJson<ListEnvelope<CloudProduct>>(`/products?${params.toString()}`);
+  const data = await cloudFetchJson<ListEnvelope<CloudProduct>>(`/products?${params.toString()}`, init);
   const rawCount = Array.isArray(data.items) ? data.items.length : 0;
   const items = mapItems(data);
   const total = typeof data.total === "number" ? data.total : items.length;
@@ -659,7 +615,9 @@ export async function fetchCloudProductByWcId(wcId: number | string): Promise<Wo
   const id = typeof wcId === "number" ? wcId : wcId.trim();
   if (id === "" || (typeof id === "number" && (!Number.isFinite(id) || id <= 0))) return null;
   try {
-    const data = await cloudFetchJson<CloudProduct>(`/products/${encodeURIComponent(String(id))}`);
+    const data = await cloudFetchJson<CloudProduct>(`/products/${encodeURIComponent(String(id))}`, {
+      cache: "no-store",
+    });
     return mapCloudProduct(data);
   } catch (e) {
     if (e instanceof WooCommerceFetchError && e.status === 404) return null;
@@ -807,6 +765,25 @@ export async function clerkSync(clerkToken: string, extra?: ClerkSyncFields): Pr
   });
 }
 
+/** Backend API creates a Clerk user when client SignUp is stuck (email reserved, no User). */
+export async function clerkBootstrap(opts: {
+  email: string;
+  password: string;
+  name?: string;
+  unsafe_metadata?: Record<string, string>;
+}): Promise<{ created: boolean; exists: boolean; email: string }> {
+  return cloudFetchJson("/auth/clerk-bootstrap", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      email: opts.email.trim().toLowerCase(),
+      password: opts.password,
+      name: opts.name,
+      unsafe_metadata: opts.unsafe_metadata,
+    }),
+  });
+}
+
 export async function cloudMfaVerify(opts: {
   mfaToken: string;
   code: string;
@@ -829,18 +806,97 @@ export async function cloudMfaVerify(opts: {
   return parsed;
 }
 
+/** Result of asking the API to revoke the current app JWT. */
+export type ServerLogoutResult = {
+  /** True only when the API confirmed revocation, or there was no JWT to revoke. */
+  serverRevoked: boolean;
+  /** Set when a JWT existed but the logout request failed (network/API). */
+  error?: string;
+};
+
+/**
+ * Revoke the current FastAPI JWT via POST /auth/logout **before** clearing storage.
+ * Does not clear local state — callers must clear after this returns.
+ * Never reports serverRevoked=true unless the API succeeded or no token existed.
+ */
+export async function revokeApiSession(): Promise<ServerLogoutResult> {
+  const jwt = getStoredApiJwt();
+  if (!jwt) return { serverRevoked: true };
+  try {
+    await cloudFetchJson("/auth/logout", {
+      method: "POST",
+      headers: { Authorization: `Bearer ${jwt}` },
+    });
+    return { serverRevoked: true };
+  } catch (e) {
+    const message =
+      e instanceof Error && e.message.trim()
+        ? e.message.trim()
+        : "Server logout failed";
+    return { serverRevoked: false, error: message };
+  }
+}
+
+export async function requestPasswordReset(email: string): Promise<void> {
+  await cloudFetchJson("/auth/password-reset/request", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ email: email.trim().toLowerCase() }),
+  });
+}
+
+export async function verifyPasswordResetOtp(opts: {
+  email: string;
+  code: string;
+}): Promise<{ confirmToken: string; email: string }> {
+  const data = await cloudFetchJson<Record<string, unknown>>("/auth/password-reset/verify", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      email: opts.email.trim().toLowerCase(),
+      code: opts.code.trim(),
+    }),
+  });
+  const confirmToken =
+    (typeof data.confirm_token === "string" && data.confirm_token) ||
+    (typeof data.confirmToken === "string" && data.confirmToken) ||
+    "";
+  if (!confirmToken) {
+    throw new WooCommerceFetchError("Invalid or expired verification code.");
+  }
+  return {
+    confirmToken,
+    email: typeof data.email === "string" ? data.email : opts.email.trim().toLowerCase(),
+  };
+}
+
+export async function confirmPasswordReset(opts: {
+  confirmToken: string;
+  password: string;
+}): Promise<void> {
+  await cloudFetchJson("/auth/password-reset/confirm", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      confirm_token: opts.confirmToken,
+      password: opts.password,
+    }),
+  });
+}
+
 export type CloudHomeRails = {
   best: WooProduct[];
   fresh: WooProduct[];
   sections: { key: string; title: string; group?: string; items: WooProduct[] }[];
 };
 
-export async function fetchCloudHomeRails(limit = 10, part: "all" | "priority" | "sections" = "all"): Promise<CloudHomeRails> {
-  const data = await cloudFetchJson<{
-    best?: CloudProduct[];
-    fresh?: CloudProduct[];
-    sections?: { key?: string; title?: string; category_group?: string; items?: CloudProduct[] }[];
-  }>(`/home-rails?part=${part}&limit=${limit}`);
+type HomeRailsJson = {
+  best?: CloudProduct[];
+  fresh?: CloudProduct[];
+  sections?: { key?: string; title?: string; category_group?: string; items?: CloudProduct[] }[];
+};
+
+export function mapCloudHomeRails(data: HomeRailsJson): CloudHomeRails {
   return {
     best: mapItems(data.best ?? []),
     fresh: mapItems(data.fresh ?? []),
@@ -851,6 +907,15 @@ export async function fetchCloudHomeRails(limit = 10, part: "all" | "priority" |
       items: mapItems(s.items ?? []),
     })),
   };
+}
+
+export async function fetchCloudHomeRails(limit = 10, part: "all" | "priority" | "sections" = "all"): Promise<CloudHomeRails> {
+  if (part === "all" && limit === 18) {
+    const prefetched = await takeGuestPrefetch("rails");
+    if (prefetched && typeof prefetched === "object") return mapCloudHomeRails(prefetched as HomeRailsJson);
+  }
+  const data = await cloudFetchJson<HomeRailsJson>(`/home-rails?part=${part}&limit=${limit}`);
+  return mapCloudHomeRails(data);
 }
 
 function productDedupeKey(p: WooProduct): string {
@@ -871,9 +936,9 @@ function mergeWooProducts(lists: WooProduct[][]): WooProduct[] {
   return out;
 }
 
-/** API caps `limit` at 200 (`backend/server.py`). */
-const CLOUD_PAGE_SIZE = 200;
-const CLOUD_LIST_MAX_PAGES = 250;
+/** API caps `limit` at 200 (`backend/server.py`). Prefer smaller pages so first paint is fast. */
+const CLOUD_PAGE_SIZE = 48;
+const CLOUD_LIST_MAX_PAGES = 40;
 
 export async function fetchCloudAllProducts(
   query: Record<string, string>,
@@ -976,7 +1041,47 @@ const API_BRAND: Record<string, string> = {
   google: "Google Pixel",
 };
 
-const modelCatalogMemory = new Map<string, WooProduct[]>();
+type ModelCatalogCacheEntry = { items: WooProduct[]; savedAt: number };
+const modelCatalogMemory = new Map<string, ModelCatalogCacheEntry>();
+/** Keep model lists warm briefly; admin catalog edits must not stick for a whole tab session. */
+const MODEL_CATALOG_TTL_MS = 60_000;
+const MODEL_CACHE_PREFIX = "samphone-model-catalog-v8:";
+const MODEL_CACHE_LEGACY_PREFIXES = [
+  "samphone-model-catalog-v1:",
+  "samphone-model-catalog-v2:",
+  "samphone-model-catalog-v3:",
+  "samphone-model-catalog-v4:",
+  "samphone-model-catalog-v5:",
+  "samphone-model-catalog-v6:",
+  "samphone-model-catalog-v7:",
+];
+
+function readModelSessionCache(cacheKey: string): WooProduct[] {
+  try {
+    const raw = sessionStorage.getItem(`${MODEL_CACHE_PREFIX}${cacheKey}`);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw) as ModelCatalogCacheEntry | WooProduct[];
+    if (Array.isArray(parsed)) return []; // discard pre-TTL shape
+    if (!parsed || !Array.isArray(parsed.items)) return [];
+    if (Date.now() - (parsed.savedAt || 0) > MODEL_CATALOG_TTL_MS) {
+      sessionStorage.removeItem(`${MODEL_CACHE_PREFIX}${cacheKey}`);
+      return [];
+    }
+    return parsed.items;
+  } catch {
+    return [];
+  }
+}
+
+function writeModelSessionCache(cacheKey: string, items: WooProduct[]) {
+  if (!items.length) return;
+  try {
+    const entry: ModelCatalogCacheEntry = { items, savedAt: Date.now() };
+    sessionStorage.setItem(`${MODEL_CACHE_PREFIX}${cacheKey}`, JSON.stringify(entry));
+  } catch {
+    /* ignore quota */
+  }
+}
 
 function catalogApiBrand(brand?: string): string {
   const key = (brand || "").trim().toLowerCase();
@@ -984,32 +1089,90 @@ function catalogApiBrand(brand?: string): string {
   return API_BRAND[key] || brand!.replace(/-/g, " ").replace(/\b\w/g, (c) => c.toUpperCase());
 }
 
-function isBareGenerationAlias(alias: string): boolean {
-  return /^\d{1,2}(?:\s+(?:pro(?:\s+max)?|plus|ultra|max|mini|air|lite|fe))*$/i.test(alias.trim());
+/** Price lane for model caches — pending retail must not stick after B2B approval. */
+export function storedPricingAudience(): string {
+  try {
+    const raw = localStorage.getItem("samphone-auth-user");
+    if (!raw) return getStoredApiJwt() ? "b2c" : "guest";
+    const parsed = JSON.parse(raw) as {
+      accountType?: string;
+      wholesaleStatus?: string;
+      isWholesale?: boolean;
+    };
+    return pricingAudience(parsed);
+  } catch {
+    return getStoredApiJwt() ? "b2c" : "guest";
+  }
 }
 
-function scopeModelProducts(
-  items: WooProduct[],
-  brand: string | undefined,
-  modelName: string,
-  names: string[],
-): WooProduct[] {
-  const labels = [...names, modelName].map((n) => n.trim()).filter((n) => n.length >= 3);
-  return items.filter((p) => {
-    const hay = `${p.name} ${p.brand ?? ""}`;
-    if (brand && titleConflictsWithBrand(hay, brand)) return false;
-    if (labels.some((n) => hayMatchesModel(hay, brand ?? "", n))) return true;
-    return false;
-  });
-}
-
-export function modelCatalogCacheKey(brand?: string, modelSlug?: string, names: string[] = []): string {
+export function modelCatalogCacheKey(
+  brand?: string,
+  modelSlug?: string,
+  names: string[] = [],
+  audience?: string,
+): string {
   const slug = (modelSlug || names[0] || "").trim().toLowerCase();
-  return `${(brand || "").trim().toLowerCase()}::${slug}`;
+  const aud = (audience || storedPricingAudience() || "guest").trim().toLowerCase() || "guest";
+  return `${(brand || "").trim().toLowerCase()}::${slug}::${aud}`;
 }
 
-export function peekModelCatalogMemory(brand?: string, modelSlug?: string, names: string[] = []): WooProduct[] {
-  return modelCatalogMemory.get(modelCatalogCacheKey(brand, modelSlug, names)) ?? [];
+/** Drop in-memory + session model lists (call on logout / B2B approval so prices re-fetch). */
+export function clearModelCatalogCaches(): void {
+  modelCatalogMemory.clear();
+  try {
+    const keys: string[] = [];
+    for (let i = 0; i < sessionStorage.length; i += 1) {
+      const k = sessionStorage.key(i);
+      if (
+        k &&
+        (k.startsWith(MODEL_CACHE_PREFIX) || MODEL_CACHE_LEGACY_PREFIXES.some((p) => k.startsWith(p)))
+      ) {
+        keys.push(k);
+      }
+    }
+    for (const k of keys) sessionStorage.removeItem(k);
+  } catch {
+    /* ignore */
+  }
+}
+
+export function peekModelCatalogMemory(
+  brand?: string,
+  modelSlug?: string,
+  names: string[] = [],
+  audience?: string,
+): WooProduct[] {
+  const cacheKey = modelCatalogCacheKey(brand, modelSlug, names, audience);
+  const mem = modelCatalogMemory.get(cacheKey);
+  if (mem?.items?.length && Date.now() - mem.savedAt <= MODEL_CATALOG_TTL_MS) {
+    return mem.items;
+  }
+  if (mem) modelCatalogMemory.delete(cacheKey);
+  const session = readModelSessionCache(cacheKey);
+  if (session.length) {
+    modelCatalogMemory.set(cacheKey, { items: session, savedAt: Date.now() });
+    return session;
+  }
+  return [];
+}
+
+function rememberModelCatalog(cacheKey: string, items: WooProduct[]) {
+  if (!items.length) return;
+  modelCatalogMemory.set(cacheKey, { items, savedAt: Date.now() });
+  writeModelSessionCache(cacheKey, items);
+}
+
+/** Prefer the catalog name for this URL, not a longer shop alias such as "F19 Pro". */
+function modelQueryLabel(names: string[], modelSlug?: string): string {
+  const labels = names.map((n) => n.trim()).filter((n) => n.length >= 2);
+  const slug = (modelSlug || "").trim().toLowerCase();
+  if (slug) {
+    const exact = labels.find((n) => slugifyModelLabel(n) === slug);
+    if (exact) return exact;
+  }
+  const best = [...labels].sort((a, b) => b.length - a.length)[0];
+  if (best) return best;
+  return (modelSlug || "").trim().replace(/[-_]+/g, " ").replace(/\s+/g, " ").trim();
 }
 
 export async function fetchCloudProductsForModel(
@@ -1017,33 +1180,43 @@ export async function fetchCloudProductsForModel(
   brand?: string,
   modelSlug?: string,
   onProgress?: (items: WooProduct[], total: number) => void,
+  audience?: string,
 ): Promise<WooProduct[]> {
-  const cacheKey = modelCatalogCacheKey(brand, modelSlug, names);
-  const cached = modelCatalogMemory.get(cacheKey);
-  if (cached?.length) onProgress?.(cached, cached.length);
+  const aud = audience || storedPricingAudience();
+  const cacheKey = modelCatalogCacheKey(brand, modelSlug, names, aud);
+  const cached = peekModelCatalogMemory(brand, modelSlug, names, aud);
+  if (cached.length) {
+    onProgress?.(cached, cached.length);
+  }
 
-  const labels = names.map((n) => n.trim()).filter((n) => n.length >= 3);
-  const modelName = [...labels].sort((a, b) => b.length - a.length)[0] || (modelSlug || "").replace(/-/g, " ");
+  const modelName = modelQueryLabel(names, modelSlug);
   const apiBrand = catalogApiBrand(brand);
   const modelQuery: Record<string, string> = {};
-  if (modelSlug?.trim()) modelQuery.model = modelSlug.trim();
-  else if (modelName) modelQuery.model = modelName;
+  if (modelName) modelQuery.model = modelName;
   if (apiBrand) modelQuery.brand = apiBrand;
 
   const remember = (items: WooProduct[], total: number) => {
-    const scoped = scopeModelProducts(items, brand, modelName, labels);
-    if (scoped.length) modelCatalogMemory.set(cacheKey, scoped);
-    onProgress?.(scoped, scoped.length || total);
+    // Never wipe a warm cache / first paint with an empty interim page.
+    if (!items.length) return;
+    rememberModelCatalog(cacheKey, items);
+    onProgress?.(items, total);
   };
 
   if (modelQuery.model) {
     try {
-      const byModel = await fetchCloudAllProducts(modelQuery, CLOUD_LIST_MAX_PAGES, remember);
-      const scoped = scopeModelProducts(byModel, brand, modelName, names);
-      if (scoped.length > 0) {
-        modelCatalogMemory.set(cacheKey, scoped);
-        remember(scoped, scoped.length);
-        return scoped;
+      // The API returns category products and title-matched accessories together.
+      // 200 is the model page cap, so a normal model fits in this one response.
+      const first = await fetchCloudProductList(
+        { sort: "date_desc", ...modelQuery, offset: "0" },
+        200,
+        { cache: "no-store" },
+      );
+      if (first.items.length > 0) {
+        remember(first.items, first.total || first.items.length);
+        if (first.hasMore) {
+          void fetchCloudAllProducts(modelQuery, CLOUD_LIST_MAX_PAGES, remember).catch(() => null);
+        }
+        return peekModelCatalogMemory(brand, modelSlug, names, aud);
       }
     } catch {
       /* fall back to title search */
@@ -1055,9 +1228,13 @@ export async function fetchCloudProductsForModel(
     const trimmed = n.trim();
     if (trimmed.length >= 3 && !isBareGenerationAlias(trimmed)) expanded.add(trimmed);
     for (const alias of modelAliases(brand ?? "", n)) {
-      if (alias.length >= 4 && alias.length <= 40 && !isBareGenerationAlias(alias)) expanded.add(alias);
+      // Never search the API with bare generation aliases ("17 Pro Max") —
+      // those collide across Note / iPhone / Xiaomi lines.
+      if (isBareGenerationAlias(alias)) continue;
+      if (alias.length >= 4 && alias.length <= 40) expanded.add(alias);
     }
   }
+  if (modelName) expanded.add(modelName);
   const unique: string[] = [];
   const seen = new Set<string>();
   for (const n of [...expanded].sort((a, b) => b.length - a.length)) {
@@ -1066,21 +1243,23 @@ export async function fetchCloudProductsForModel(
     seen.add(key);
     if (n.length >= 5 && n.length <= 48) unique.push(n);
   }
-  const queries = unique.slice(0, 4);
+  const queries = unique.slice(0, 2);
   if (queries.length === 0) return cached ?? [];
+
+  // Cap fallback to 2 pages per query so empty-slug recovery still feels instant.
   const bags = await Promise.all(
     queries.map(async (q) => {
       try {
-        return await fetchCloudAllProducts({ q }, CLOUD_LIST_MAX_PAGES);
+        return await fetchCloudAllProducts({ q }, 2, remember);
       } catch {
         return [] as WooProduct[];
       }
     }),
   );
-  const merged = scopeModelProducts(mergeWooProducts(bags), brand, modelName, names);
-  if (merged.length) modelCatalogMemory.set(cacheKey, merged);
-  onProgress?.(merged, merged.length);
-  return merged;
+  const merged = mergeWooProducts(bags);
+  if (merged.length) rememberModelCatalog(cacheKey, merged);
+  if (merged.length) onProgress?.(merged, merged.length);
+  return merged.length ? merged : cached ?? [];
 }
 
 export async function fetchCloudRelated(productId: string): Promise<WooProduct[]> {
@@ -1183,11 +1362,21 @@ export type CloudProfile = {
 
 let meInflight: Promise<CloudProfile | null> | null = null;
 let meCache: { jwt: string; at: number; profile: CloudProfile | null } | null = null;
-const ME_CACHE_MS = 30_000;
+/** Short TTL so B2B approval shows up quickly after admin action / tab focus. */
+const ME_CACHE_MS = 5_000;
 
-export async function fetchCloudMe(): Promise<CloudProfile | null> {
+export function clearCloudMeCache(): void {
+  meCache = null;
+  meInflight = null;
+}
+
+export async function fetchCloudMe(opts?: { force?: boolean }): Promise<CloudProfile | null> {
   const jwt = getStoredApiJwt();
   if (!jwt) return null;
+  if (opts?.force) {
+    meCache = null;
+    meInflight = null;
+  }
   if (meCache && meCache.jwt === jwt && Date.now() - meCache.at < ME_CACHE_MS) {
     return meCache.profile;
   }
@@ -1202,7 +1391,11 @@ export async function fetchCloudMe(): Promise<CloudProfile | null> {
       };
       meCache = { jwt, at: Date.now(), profile };
       return profile;
-    } catch {
+    } catch (e) {
+      if (e instanceof WooCommerceFetchError && (e.status === 401 || e.status === 403)) {
+        setStoredApiJwt(null);
+        throw e;
+      }
       return null;
     } finally {
       meInflight = null;
@@ -1230,12 +1423,42 @@ export async function deleteCloudAccount(): Promise<void> {
   await cloudFetchJson("/auth/account", { method: "DELETE" });
 }
 
+export type CloudTrackingStep = {
+  step: string;
+  label: string;
+  state: "done" | "current" | "pending" | string;
+  at?: string | null;
+  location?: string;
+  detail?: string;
+};
+
+export type CloudOrderLine = {
+  name: string;
+  qty: number;
+  productId?: string;
+  price?: number;
+  image?: string | null;
+  lineTotal?: number;
+};
+
 export type CloudOrder = {
   id: string;
+  orderNumber?: string;
   createdAt: string;
   status: string;
   totalEur?: number;
-  lines: { name: string; qty: number }[];
+  lines: CloudOrderLine[];
+  trackingNumber?: string | null;
+  carrier?: string | null;
+  trackingUrl?: string | null;
+  trackingTimeline?: CloudTrackingStep[];
+  trackingProgress?: number;
+  fullName?: string;
+  phone?: string;
+  address?: string;
+  city?: string;
+  postalCode?: string;
+  paymentMethod?: string;
 };
 
 function mapCloudOrder(raw: unknown): CloudOrder | null {
@@ -1244,7 +1467,7 @@ function mapCloudOrder(raw: unknown): CloudOrder | null {
   const id = o.id != null ? String(o.id) : o.order_id != null ? String(o.order_id) : "";
   if (!id) return null;
   const items = Array.isArray(o.items) ? o.items : Array.isArray(o.lines) ? o.lines : [];
-  const lines = items.map((row) => {
+  const lines = items.map((row): CloudOrderLine => {
     const r = row && typeof row === "object" ? (row as Record<string, unknown>) : {};
     const qty = typeof r.quantity === "number" ? r.quantity : typeof r.qty === "number" ? r.qty : 1;
     const name =
@@ -1252,17 +1475,117 @@ function mapCloudOrder(raw: unknown): CloudOrder | null {
       (typeof r.name === "string" && r.name) ||
       (typeof r.product_name === "string" && r.product_name) ||
       "Item";
-    return { name, qty };
+    const productIdRaw = r.product_id ?? r.productId ?? r.wc_id ?? r.woo_id;
+    const productId =
+      productIdRaw != null && String(productIdRaw).trim() ? String(productIdRaw).trim() : undefined;
+    const priceRaw = r.price ?? r.unit_price;
+    const price = typeof priceRaw === "number" ? priceRaw : Number.parseFloat(String(priceRaw ?? ""));
+    const lineRaw = r.line_total ?? r.lineTotal ?? r.total;
+    const lineTotal = typeof lineRaw === "number" ? lineRaw : Number.parseFloat(String(lineRaw ?? ""));
+    const image =
+      (typeof r.image === "string" && r.image) ||
+      (typeof r.image_url === "string" && r.image_url) ||
+      null;
+    return {
+      name,
+      qty,
+      productId,
+      price: Number.isFinite(price) ? price : undefined,
+      lineTotal: Number.isFinite(lineTotal) ? lineTotal : undefined,
+      image,
+    };
   });
-  const totalRaw = o.total ?? o.totalEur ?? o.amount ?? o.grand_total;
+  const totalRaw = o.total ?? o.totalEur ?? o.amount ?? o.grand_total ?? o.subtotal;
   const totalEur = typeof totalRaw === "number" ? totalRaw : Number.parseFloat(String(totalRaw ?? ""));
+  const timelineRaw = Array.isArray(o.tracking_timeline)
+    ? o.tracking_timeline
+    : Array.isArray(o.trackingTimeline)
+      ? o.trackingTimeline
+      : [];
+  const trackingTimeline = timelineRaw
+    .map((row): CloudTrackingStep | null => {
+      if (!row || typeof row !== "object") return null;
+      const r = row as Record<string, unknown>;
+      const step = typeof r.step === "string" ? r.step : "";
+      const label = typeof r.label === "string" ? r.label : step;
+      if (!step && !label) return null;
+      return {
+        step,
+        label,
+        state: typeof r.state === "string" ? r.state : "pending",
+        at: typeof r.at === "string" ? r.at : null,
+        location: typeof r.location === "string" ? r.location : undefined,
+        detail: typeof r.detail === "string" ? r.detail : undefined,
+      };
+    })
+    .filter((x): x is CloudTrackingStep => x != null);
+
+  const trackingNumber =
+    typeof o.tracking_number === "string"
+      ? o.tracking_number
+      : typeof o.trackingNumber === "string"
+        ? o.trackingNumber
+        : null;
+  const trackingUrl =
+    typeof o.tracking_url === "string"
+      ? o.tracking_url
+      : typeof o.trackingUrl === "string"
+        ? o.trackingUrl
+        : null;
+  const progressRaw = o.tracking_progress ?? o.trackingProgress;
+  const trackingProgress =
+    typeof progressRaw === "number" && Number.isFinite(progressRaw) ? progressRaw : undefined;
+
+  const str = (v: unknown) => (typeof v === "string" && v.trim() ? v.trim() : undefined);
+
   return {
     id,
-    createdAt: typeof o.created_at === "string" ? o.created_at : typeof o.createdAt === "string" ? o.createdAt : new Date().toISOString(),
+    orderNumber:
+      typeof o.order_number === "string"
+        ? o.order_number
+        : typeof o.orderNumber === "string"
+          ? o.orderNumber
+          : undefined,
+    createdAt:
+      typeof o.created_at === "string"
+        ? o.created_at
+        : typeof o.createdAt === "string"
+          ? o.createdAt
+          : new Date().toISOString(),
     status: typeof o.status === "string" ? o.status : "processing",
     totalEur: Number.isFinite(totalEur) ? totalEur : undefined,
     lines,
+    trackingNumber,
+    carrier: typeof o.carrier === "string" ? o.carrier : null,
+    trackingUrl,
+    trackingTimeline: trackingTimeline.length ? trackingTimeline : undefined,
+    trackingProgress,
+    fullName: str(o.full_name) || str(o.fullName),
+    phone: str(o.phone),
+    address: str(o.delivery_address) || str(o.address),
+    city: str(o.delivery_city) || str(o.city),
+    postalCode: str(o.delivery_postal_code) || str(o.postal_code) || str(o.postalCode),
+    paymentMethod: str(o.payment_method) || str(o.paymentMethod),
   };
+}
+
+/** Resolve a stored product id to a storefront cart key (prefer live WC id for UUIDs). */
+export async function resolveReorderCartKey(productId: string): Promise<string | null> {
+  const raw = productId.trim();
+  if (!raw || raw.startsWith("api:")) return null;
+  if (raw.startsWith("woo:")) return raw;
+  if (/^\d+$/.test(raw)) return `woo:${raw}`;
+  try {
+    const product = await fetchCloudProductByWcId(raw);
+    if (product?.id && Number.isFinite(product.id) && product.id > 0) {
+      return `woo:${product.id}`;
+    }
+  } catch {
+    /* fall through to hash */
+  }
+  let h = 0;
+  for (let i = 0; i < raw.length; i++) h = (h * 31 + raw.charCodeAt(i)) | 0;
+  return `woo:${Math.abs(h === 0 ? 1 : h)}`;
 }
 
 export async function fetchCloudOrders(): Promise<CloudOrder[]> {
@@ -1289,11 +1612,70 @@ export async function fetchCloudOrderLookup(orderId: string): Promise<CloudOrder
   if (!getStoredApiJwt()) return null;
   try {
     const all = await fetchCloudOrders();
-    const n = needle.toLowerCase();
-    return all.find((o) => o.id.toLowerCase() === n) ?? null;
+    const n = needle.toLowerCase().replace(/^#/, "");
+    return (
+      all.find((o) => {
+        const id = o.id.toLowerCase();
+        const num = (o.orderNumber || "").toLowerCase().replace(/^#/, "");
+        const track = (o.trackingNumber || "").toLowerCase();
+        return id === needle.toLowerCase() || id === `wc-${n}` || num === n || track === needle.toLowerCase();
+      }) ?? null
+    );
   } catch {
     return null;
   }
+}
+
+/** Guest tracking: order number + checkout email (no login required). */
+export async function trackCloudOrder(opts: {
+  orderNumber: string;
+  email: string;
+}): Promise<CloudOrder | null> {
+  const orderNumber = opts.orderNumber.trim();
+  const email = opts.email.trim().toLowerCase();
+  if (!orderNumber || !email) return null;
+  try {
+    return mapCloudOrder(
+      await cloudFetchJson<unknown>("/orders/track", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ order_number: orderNumber, email }),
+      }),
+    );
+  } catch (e) {
+    if (e instanceof WooCommerceFetchError && (e.status === 404 || e.status === 400)) return null;
+    throw e;
+  }
+}
+
+export type DpdPonto = {
+  id: string;
+  name: string;
+  street: string;
+  house_number?: string;
+  city: string;
+  postcode: string;
+  latitude?: number | null;
+  longitude?: number | null;
+  distance_km?: number | null;
+  network_type?: string | null;
+};
+
+export async function fetchDpdPontos(query: {
+  address?: string;
+  postalCode?: string;
+  city?: string;
+  country?: string;
+  limit?: number;
+}): Promise<DpdPonto[]> {
+  const params = new URLSearchParams();
+  if (query.address?.trim()) params.set("address", query.address.trim());
+  if (query.postalCode?.trim()) params.set("postal_code", query.postalCode.trim());
+  if (query.city?.trim()) params.set("city", query.city.trim());
+  if (query.country?.trim()) params.set("country", query.country.trim());
+  params.set("limit", String(query.limit ?? 10));
+  const data = await cloudFetchJson<{ items?: DpdPonto[] }>(`/shipping/dpd-pontos?${params.toString()}`);
+  return Array.isArray(data.items) ? data.items : [];
 }
 
 export async function createCloudOrder(payload: {
@@ -1309,11 +1691,16 @@ export async function createCloudOrder(payload: {
   payment_method: string;
   shipping_method?: string;
   notes?: string;
+  dpd_ponto?: DpdPonto;
+  stripe_payment_intent_id?: string;
+  stripe_checkout_session_id?: string;
+  /** Order channel: samphone.eu | mobile-app | website */
+  source?: string;
 }): Promise<CloudOrder> {
   const data = await cloudFetchJson<unknown>("/orders", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify(payload),
+    body: JSON.stringify({ source: "samphone.eu", ...payload }),
   });
   return mapCloudOrder(data) ?? { id: "ok", createdAt: new Date().toISOString(), status: "processing", lines: [] };
 }
@@ -1337,12 +1724,93 @@ export type CheckoutDraft = {
   shipping_method: string;
   payment_method: string;
   notes: string;
+  dpd_ponto?: DpdPonto;
+  stripe_checkout_session_id?: string;
 };
+
+export type QrShopIntentResponse = {
+  payment_id: string;
+  status_token: string;
+  client_secret: string;
+  amount_cents: number;
+  amount_eur: number;
+  currency: string;
+  status: string;
+  publishable_key: string;
+  purpose: string;
+  payment_method_types?: string[];
+};
+
+export type QrShopStatusResponse = {
+  payment_id: string;
+  amount_cents: number;
+  amount_eur: number;
+  currency: string;
+  status: string;
+  raw_status?: string;
+  message: string;
+  customer_name?: string;
+  customer_email?: string;
+  payment_reference?: string;
+  purpose?: string;
+};
+
+/** Create a customer-entered-amount PaymentIntent for the shop QR /pay page. */
+export async function createQrShopPaymentIntent(input: {
+  amount: string | number;
+  customerName?: string;
+  customerEmail?: string;
+  paymentReference?: string;
+}): Promise<QrShopIntentResponse> {
+  return cloudFetchJson<QrShopIntentResponse>("/payments/qr/intent", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      amount: input.amount,
+      customer_name: input.customerName || "",
+      customer_email: input.customerEmail || "",
+      payment_reference: input.paymentReference || "",
+    }),
+  });
+}
+
+/** Poll QR payment status. Requires the opaque status_token from create. */
+export async function fetchQrShopPaymentStatus(
+  paymentId: string,
+  statusToken: string,
+): Promise<QrShopStatusResponse> {
+  const id = encodeURIComponent(String(paymentId || "").trim());
+  const token = encodeURIComponent(String(statusToken || "").trim());
+  return cloudFetchJson<QrShopStatusResponse>(`/payments/qr/${id}?token=${token}`);
+}
+
+export async function fetchAdminQrPayments(
+  limit = 100,
+  authToken?: string,
+): Promise<{ items: Record<string, unknown>[]; count?: number }> {
+  const data = await cloudFetchJson<unknown>(`/admin/qr-payments?limit=${limit}`, {
+    headers: authHeaders(authToken),
+  });
+  if (data && typeof data === "object" && Array.isArray((data as { items?: unknown }).items)) {
+    return data as { items: Record<string, unknown>[]; count?: number };
+  }
+  return { items: [] };
+}
 
 export async function startStripeCheckout(
   items: { productId: string; quantity: number }[],
-  extra?: { successPath?: string },
-): Promise<string> {
+  extra?: {
+    successPath?: string;
+    shippingMethod?: string;
+    country?: string;
+    paymentMethod?: string;
+    fullName?: string;
+    phone?: string;
+    address?: string;
+    city?: string;
+    postalCode?: string;
+  },
+): Promise<{ url: string; sessionId: string }> {
   if (items.length === 0) throw new WooCommerceFetchError("Cart is empty.");
   const cartItems = items.map((row) => ({ product_id: row.productId, quantity: row.quantity }));
   try {
@@ -1356,21 +1824,33 @@ export async function startStripeCheckout(
   }
   const origin = window.location.origin;
   const successPath = extra?.successPath ?? "/checkout?checkout=success";
-  const data = await cloudFetchJson<{ url?: string; checkout_url?: string; session_url?: string }>(
-    "/payments/stripe/checkout-session",
-    {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        success_url: `${origin}${successPath}`,
-        cancel_url: `${origin}/cart?checkout=cancel`,
-        items: cartItems,
-      }),
-    },
-  );
+  const data = await cloudFetchJson<{
+    url?: string;
+    checkout_url?: string;
+    session_url?: string;
+    session_id?: string;
+    checkout_session_id?: string;
+  }>("/payments/stripe/checkout-session", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      success_url: `${origin}${successPath}`,
+      cancel_url: `${origin}/cart?checkout=cancel`,
+      items: cartItems,
+      shipping_method: extra?.shippingMethod || "",
+      country: extra?.country || "",
+      payment_method: extra?.paymentMethod || "",
+      full_name: extra?.fullName || "",
+      phone: extra?.phone || "",
+      address: extra?.address || "",
+      city: extra?.city || "",
+      postal_code: extra?.postalCode || "",
+    }),
+  });
   const url = data.url || data.checkout_url || data.session_url;
+  const sessionId = data.session_id || data.checkout_session_id || "";
   if (!url) throw new WooCommerceFetchError("Checkout session did not return a URL.");
-  return url;
+  return { url, sessionId };
 }
 
 export type AdminWholesaleUser = {
@@ -1492,20 +1972,34 @@ function asAdminUser(raw: unknown): AdminWholesaleUser | null {
     (typeof o.display_name === "string" && o.display_name.trim()) ||
     email.split("@")[0] ||
     id;
+  const source = typeof o.source === "string" ? o.source : undefined;
+  const websiteAccount = source === "website" || id.startsWith("wp-");
+  const rawAccountType =
+    typeof o.accountType === "string" ? o.accountType : typeof o.account_type === "string" ? o.account_type : undefined;
   return {
     id: id || email,
     email,
     name: display,
     role: typeof o.role === "string" ? o.role : undefined,
     createdAt,
-    accountType: typeof o.accountType === "string" ? o.accountType : typeof o.account_type === "string" ? o.account_type : undefined,
+    accountType: rawAccountType || (websiteAccount ? "b2c" : undefined),
     wholesaleStatus:
       typeof o.wholesaleStatus === "string"
         ? o.wholesaleStatus
         : typeof o.wholesale_status === "string"
           ? o.wholesale_status
           : undefined,
-    isWholesale: o.isWholesale === true || o.is_wholesale === true,
+    isWholesale: (() => {
+      const st =
+        typeof o.wholesaleStatus === "string"
+          ? o.wholesaleStatus
+          : typeof o.wholesale_status === "string"
+            ? o.wholesale_status
+            : "";
+      if (String(st).toLowerCase() === "approved") return true;
+      if (["pending", "rejected", "suspended"].includes(String(st).toLowerCase())) return false;
+      return o.isWholesale === true || o.is_wholesale === true;
+    })(),
     accountDiscountPercent: parseAccountDiscountPercent(
       o.accountDiscountPercent ?? o.account_discount_percent ?? o.discountPercent ?? o.discount_percent,
     ),
@@ -1520,7 +2014,7 @@ function asAdminUser(raw: unknown): AdminWholesaleUser | null {
           ? o.company_address
           : undefined,
     phone: phone || undefined,
-    source: typeof o.source === "string" ? o.source : undefined,
+    source: websiteAccount ? "website" : source,
     isWholesaleRole: o.isWholesaleRole === true || o.is_wholesale_role === true,
   };
 }
@@ -1570,14 +2064,29 @@ export async function fetchAdminUsers(authToken: string): Promise<AdminWholesale
 }
 
 export async function fetchAdminWebsiteCustomers(authToken?: string): Promise<AdminWholesaleUser[]> {
-  const data = await cloudFetchJson<unknown>("/admin/users/website?limit=2000", {
-    headers: authHeaders(authToken),
-  });
-  return sortNewestFirst(
-    unwrapList(data)
+  const headers = authHeaders(authToken);
+  const pageSize = 2000;
+  const all: AdminWholesaleUser[] = [];
+  let offset = 0;
+  // Keep paging until the API says there are no more WP rows (do not stop early when
+  // staff/placeholder filtering shrinks a page below pageSize).
+  for (let page = 0; page < 100; page += 1) {
+    const data = await cloudFetchJson<unknown>(`/admin/users/website?limit=${pageSize}&offset=${offset}`, {
+      headers,
+    });
+    const chunk = unwrapList(data)
       .map(asAdminUser)
-      .filter((u): u is AdminWholesaleUser => u != null && !isPlaceholderAdminUser(u)),
-  );
+      .filter((u): u is AdminWholesaleUser => u != null && !isPlaceholderAdminUser(u));
+    all.push(...chunk);
+    const o = data && typeof data === "object" ? (data as { has_more?: boolean; total?: number; limit?: number }) : {};
+    const step = typeof o.limit === "number" && o.limit > 0 ? o.limit : pageSize;
+    offset += step;
+    if (o.has_more === false) break;
+    if (typeof o.total === "number" && offset >= o.total) break;
+    // Empty page with unknown has_more → stop; otherwise keep going.
+    if (chunk.length === 0 && o.has_more !== true) break;
+  }
+  return sortNewestFirst(all);
 }
 
 export async function fetchAdminWholesaleRequests(authToken: string): Promise<AdminWholesaleUser[]> {
@@ -1678,8 +2187,9 @@ export async function fetchAdminOrders(
   items: Record<string, unknown>[];
   counts?: { all?: number; website?: number; app?: number };
 }> {
-  const headers = authToken ? { Authorization: `Bearer ${authToken}` } : undefined;
-  const data = await cloudFetchJson<unknown>(`/admin/orders?limit=${limit}`, headers ? { headers } : undefined);
+  const data = await cloudFetchJson<unknown>(`/admin/orders?limit=${limit}`, {
+    headers: authHeaders(authToken),
+  });
   if (data && typeof data === "object" && Array.isArray((data as { items?: unknown }).items)) {
     return data as { items: Record<string, unknown>[]; counts?: { all?: number; website?: number; app?: number } };
   }
@@ -1687,7 +2197,262 @@ export async function fetchAdminOrders(
   return { items: [] };
 }
 
-export async function fetchAdminProductList(q = "", limit = 80, offset = 0): Promise<{
+export async function returnAdminOrderAmount(
+  orderId: string,
+  authToken?: string,
+): Promise<Record<string, unknown>> {
+  const id = String(orderId || "").trim();
+  if (!id) throw new Error("Missing order id");
+  return cloudFetchJson<Record<string, unknown>>(
+    `/admin/orders/${encodeURIComponent(id)}/return-amount`,
+    { method: "POST", headers: authHeaders(authToken) },
+  );
+}
+
+export async function fetchAdminOrder(
+  orderId: string,
+  authToken?: string,
+): Promise<Record<string, unknown>> {
+  const id = String(orderId || "").trim();
+  if (!id) throw new Error("Missing order id");
+  return cloudFetchJson<Record<string, unknown>>(`/admin/orders/${encodeURIComponent(id)}`, {
+    headers: authHeaders(authToken),
+  });
+}
+
+export async function editAdminOrder(
+  orderId: string,
+  body: Record<string, unknown>,
+  authToken?: string,
+): Promise<Record<string, unknown>> {
+  const id = String(orderId || "").trim();
+  if (!id) throw new Error("Missing order id");
+  return cloudFetchJson<Record<string, unknown>>(`/admin/orders/${encodeURIComponent(id)}`, {
+    method: "PUT",
+    headers: { ...authHeaders(authToken), "Content-Type": "application/json" },
+    body: JSON.stringify(body),
+  });
+}
+
+export async function deleteAdminOrder(
+  orderId: string,
+  authToken?: string,
+): Promise<{ ok?: boolean; id?: string }> {
+  const id = String(orderId || "").trim();
+  if (!id) throw new Error("Missing order id");
+  return cloudFetchJson<{ ok?: boolean; id?: string }>(`/admin/orders/${encodeURIComponent(id)}`, {
+    method: "DELETE",
+    headers: authHeaders(authToken),
+  });
+}
+
+export type CreateDpdShipmentInput = {
+  order_id: string;
+  recipient_name: string;
+  recipient_address: string;
+  recipient_zip_code: string;
+  recipient_city: string;
+  recipient_country?: string;
+  recipient_phone: string;
+  recipient_email?: string;
+  weight_kg: number;
+  num_volumes?: number;
+  reference?: string;
+  instructions?: string;
+  pickup_store_number?: string;
+  use_pickup_store?: boolean;
+  pickup_store_name?: string;
+};
+
+export type DpdShipmentResult = {
+  id: string;
+  order_id: string;
+  num_guia?: string | null;
+  label_url?: string | null;
+  tracking_url?: string | null;
+  status: string;
+  carrier?: string;
+};
+
+export async function createDpdShipment(
+  body: CreateDpdShipmentInput,
+  authToken?: string,
+): Promise<DpdShipmentResult> {
+  return cloudFetchJson<DpdShipmentResult>("/shipments", {
+    method: "POST",
+    headers: { ...authHeaders(authToken), "Content-Type": "application/json" },
+    body: JSON.stringify(body),
+  });
+}
+
+export async function fetchDpdShipment(
+  orderId: string,
+  authToken?: string,
+): Promise<DpdShipmentResult | null> {
+  try {
+    return await cloudFetchJson<DpdShipmentResult>(`/shipments/${encodeURIComponent(orderId)}`, {
+      headers: authHeaders(authToken),
+    });
+  } catch (e) {
+    if (e instanceof WooCommerceFetchError && e.status === 404) return null;
+    throw e;
+  }
+}
+
+/** Download the DPD label PDF for an order (authenticated). */
+export async function downloadDpdLabel(orderId: string, authToken?: string, filename?: string): Promise<void> {
+  const id = String(orderId || "").trim();
+  if (!id) throw new Error("Missing order id");
+  const headers = new Headers(authHeaders(authToken));
+  headers.set("Accept", "application/pdf");
+  const urls = cloudRequestUrls(`/shipments/${encodeURIComponent(id)}/label`);
+  let lastErr: Error | null = null;
+  for (const url of urls) {
+    try {
+      const res = await fetchWithTimeout(url, { headers });
+      if (!res.ok) {
+        lastErr = new WooCommerceFetchError(await res.text().catch(() => "Label download failed"), res.status);
+        continue;
+      }
+      const blob = await res.blob();
+      const objectUrl = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = objectUrl;
+      a.download = filename || `dpd-label-${id}.pdf`;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      URL.revokeObjectURL(objectUrl);
+      return;
+    } catch (e) {
+      lastErr = e instanceof Error ? e : new Error("Label download failed");
+    }
+  }
+  throw lastErr || new Error("Label download failed");
+}
+
+async function fetchAdminFaturaBlob(orderId: string, authToken?: string): Promise<{ blob: Blob; filename: string }> {
+  const id = String(orderId || "").trim();
+  if (!id) throw new Error("Missing order id");
+  const headers = new Headers(authHeaders(authToken));
+  headers.set("Accept", "application/pdf");
+  const urls = cloudRequestUrls(`/admin/orders/${encodeURIComponent(id)}/fatura.pdf`);
+  let lastErr: Error | null = null;
+  for (const url of urls) {
+    try {
+      const res = await fetchWithTimeout(url, { headers });
+      if (!res.ok) {
+        lastErr = new WooCommerceFetchError(await res.text().catch(() => "Fatura download failed"), res.status);
+        continue;
+      }
+      const cd = res.headers.get("Content-Disposition") || "";
+      const match = /filename="?([^";]+)"?/i.exec(cd);
+      const filename = match?.[1]?.trim() || `fatura-${id}.pdf`;
+      return { blob: await res.blob(), filename };
+    } catch (e) {
+      lastErr = e instanceof Error ? e : new Error("Fatura download failed");
+    }
+  }
+  throw lastErr || new Error("Fatura download failed");
+}
+
+/** Download Portuguese-style ORIGINAL fatura PDF (provisional until AT API). */
+export async function downloadAdminFatura(orderId: string, authToken?: string, filename?: string): Promise<void> {
+  const { blob, filename: serverName } = await fetchAdminFaturaBlob(orderId, authToken);
+  const objectUrl = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = objectUrl;
+  a.download = filename || serverName;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  URL.revokeObjectURL(objectUrl);
+}
+
+/** Open fatura PDF in a new tab ready to print. */
+export async function printAdminFatura(orderId: string, authToken?: string): Promise<void> {
+  const { blob } = await fetchAdminFaturaBlob(orderId, authToken);
+  const objectUrl = URL.createObjectURL(blob);
+  const win = window.open(objectUrl, "_blank", "noopener,noreferrer");
+  if (!win) {
+    URL.revokeObjectURL(objectUrl);
+    throw new Error("Pop-up blocked — allow pop-ups to print the fatura.");
+  }
+  // Revoke after the tab has time to load the blob URL.
+  window.setTimeout(() => URL.revokeObjectURL(objectUrl), 60_000);
+}
+
+/** Email the fatura PDF to the customer. */
+export async function emailAdminFatura(
+  orderId: string,
+  authToken?: string,
+): Promise<{ ok: boolean; email: string; filename: string }> {
+  const id = String(orderId || "").trim();
+  if (!id) throw new Error("Missing order id");
+  return cloudFetchJson<{ ok: boolean; email: string; filename: string }>(
+    `/admin/orders/${encodeURIComponent(id)}/fatura/email`,
+    { method: "POST", headers: authHeaders(authToken) },
+  );
+}
+
+export async function fetchAdminCheckoutDrafts(
+  limit = 200,
+  authToken?: string,
+): Promise<{ items: Record<string, unknown>[]; counts?: { checkout_drafts?: number } }> {
+  const data = await cloudFetchJson<unknown>(`/admin/checkout-drafts?limit=${limit}`, {
+    headers: authHeaders(authToken),
+  });
+  if (data && typeof data === "object" && Array.isArray((data as { items?: unknown }).items)) {
+    return data as { items: Record<string, unknown>[]; counts?: { checkout_drafts?: number } };
+  }
+  return { items: [] };
+}
+
+/** Sync cart to cloud so abandoned-cart emails work (website + app). */
+export async function syncCloudCart(
+  items: { productId: string; quantity: number; title?: string; price?: number }[],
+  subtotal = 0,
+): Promise<void> {
+  if (!getStoredApiJwt()) return;
+  const payload = {
+    items: items.map((row) => ({
+      product_id: row.productId,
+      quantity: row.quantity,
+      title: row.title || "",
+      price: row.price || 0,
+    })),
+    subtotal,
+  };
+  if (items.length === 0) {
+    await cloudFetchJson("/cart", { method: "DELETE" }).catch(() => undefined);
+    return;
+  }
+  await cloudFetchJson("/cart", {
+    method: "PUT",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+  });
+}
+
+/** Sync wishlist + recently viewed for engagement emails (website + app). */
+export async function syncEngagementActivity(payload: {
+  wishlist?: { product_id: string; title?: string; image?: string }[];
+  viewed?: { product_id: string; title?: string; image?: string }[];
+}): Promise<void> {
+  if (!getStoredApiJwt()) return;
+  await cloudFetchJson("/engagement/activity", {
+    method: "PUT",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+  });
+}
+
+export async function fetchAdminProductList(
+  q = "",
+  limit = 80,
+  offset = 0,
+  opts?: { inStock?: boolean | null; newArrival?: boolean | null },
+): Promise<{
   total?: number;
   has_more?: boolean;
   items: Record<string, unknown>[];
@@ -1697,13 +2462,18 @@ export async function fetchAdminProductList(q = "", limit = 80, offset = 0): Pro
   params.set("limit", String(limit));
   params.set("offset", String(offset));
   params.set("sort", "date_desc");
+  if (opts?.inStock === true) params.set("in_stock", "true");
+  if (opts?.inStock === false) params.set("in_stock", "false");
+  if (opts?.newArrival === true) params.set("new_arrival", "true");
+  if (opts?.newArrival === false) params.set("new_arrival", "false");
   const qs = params.toString();
   let lastError: unknown = null;
   const jwt = getStoredApiJwt();
   if (jwt) {
     try {
       const page = parseProductPage(await cloudFetchJson<unknown>(`/admin/products?${qs}`));
-      if (page.items.length) {
+      // Empty exact filter (e.g. no OOS) is still a valid admin response — don't fall back to public catalog.
+      if (page.items.length || page.total != null || opts?.inStock != null || opts?.newArrival != null) {
         const more =
           Boolean(page.has_more) ||
           (page.total != null && offset + page.items.length < page.total) ||
@@ -1737,11 +2507,44 @@ export async function editAdminProduct(
   productId: string,
   body: Record<string, string | boolean | number | null>,
 ): Promise<Record<string, unknown>> {
-  return cloudFetchJson(`/admin/products/${encodeURIComponent(productId)}/edit`, {
-    method: "PUT",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify(body),
-  });
+  const updated = await cloudFetchJson<Record<string, unknown>>(
+    `/admin/products/${encodeURIComponent(productId)}/edit`,
+    {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+      cache: "no-store",
+    },
+  );
+  clearModelCatalogCaches();
+  return updated;
+}
+
+/** Admin-curated New Arrivals toggle — drives /new + home New Arrivals carousel. */
+export async function setAdminNewArrival(
+  productId: string,
+  newArrival: boolean,
+): Promise<{ id?: string; new_arrival?: boolean }> {
+  const updated = await cloudFetchJson<{ id?: string; new_arrival?: boolean }>(
+    `/admin/products/${encodeURIComponent(productId)}/new-arrival`,
+    {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ new_arrival: newArrival }),
+      cache: "no-store",
+    },
+  );
+  clearModelCatalogCaches();
+  return updated;
+}
+
+export const NEW_ARRIVAL_CHANGED_EVENT = "samphone:new-arrival-changed";
+
+export function notifyNewArrivalChanged(productId: string, newArrival: boolean) {
+  if (typeof window === "undefined") return;
+  window.dispatchEvent(
+    new CustomEvent(NEW_ARRIVAL_CHANGED_EVENT, { detail: { productId, newArrival } }),
+  );
 }
 
 export async function createAdminProduct(body: {
@@ -1755,17 +2558,42 @@ export async function createAdminProduct(body: {
   taxonomy_top?: string;
   taxonomy_sub?: string;
 }): Promise<Record<string, unknown>> {
-  return cloudFetchJson("/admin/products", {
+  const created = await cloudFetchJson<Record<string, unknown>>("/admin/products", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(body),
+    cache: "no-store",
   });
+  clearModelCatalogCaches();
+  return created;
 }
 
 export async function deleteAdminProduct(productId: string): Promise<void> {
   await cloudFetchJson(`/admin/products/${encodeURIComponent(productId)}`, {
     method: "DELETE",
+    cache: "no-store",
   });
+  clearModelCatalogCaches();
+}
+
+/** Upload a product image file (admin edit). Returns public image_url override. */
+export async function uploadAdminProductImage(
+  productId: string,
+  file: File,
+  authToken?: string,
+): Promise<{ ok: boolean; image_url: string; product?: Record<string, unknown> }> {
+  const id = String(productId || "").trim();
+  if (!id) throw new Error("Missing product id");
+  if (!file) throw new Error("Choose an image file");
+  const fd = new FormData();
+  fd.append("file", file);
+  const headers: Record<string, string> = { Accept: "application/json" };
+  const jwt = (authToken || getStoredApiJwt() || "").trim();
+  if (jwt) headers.Authorization = `Bearer ${jwt}`;
+  return cloudFetchJson<{ ok: boolean; image_url: string; product?: Record<string, unknown> }>(
+    `/admin/products/${encodeURIComponent(id)}/image`,
+    { method: "POST", headers, body: fd },
+  );
 }
 
 export async function patchAdminProduct(
@@ -1786,18 +2614,29 @@ export async function submitContactLead(body: {
   subject?: string;
   message: string;
 }): Promise<void> {
+  const { getRecaptchaToken } = await import("@/lib/recaptcha");
+  const recaptcha_token = await getRecaptchaToken("contact");
   await cloudFetchJson("/leads/contact", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify(body),
+    body: JSON.stringify({ ...body, recaptcha_token }),
   });
 }
 
-export async function subscribeNewsletter(email: string): Promise<void> {
+export async function subscribeNewsletter(
+  email: string,
+  opts?: { marketingOptIn?: boolean; recaptchaToken?: string },
+): Promise<void> {
+  const { getRecaptchaToken } = await import("@/lib/recaptcha");
+  const recaptcha_token = opts?.recaptchaToken ?? (await getRecaptchaToken("newsletter"));
   await cloudFetchJson("/leads/newsletter", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ email }),
+    body: JSON.stringify({
+      email,
+      marketing_opt_in: opts?.marketingOptIn === true,
+      recaptcha_token,
+    }),
   });
 }
 
@@ -1813,6 +2652,323 @@ export async function submitTradeInLead(body: Record<string, unknown>): Promise<
   await cloudFetchJson("/leads/trade-in", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(body),
+  });
+}
+
+/* —— Admin: automatic product image finder —— */
+
+function adminAuthHeaders(token?: string | null): HeadersInit {
+  const headers: Record<string, string> = { "Content-Type": "application/json", Accept: "application/json" };
+  const jwt = (token || getStoredApiJwt() || "").trim();
+  if (jwt) headers.Authorization = `Bearer ${jwt}`;
+  return headers;
+}
+
+export async function fetchImageFinderStatus(token?: string | null) {
+  return cloudFetchJson<Record<string, unknown>>("/admin/image-finder/status", {
+    headers: adminAuthHeaders(token),
+  });
+}
+
+export async function fetchImageFinderMissing(
+  opts: { q?: string; limit?: number; offset?: number; token?: string | null } = {},
+) {
+  const params = new URLSearchParams();
+  if (opts.q?.trim()) params.set("q", opts.q.trim());
+  params.set("limit", String(opts.limit ?? 40));
+  params.set("offset", String(opts.offset ?? 0));
+  return cloudFetchJson<{
+    items: Record<string, unknown>[];
+    total?: number;
+    has_more?: boolean;
+  }>(`/admin/image-finder/missing?${params}`, { headers: adminAuthHeaders(opts.token) });
+}
+
+export async function fetchImageFinderItems(
+  opts: { status?: string; jobId?: number; limit?: number; offset?: number; token?: string | null } = {},
+) {
+  const params = new URLSearchParams();
+  if (opts.status) params.set("status", opts.status);
+  if (opts.jobId != null) params.set("job_id", String(opts.jobId));
+  params.set("limit", String(opts.limit ?? 40));
+  params.set("offset", String(opts.offset ?? 0));
+  return cloudFetchJson<{
+    items: { item: Record<string, unknown>; top_candidate?: Record<string, unknown> | null }[];
+    total?: number;
+  }>(`/admin/image-finder/items?${params}`, { headers: adminAuthHeaders(opts.token) });
+}
+
+export async function fetchImageFinderItemDetail(itemId: number, token?: string | null) {
+  return cloudFetchJson<{
+    item: Record<string, unknown>;
+    candidates: Record<string, unknown>[];
+    logs: Record<string, unknown>[];
+  }>(`/admin/image-finder/items/${itemId}`, { headers: adminAuthHeaders(token) });
+}
+
+export async function fetchImageFinderLogs(
+  opts: { jobId?: number; itemId?: number; limit?: number; token?: string | null } = {},
+) {
+  const params = new URLSearchParams();
+  if (opts.jobId != null) params.set("job_id", String(opts.jobId));
+  if (opts.itemId != null) params.set("item_id", String(opts.itemId));
+  params.set("limit", String(opts.limit ?? 100));
+  return cloudFetchJson<{ items: Record<string, unknown>[] }>(`/admin/image-finder/logs?${params}`, {
+    headers: adminAuthHeaders(opts.token),
+  });
+}
+
+export async function startImageFinderBatch(
+  body: {
+    dry_run?: boolean;
+    batch_size?: number;
+    auto_apply?: boolean;
+    product_ids?: string[];
+    download_images?: boolean;
+    custom_query?: string;
+  },
+  token?: string | null,
+) {
+  return cloudFetchJson<Record<string, unknown>>("/admin/image-finder/batch", {
+    method: "POST",
+    headers: adminAuthHeaders(token),
+    body: JSON.stringify({
+      dry_run: body.dry_run ?? true,
+      batch_size: body.batch_size ?? 5,
+      auto_apply: body.auto_apply ?? false,
+      product_ids: body.product_ids,
+      download_images: body.download_images ?? true,
+      custom_query: body.custom_query,
+    }),
+  });
+}
+
+export async function retryImageFinderItem(
+  itemId: number,
+  body: { dry_run?: boolean | null; auto_apply?: boolean } = {},
+  token?: string | null,
+) {
+  return cloudFetchJson<Record<string, unknown>>(`/admin/image-finder/items/${itemId}/retry`, {
+    method: "POST",
+    headers: adminAuthHeaders(token),
+    body: JSON.stringify(body),
+  });
+}
+
+export async function approveImageFinderCandidate(
+  candidateId: number,
+  opts: {
+    dry_run?: boolean;
+    acknowledge_uncertain?: boolean;
+    token?: string | null;
+  } = {},
+) {
+  return cloudFetchJson<Record<string, unknown>>(`/admin/image-finder/candidates/${candidateId}/approve`, {
+    method: "POST",
+    headers: adminAuthHeaders(opts.token),
+    body: JSON.stringify({
+      dry_run: opts.dry_run ?? false,
+      acknowledge_uncertain: opts.acknowledge_uncertain ?? false,
+    }),
+  });
+}
+
+export async function rejectImageFinderCandidate(candidateId: number, token?: string | null) {
+  return cloudFetchJson<Record<string, unknown>>(`/admin/image-finder/candidates/${candidateId}/reject`, {
+    method: "POST",
+    headers: adminAuthHeaders(token),
+    body: JSON.stringify({}),
+  });
+}
+
+export async function previewSupplierCatalogue(
+  file: File,
+  opts: { companionImages?: File[]; token?: string | null } = {},
+) {
+  const fd = new FormData();
+  fd.append("file", file);
+  for (const img of opts.companionImages || []) fd.append("images", img);
+  const headers: Record<string, string> = { Accept: "application/json" };
+  const jwt = (opts.token || getStoredApiJwt() || "").trim();
+  if (jwt) headers.Authorization = `Bearer ${jwt}`;
+  return cloudFetchJson<Record<string, unknown>>("/admin/image-finder/supplier-catalogue/preview", {
+    method: "POST",
+    headers,
+    body: fd,
+  });
+}
+
+export async function previewLocalImages(
+  images: File[],
+  opts: { mapping?: File | null; token?: string | null } = {},
+) {
+  const fd = new FormData();
+  for (const img of images) fd.append("files", img);
+  if (opts.mapping) fd.append("mapping", opts.mapping);
+  const headers: Record<string, string> = { Accept: "application/json" };
+  const jwt = (opts.token || getStoredApiJwt() || "").trim();
+  if (jwt) headers.Authorization = `Bearer ${jwt}`;
+  return cloudFetchJson<Record<string, unknown>>("/admin/image-finder/local-images/preview", {
+    method: "POST",
+    headers,
+    body: fd,
+  });
+}
+
+export async function applyStagedImageFinderRows(
+  body: {
+    session_id: string;
+    row_keys: string[];
+    confirm: boolean;
+    confirm_commercial_permission: boolean;
+    dry_run?: boolean;
+  },
+  token?: string | null,
+) {
+  return cloudFetchJson<Record<string, unknown>>("/admin/image-finder/staged/apply", {
+    method: "POST",
+    headers: adminAuthHeaders(token),
+    body: JSON.stringify({
+      session_id: body.session_id,
+      row_keys: body.row_keys,
+      confirm: body.confirm,
+      confirm_commercial_permission: body.confirm_commercial_permission,
+      dry_run: body.dry_run ?? true,
+    }),
+  });
+}
+
+export async function fetchCatalogueImageInventory(token?: string | null) {
+  return cloudFetchJson<Record<string, unknown>>("/admin/image-finder/catalogue-images", {
+    headers: adminAuthHeaders(token),
+  });
+}
+
+export async function runImageFinderAutoFind(
+  body: {
+    mode?: "scan_only" | "validate" | "auto_apply";
+    batch_size?: number;
+    offset?: number;
+    max_products?: number;
+    download_validate?: boolean;
+    include_web?: boolean;
+    confirm_auto_apply?: boolean;
+    admin_confirmed_permission?: boolean;
+  } = {},
+  token?: string | null,
+) {
+  return cloudFetchJson<Record<string, unknown>>("/admin/image-finder/auto-find", {
+    method: "POST",
+    headers: adminAuthHeaders(token),
+    body: JSON.stringify({
+      mode: body.mode ?? "scan_only",
+      batch_size: body.batch_size ?? 10,
+      offset: body.offset ?? 0,
+      max_products: body.max_products ?? 25,
+      download_validate: body.download_validate ?? false,
+      include_web: body.include_web ?? true,
+      confirm_auto_apply: body.confirm_auto_apply ?? false,
+      admin_confirmed_permission: body.admin_confirmed_permission ?? false,
+    }),
+  });
+}
+
+/* —— Admin: image rights evidence register (not live catalogue) —— */
+
+export async function fetchImageRightsMeta(token?: string | null) {
+  return cloudFetchJson<{
+    statuses: { id: string; label: string }[];
+    verified_statuses: string[];
+    evidence_types: string[];
+    catalogue_apply_enabled: boolean;
+    disclaimer: string;
+  }>("/admin/image-rights/meta", { headers: adminAuthHeaders(token) });
+}
+
+export async function fetchImageRightsSummary(token?: string | null) {
+  return cloudFetchJson<{
+    total_groups: number;
+    by_status: Record<string, number>;
+    pending_products_affected: number;
+    verified_products_affected: number;
+    evidence_records: number;
+    catalogue_apply_enabled: boolean;
+    note: string;
+  }>("/admin/image-rights/summary", { headers: adminAuthHeaders(token) });
+}
+
+export async function fetchImageRightsGroups(
+  opts: {
+    status?: string;
+    q?: string;
+    limit?: number;
+    offset?: number;
+    token?: string | null;
+  } = {},
+) {
+  const params = new URLSearchParams();
+  if (opts.status) params.set("status", opts.status);
+  if (opts.q?.trim()) params.set("q", opts.q.trim());
+  params.set("limit", String(opts.limit ?? 40));
+  params.set("offset", String(opts.offset ?? 0));
+  return cloudFetchJson<{
+    items: Record<string, unknown>[];
+    total: number;
+    limit: number;
+    offset: number;
+    has_more: boolean;
+    status_labels: Record<string, string>;
+  }>(`/admin/image-rights/groups?${params}`, { headers: adminAuthHeaders(opts.token) });
+}
+
+export async function fetchImageRightsGroupDetail(groupId: number, token?: string | null) {
+  return cloudFetchJson<{
+    item: Record<string, unknown>;
+    status_labels: Record<string, string>;
+  }>(`/admin/image-rights/groups/${groupId}`, { headers: adminAuthHeaders(token) });
+}
+
+export async function syncImageRightsRegister(
+  body: { max_groups?: number } = {},
+  token?: string | null,
+) {
+  return cloudFetchJson<Record<string, unknown>>("/admin/image-rights/sync", {
+    method: "POST",
+    headers: adminAuthHeaders(token),
+    body: JSON.stringify(body),
+  });
+}
+
+export async function addImageRightsEvidence(
+  groupId: number,
+  body: { evidence_type: string; summary: string; reference_url?: string },
+  token?: string | null,
+) {
+  return cloudFetchJson<{
+    ok: boolean;
+    evidence: Record<string, unknown>;
+    item: Record<string, unknown>;
+  }>(`/admin/image-rights/groups/${groupId}/evidence`, {
+    method: "POST",
+    headers: adminAuthHeaders(token),
+    body: JSON.stringify(body),
+  });
+}
+
+export async function setImageRightsStatus(
+  groupId: number,
+  body: { status: string; notes?: string },
+  token?: string | null,
+) {
+  return cloudFetchJson<{
+    ok: boolean;
+    item: Record<string, unknown>;
+    catalogue_apply_enabled: boolean;
+    message: string;
+  }>(`/admin/image-rights/groups/${groupId}/status`, {
+    method: "POST",
+    headers: adminAuthHeaders(token),
     body: JSON.stringify(body),
   });
 }

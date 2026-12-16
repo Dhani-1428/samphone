@@ -164,7 +164,16 @@ def model_matches_brand_request(name: str, stored_brand: str, requested: str) ->
             return True
         if re.search(r"\b(iphone|ipad)\b", hay) or "i phone" in hay or "i pad" in hay or "apple watch" in hay:
             return True
+        # Bare "14 Pro" style Woo categories — Apple only, never Xiaomi/Samsung pages.
         return bool(re.fullmatch(r"(?:se\s*20\d{2}|\d{1,2}s?\s*(?:pro max|pro|plus|mini))", hay))
+    if req in {"xiaomi", "redmi", "poco"}:
+        if stored in {"xiaomi", "redmi", "poco"}:
+            return True
+        return bool(re.search(r"\b(xiaomi|redmi|poco)\b", hay) or re.search(r"\bmi\b", hay))
+    if req in {"samsung", "galaxy"}:
+        if stored in {"samsung", "galaxy"}:
+            return True
+        return bool(re.search(r"\b(samsung|galaxy)\b", hay) or re.fullmatch(r"s\d{1,2}(?:\s*(?:fe|plus|\+|ultra))?", hay))
     if req in {"oppo", "oppo-reno", "opporeno"}:
         return stored == "oppo" or bool(re.search(r"\b(oppo|reno)\b", hay))
     if req in {"oneplus", "one-plus", "one plus"}:
@@ -174,6 +183,11 @@ def model_matches_brand_request(name: str, stored_brand: str, requested: str) ->
     aliases = {
         "iphone": {"apple", "iphone"},
         "apple": {"apple", "iphone"},
+        "xiaomi": {"xiaomi", "redmi", "poco"},
+        "redmi": {"xiaomi", "redmi", "poco"},
+        "poco": {"xiaomi", "redmi", "poco"},
+        "samsung": {"samsung", "galaxy"},
+        "galaxy": {"samsung", "galaxy"},
         "google-pixel": {"google pixel", "google", "pixel"},
         "google": {"google pixel", "google", "pixel"},
         "pixel": {"google pixel", "google", "pixel"},
@@ -193,6 +207,12 @@ class CatalogService:
 
     _MODEL_LIST_TTL_SEC = 120
     _MODEL_LIST_CACHE_MAX = 80
+
+    def clear_list_cache(self) -> None:
+        """Drop in-process model / models list caches after admin or sync commits."""
+        self._model_list_cache.clear()
+        self._models_cache = None
+        self._markup_cache = None
 
     def _cached_model_products(
         self,
@@ -351,11 +371,35 @@ class CatalogService:
         aliases = {
             "iphone": {"apple", "iphone"},
             "apple": {"apple", "iphone"},
+            "xiaomi": {"xiaomi", "redmi", "poco"},
+            "redmi": {"xiaomi", "redmi", "poco"},
+            "poco": {"xiaomi", "redmi", "poco"},
+            "samsung": {"samsung", "galaxy"},
+            "galaxy": {"samsung", "galaxy"},
             "google-pixel": {"google pixel", "google", "pixel"},
             "google": {"google pixel", "google", "pixel"},
             "pixel": {"google pixel", "google", "pixel"},
+            "motorola": {"motorola", "moto"},
+            "moto": {"motorola", "moto"},
         }.get(b, {b})
         return {a.lower() for a in aliases}
+
+    def _model_entry_fits_brand(self, entry: dict, brand: Optional[str]) -> bool:
+        """Reject cross-family hits (e.g. iPhone 14 Pro when browsing Xiaomi)."""
+        req = (brand or "").strip()
+        if not req:
+            return True
+        from model_match import title_conflicts_with_brand
+
+        name = str(entry.get("name") or "")
+        stored = str(entry.get("brand") or "").strip()
+        if title_conflicts_with_brand(name, req):
+            return False
+        brand_ok = self._brand_aliases(req)
+        stored_l = stored.lower()
+        if stored_l and stored_l not in {"other", "multi-brand", "multibrand"}:
+            return stored_l in brand_ok
+        return model_matches_brand_request(name, stored, req)
 
     def _find_catalog_model(
         self,
@@ -367,33 +411,46 @@ class CatalogService:
         models, model_ids = self._load_models()
         if model_wc_id is not None:
             hit = model_ids.get(int(model_wc_id))
-            if hit:
+            if hit and self._model_entry_fits_brand(hit, brand):
+                return hit
+            if hit and brand and not self._model_entry_fits_brand(hit, brand):
+                hit = None
+            elif hit:
                 return hit
         want = (model or "").strip().lower()
         if not want:
             return None
         slug = re.sub(r"[^a-z0-9]+", "-", want).strip("-")
-        brand_ok = self._brand_aliases(brand)
 
         def matches(entry: dict) -> bool:
             name = (entry.get("name") or "").strip().lower()
             eslug = (entry.get("slug") or "").strip().lower()
             return bool(name == want or eslug == want or eslug == slug)
 
-        found = [m for m in models if matches(m)]
+        found = [
+            m for m in models if matches(m) and self._model_entry_fits_brand(m, brand)
+        ]
         if not found:
+            # Substring fallback only inside the requested brand family
+            # ("14 Pro" must not resolve to "iPhone 14 Pro" on Xiaomi pages).
             found = [
                 m
                 for m in models
-                if want in (m.get("name") or "").lower() or slug == (m.get("slug") or "").lower()
+                if (
+                    want in (m.get("name") or "").lower()
+                    or slug == (m.get("slug") or "").lower()
+                )
+                and self._model_entry_fits_brand(m, brand)
             ]
-        if brand_ok:
-            branded = [m for m in found if (m.get("brand") or "").strip().lower() in brand_ok]
-            if branded:
-                found = branded
         if not found:
             return None
-        found.sort(key=lambda m: (0 if (m.get("slug") or "").lower() == slug else 1, -(m.get("count") or 0)))
+        found.sort(
+            key=lambda m: (
+                0 if (m.get("slug") or "").lower() == slug else 1,
+                0 if (m.get("name") or "").strip().lower() == want else 1,
+                -(m.get("count") or 0),
+            )
+        )
         return found[0]
 
     def _search_all_rows(self, *, page_size: int = 500, max_rows: int = 8000, **kwargs: Any) -> list[dict]:
@@ -572,8 +629,14 @@ class CatalogService:
             "images": images,
             "image_override": bool(override_img),
             "best_seller": _parse_int(row.get("total_sales")) >= 5,
-            # Recent catalog items — used by home New Arrivals + filters.
-            "new_arrival": _is_new_arrival(row.get("created_at") or row.get("updated_at")),
+            # Curated admin flag wins over date heuristic when set.
+            "new_arrival": (
+                True
+                if str(row.get("samphone_new_arrival") or "").strip().lower() in {"1", "true", "yes"}
+                else False
+                if str(row.get("samphone_new_arrival") or "").strip().lower() in {"0", "false", "no"}
+                else _is_new_arrival(row.get("created_at") or row.get("updated_at"))
+            ),
             "created_at": _iso_dt(row.get("created_at") or row.get("updated_at")),
             "rating": round(_parse_float(row.get("wc_average_rating")), 1),
             "reviews": _parse_int(row.get("wc_review_count")),
@@ -694,14 +757,21 @@ class CatalogService:
         Full model catalog: every product in the WC model category, plus
         title-matched accessories/parts, then filter + parts-first sort.
         """
-        from model_match import filter_by_model, is_bare_generation_alias, model_aliases
+        from model_match import filter_by_model, is_bare_generation_alias, model_aliases, title_conflicts_with_brand
 
         _, model_ids = self._load_models()
         rec = self._find_catalog_model(brand=brand, model=model, model_wc_id=model_wc_id)
         if rec:
             model_wc_id = int(rec["wc_id"])
             model_name = rec.get("name") or (model or "")
-            match_brand = rec.get("brand") or brand
+            stored_brand = str(rec.get("brand") or "").strip()
+            match_brand = (brand or "").strip() or stored_brand
+            if (
+                stored_brand
+                and stored_brand.lower() not in {"other", "multi-brand", "multibrand"}
+                and not (brand or "").strip()
+            ):
+                match_brand = stored_brand
             category_slug = rec.get("slug")
         else:
             model_name = (model or "").strip()
@@ -718,6 +788,9 @@ class CatalogService:
                 sort="date_desc",
             )
             for doc in self._hydrate_docs(rows, model_ids):
+                title = str(doc.get("title") or doc.get("name") or "")
+                if match_brand and title_conflicts_with_brand(title, str(match_brand)):
+                    continue
                 if model_wc_id is not None:
                     doc["model_wc_id"] = int(model_wc_id)
                     if model_name:
@@ -924,6 +997,42 @@ class CatalogService:
             except Exception:
                 pass
 
+        from search_cache import lookup_public_search, remember_public
+
+        _public_search_key = None
+        if use_weighted and search_q and not preview:
+            _public_search_key, _cached_search = lookup_public_search(
+                "website",
+                user,
+                {
+                    "q": search_q,
+                    "brand": brand,
+                    "category": category,
+                    "subcategory": subcategory,
+                    "leaf_category": leaf_category,
+                    "category_group": category_group,
+                    "best_seller": best_seller,
+                    "new_arrival": new_arrival,
+                    "in_stock": in_stock,
+                    "min_price": min_price,
+                    "max_price": max_price,
+                    "sort": sort,
+                    "limit": lim,
+                    "offset": off,
+                    "collapse_colors": collapse_colors,
+                    "require_image": require_image,
+                    "currency": _extra.get("currency"),
+                    "product": _extra.get("product"),
+                    "color": _extra.get("color"),
+                    "storage": _extra.get("storage"),
+                    "ram": _extra.get("ram"),
+                    "material": _extra.get("material"),
+                    "size": _extra.get("size"),
+                },
+            )
+            if _cached_search is not None:
+                return _cached_search
+
         if use_weighted:
             total, rows = self.repo.weighted_search_page(
                 q=search_q,
@@ -1067,7 +1176,10 @@ class CatalogService:
             category_group,
             sort,
         )
-        return product_page(page_items, total, limit=lim, offset=off, model_query=False)
+        page = product_page(page_items, total, limit=lim, offset=off, model_query=False)
+        if _public_search_key:
+            remember_public(_public_search_key, page)
+        return page
 
     def _expand_pdp_color_variants(self, doc: dict, model_ids: dict[int, dict]) -> dict:
         """Attach sibling cover photos so PDP color dots can switch the main image."""
@@ -1647,6 +1759,57 @@ class CatalogService:
                 return row
         return None
 
+    def _collapse_stock_meta(self, cur, wc_id: int) -> None:
+        meta_t = self.db.t("postmeta")
+        for key in ("_stock", "_stock_status", "_manage_stock"):
+            cur.execute(
+                f"""
+                SELECT meta_id FROM `{meta_t}`
+                WHERE post_id=%s AND meta_key=%s
+                ORDER BY meta_id ASC
+                """,
+                (wc_id, key),
+            )
+            ids = [int(r["meta_id"]) for r in (cur.fetchall() or [])]
+            if len(ids) > 1:
+                placeholders = ",".join(["%s"] * (len(ids) - 1))
+                cur.execute(
+                    f"DELETE FROM `{meta_t}` WHERE meta_id IN ({placeholders})",
+                    ids[1:],
+                )
+
+    def set_product_unmanaged_in_stock(self, product_id: str, *, push_live: bool = True) -> Optional[dict]:
+        """Mark product in stock without a fixed qty so customers can order freely."""
+        doc = self.get_product_by_uuid(product_id, enrich=False)
+        if not doc:
+            return None
+        wc_id = int(doc["wc_id"])
+        with self.db.connect() as conn:
+            with conn.cursor() as cur:
+                self._collapse_stock_meta(cur, wc_id)
+                self.repo._set_postmeta(cur, wc_id, "_manage_stock", "no")
+                self.repo._set_postmeta(cur, wc_id, "_stock_status", "instock")
+                self.repo._set_postmeta(cur, wc_id, "_stock", "")
+        if push_live:
+            try:
+                from live_mysql import push_availability_to_site
+
+                live = push_availability_to_site(wc_id, in_stock=True, manage_stock=False)
+                if not live.get("ok") and not live.get("skipped"):
+                    logger.warning("Live WooCommerce availability push incomplete for wc_id=%s: %s", wc_id, live)
+            except Exception:
+                logger.exception("Live WooCommerce availability push failed for wc_id=%s", wc_id)
+        return self.get_product_by_uuid(
+            product_id,
+            enrich=True,
+            user={
+                "role": "admin",
+                "accountType": "b2b",
+                "isWholesale": True,
+                "wholesaleStatus": "approved",
+            },
+        )
+
     def update_product_stock(self, product_id: str, stock_quantity: int, *, push_live: bool = True) -> Optional[dict]:
         doc = self.get_product_by_uuid(product_id, enrich=False)
         if not doc:
@@ -1654,26 +1817,9 @@ class CatalogService:
         wc_id = int(doc["wc_id"])
         qty = max(0, int(stock_quantity))
         status = "instock" if qty > 0 else "outofstock"
-        meta_t = self.db.t("postmeta")
         with self.db.connect() as conn:
             with conn.cursor() as cur:
-                # wp_postmeta has no unique (post_id, meta_key) — collapse duplicates first.
-                for key in ("_stock", "_stock_status", "_manage_stock"):
-                    cur.execute(
-                        f"""
-                        SELECT meta_id FROM `{meta_t}`
-                        WHERE post_id=%s AND meta_key=%s
-                        ORDER BY meta_id ASC
-                        """,
-                        (wc_id, key),
-                    )
-                    ids = [int(r["meta_id"]) for r in (cur.fetchall() or [])]
-                    if len(ids) > 1:
-                        placeholders = ",".join(["%s"] * (len(ids) - 1))
-                        cur.execute(
-                            f"DELETE FROM `{meta_t}` WHERE meta_id IN ({placeholders})",
-                            ids[1:],
-                        )
+                self._collapse_stock_meta(cur, wc_id)
                 self.repo._set_postmeta(cur, wc_id, "_stock", str(qty))
                 self.repo._set_postmeta(cur, wc_id, "_stock_status", status)
                 self.repo._set_postmeta(cur, wc_id, "_manage_stock", "yes")
@@ -1713,8 +1859,12 @@ class CatalogService:
         clear_image: bool = False,
         taxonomy_top: str | None = None,
         taxonomy_sub: str | None = None,
+        new_arrival: bool | None = None,
+        name: str | None = None,
+        description: str | None = None,
+        short_description: str | None = None,
     ) -> Optional[dict]:
-        """Admin edits: stock, WC prices, public override/sale, image override."""
+        """Admin edits: stock, WC prices, public override/sale, image, title, description."""
         doc = self.get_product_by_uuid(product_id, enrich=False)
         if not doc:
             return None
@@ -1731,8 +1881,14 @@ class CatalogService:
         if in_stock is False:
             self.update_product_stock(product_id, 0)
         elif in_stock is True:
-            next_qty = int(stock_quantity) if stock_quantity is not None else current_qty
-            self.update_product_stock(product_id, max(1, next_qty))
+            # Exact qty → managed stock. Toggle-only / no qty → unmanaged so
+            # shoppers can order freely (not capped at a fake "1").
+            if stock_quantity is not None and int(stock_quantity) > 0:
+                self.update_product_stock(product_id, int(stock_quantity))
+            elif current_qty > 1:
+                self.update_product_stock(product_id, current_qty)
+            else:
+                self.set_product_unmanaged_in_stock(product_id)
         elif stock_quantity is not None:
             self.update_product_stock(product_id, int(stock_quantity))
 
@@ -1787,6 +1943,37 @@ class CatalogService:
 
         if taxonomy_top and taxonomy_sub:
             self.repo.set_taxonomy(wc_id, taxonomy_top, taxonomy_sub)
+
+        if new_arrival is not None:
+            self.repo.set_new_arrival_flag(wc_id, bool(new_arrival))
+
+        content_touch = name is not None or description is not None or short_description is not None
+        if content_touch:
+            self.repo.update_product_content(
+                wc_id,
+                title=name,
+                description=description,
+                short_description=short_description,
+            )
+            try:
+                from live_mysql import push_product_content_to_site
+
+                live_content = push_product_content_to_site(
+                    wc_id,
+                    name=name,
+                    description=description,
+                    short_description=short_description,
+                )
+                if not live_content.get("ok") and not live_content.get("skipped"):
+                    logger.warning(
+                        "Live WooCommerce content push incomplete for wc_id=%s: %s",
+                        wc_id,
+                        live_content,
+                    )
+            except Exception:
+                logger.exception("Live WooCommerce content push failed for wc_id=%s", wc_id)
+
+        self.clear_list_cache()
 
         doc = self.get_product_by_uuid(
             product_id,
@@ -1926,6 +2113,83 @@ class CatalogService:
                 continue
             lines.append({"product_id": str(doc.get("id") or wc_id), "quantity": qty})
         return self.decrement_stock(lines, push_live=False)
+
+    def _resolve_effect_lines(self, lines: list[dict], *, on_missing: str) -> tuple[list[dict], bool]:
+        """Map checkout or Woo lines to managed Woo ids.
+
+        on_missing=hold means a paid app order must not be confirmed if a product
+        cannot be resolved. on_missing=skip matches the Woo webhook, which already
+        reduced stock on the live store and ignores clone rows it cannot see.
+        Unmanaged quantities are not moved.
+        """
+        resolved: list[dict] = []
+        missing = False
+        for line in lines or []:
+            if not isinstance(line, dict):
+                continue
+            try:
+                qty = int(line.get("quantity") or 0)
+            except (TypeError, ValueError):
+                continue
+            if qty < 1:
+                continue
+            if line.get("wc_id") and str(line.get("managed") or "").lower() == "true":
+                resolved.append({"wc_id": int(line["wc_id"]), "quantity": qty})
+                continue
+            pid = line.get("product_id") or line.get("wc_id")
+            if not pid:
+                continue
+            doc = self.get_product_by_uuid(str(pid), enrich=False)
+            if not doc:
+                missing = True
+                continue
+            try:
+                current = int(float(doc.get("stock_quantity") or 0))
+            except (TypeError, ValueError):
+                current = 0
+            managed = bool(doc.get("manage_stock") or doc.get("stock_tracked"))
+            if not managed or current >= UNMANAGED_IN_STOCK_QTY:
+                continue
+            resolved.append({"wc_id": int(doc["wc_id"]), "quantity": qty})
+        if missing and on_missing == "hold":
+            return [], True
+        return resolved, False
+
+    def apply_idempotent_decrement(self, effect_key: str, lines: list[dict], on_missing: str = "hold"):
+        from payment_integrity import EffectResult, apply_catalog_effect
+
+        resolved, blocked = self._resolve_effect_lines(lines, on_missing=on_missing)
+        if blocked:
+            return EffectResult(unresolved=True)
+        meta = self.db.t("postmeta")
+        with self.db.connect() as conn:
+            return apply_catalog_effect(
+                conn,
+                effect_key=effect_key,
+                direction="decrement",
+                lines=resolved,
+                meta_table=meta,
+            )
+
+    def apply_idempotent_restore(self, effect_key: str, decrement_key: str):
+        from payment_integrity import apply_catalog_effect
+
+        meta = self.db.t("postmeta")
+        with self.db.connect() as conn:
+            return apply_catalog_effect(
+                conn,
+                effect_key=effect_key,
+                direction="restore",
+                lines=[],
+                meta_table=meta,
+                require_applied_key=decrement_key,
+            )
+
+    def read_stock_effect(self, effect_key: str):
+        from payment_integrity import read_effect_row
+
+        with self.db.connect() as conn:
+            return read_effect_row(conn, effect_key)
 
 
 _service: CatalogService | None = None
