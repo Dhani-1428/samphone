@@ -433,6 +433,47 @@ def _merge_cover_color_group(
     return out
 
 
+def drop_cover_group_parents(products: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Hide colorless cover/collage parents when per-color sibling SKUs exist.
+
+    Catalogs often keep a group photo card (\"… MAGSAFE\" + collage image) next to
+    real single-color products (\"… MAGSAFE - Pink\"). Listings should show only the
+    single-color cards with their own images — for every model.
+    """
+    if not products:
+        return products
+
+    colored_bases: set[str] = set()
+    for product in products:
+        if not is_color_cover_product(product):
+            continue
+        title = str(product.get("title") or product.get("name") or "")
+        base, color = split_title_color(title)
+        if not color:
+            continue
+        key = normalize_cover_base_key(base or title)
+        if key:
+            colored_bases.add(key)
+    if not colored_bases:
+        return products
+
+    out: list[dict[str, Any]] = []
+    for product in products:
+        title = str(product.get("title") or product.get("name") or "")
+        if not is_color_cover_product(product):
+            out.append(product)
+            continue
+        base, color = split_title_color(title)
+        if color:
+            out.append(product)
+            continue
+        key = normalize_cover_base_key(base or title)
+        if key and key in colored_bases:
+            continue
+        out.append(product)
+    return out
+
+
 def collapse_color_variant_products(products: list[dict[str, Any]]) -> list[dict[str, Any]]:
     """
     One card per model for Soft Jelly / MagSafe (etc.): merge color SKUs into
