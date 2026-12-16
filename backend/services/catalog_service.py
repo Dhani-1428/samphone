@@ -401,6 +401,81 @@ class CatalogService:
             return stored_l in brand_ok
         return model_matches_brand_request(name, stored, req)
 
+    @staticmethod
+    def _norm_iphone_token(value: str) -> str:
+        text = re.sub(r"[-_]+", " ", (value or "").lower()).strip()
+        text = re.sub(r"\s+", " ", text)
+        return re.sub(r"\bi\s*phone\b", "iphone", text)
+
+    @staticmethod
+    def _compact_model_key(value: str) -> str:
+        return re.sub(r"[^a-z0-9]+", "", CatalogService._norm_iphone_token(value))
+
+    _MODEL_SIBLING_EXT = (
+        "promax",
+        "proplus",
+        "pro+",
+        "plus",
+        "ultra",
+        "mini",
+        "air",
+        "lite",
+        "fe",
+        "zoom",
+        "xzoom",
+        "pro",
+        "max",
+        "x",
+        "e",
+    )
+
+    @classmethod
+    def _rest_is_hardware_code(cls, rest: str) -> bool:
+        r = (rest or "").lower()
+        if not r:
+            return True
+        return bool(re.fullmatch(r"(cph|sm|se|xt|tas|amn|moto|a)?[a-z]?\d{3,6}[a-z0-9]*", r))
+
+    @classmethod
+    def _rest_is_sibling_extender(cls, rest: str) -> bool:
+        r = (rest or "").lower()
+        if not r:
+            return False
+        return any(r == ext or r.startswith(ext) for ext in cls._MODEL_SIBLING_EXT)
+
+    @classmethod
+    def _compact_model_penalty(cls, want_c: str, name_c: str) -> int | None:
+        """Lower is better. None = sibling hijack / unrelated."""
+        if not want_c or not name_c:
+            return None
+        if name_c == want_c:
+            return 0
+        if name_c.startswith(want_c):
+            rest = name_c[len(want_c) :]
+            if cls._rest_is_sibling_extender(rest):
+                return None
+            if cls._rest_is_hardware_code(rest):
+                return 1
+            return 4
+        idx = name_c.find(want_c)
+        if idx < 0:
+            return None
+        before = name_c[:idx]
+        rest = name_c[idx + len(want_c) :]
+        brandish = {
+            "oppo", "apple", "iphone", "samsung", "galaxy", "xiaomi", "redmi", "poco",
+            "honor", "huawei", "realme", "vivo", "motorola", "moto", "google", "pixel",
+            "oneplus", "nokia", "tecno", "infinix", "nothing", "sony", "lg", "tcl",
+            "alcatel", "zte", "lenovo",
+        }
+        if before and before not in brandish and (len(before) > 10 or not before.isalpha()):
+            return None
+        if cls._rest_is_sibling_extender(rest):
+            return None
+        if rest == "" or cls._rest_is_hardware_code(rest):
+            return 1 if before else 0
+        return 5
+
     def _find_catalog_model(
         self,
         *,
@@ -420,34 +495,48 @@ class CatalogService:
         want = (model or "").strip().lower()
         if not want:
             return None
+        spaced = re.sub(r"[-_]+", " ", want).strip()
+        spaced = re.sub(r"\s+", " ", spaced)
+        spaced_iphone = self._norm_iphone_token(spaced)
         slug = re.sub(r"[^a-z0-9]+", "-", want).strip("-")
+        want_c = self._compact_model_key(spaced_iphone)
 
         def matches(entry: dict) -> bool:
             name = (entry.get("name") or "").strip().lower()
             eslug = (entry.get("slug") or "").strip().lower()
-            return bool(name == want or eslug == want or eslug == slug)
+            return bool(
+                name == want
+                or name == spaced
+                or eslug == want
+                or eslug == slug
+                or self._compact_model_key(name) == want_c
+            )
 
         found = [
             m for m in models if matches(m) and self._model_entry_fits_brand(m, brand)
         ]
         if not found:
-            # Substring fallback only inside the requested brand family
-            # ("14 Pro" must not resolve to "iPhone 14 Pro" on Xiaomi pages).
-            found = [
-                m
-                for m in models
-                if (
-                    want in (m.get("name") or "").lower()
-                    or slug == (m.get("slug") or "").lower()
-                )
-                and self._model_entry_fits_brand(m, brand)
-            ]
+            # Compact-aware fallback — never raw substring
+            # ("Oppo Reno 10" must not bind "Oppo Reno 10x zoom").
+            ranked: list[tuple[int, dict]] = []
+            for m in models:
+                if not self._model_entry_fits_brand(m, brand):
+                    continue
+                pen = self._compact_model_penalty(want_c, self._compact_model_key(m.get("name") or ""))
+                if pen is None:
+                    pen = self._compact_model_penalty(want_c, self._compact_model_key(m.get("slug") or ""))
+                if pen is None:
+                    continue
+                ranked.append((pen, m))
+            ranked.sort(key=lambda t: (t[0], -(t[1].get("count") or 0)))
+            found = [m for _, m in ranked]
         if not found:
             return None
         found.sort(
             key=lambda m: (
+                self._compact_model_penalty(want_c, self._compact_model_key(m.get("name") or "")) or 50,
                 0 if (m.get("slug") or "").lower() == slug else 1,
-                0 if (m.get("name") or "").strip().lower() == want else 1,
+                0 if self._compact_model_key(m.get("name") or "") == want_c else 1,
                 -(m.get("count") or 0),
             )
         )
