@@ -896,23 +896,42 @@ class CatalogService:
                         doc["model"] = model_name
                 by_wc[int(doc["wc_id"])] = doc
 
-        # 2) Title search with aliases (accessories often omit the WC model term).
+        # 2) Title search with aliases (accessories often omit Galaxy / WC codes).
+        # Commerce titles look like "SAMSUNG A04S SILICONE SOFT JELLY", not
+        # "Samsung Galaxy A04s (A047) …" — keep short codes like A04s / Samsung A04s.
         aliases = list(model_aliases(model_name, match_brand or "")) if model_name else []
         search_terms: list[str] = []
-        if model_name.strip():
-            search_terms.append(model_name.strip())
-        for alias in sorted(aliases, key=len, reverse=True):
-            a = alias.strip()
-            if len(a) < 5:
-                continue
+        seen_terms: set[str] = set()
+
+        def _accept_title_term(a: str) -> bool:
+            if len(a) < 3:
+                return False
             if is_bare_generation_alias(a):
-                continue
-            if a.lower() not in {t.lower() for t in search_terms}:
-                search_terms.append(a)
-            if len(search_terms) >= 5:
+                return False
+            # Allow short hardware / series codes (A04s, A047, S24, 13C).
+            if len(a) < 5:
+                return bool(re.search(r"(?i)[a-z]{0,3}\d{2,4}[a-z]{0,2}", a))
+            return True
+
+        def _add_title_term(value: str) -> None:
+            a = re.sub(r"\s+", " ", (value or "").strip())
+            if not _accept_title_term(a):
+                return
+            key = a.lower()
+            if key in seen_terms:
+                return
+            seen_terms.add(key)
+            search_terms.append(a)
+
+        if model_name.strip():
+            _add_title_term(model_name.strip())
+        # Prefer commerce-short forms first (Samsung A04s / A04s) over long WC names.
+        for alias in sorted(aliases, key=lambda t: (len(t) > 28, len(t))):
+            _add_title_term(alias)
+            if len(search_terms) >= 10:
                 break
 
-        for term in search_terms[:4]:
+        for term in search_terms[:8]:
             rows = self._search_all_rows(
                 q=term,
                 in_stock=in_stock,
