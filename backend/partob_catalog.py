@@ -339,13 +339,17 @@ def find_matches(
     *,
     title: str = "",
     sku: str = "",
+    description: str = "",
     limit: int = 5,
     min_score: float = 0.42,
 ) -> list[dict[str, Any]]:
-    """Return ranked Partob candidates for a Samphone product title/SKU."""
+    """Return ranked Partob candidates for a Samphone product title/SKU/description."""
     data = load_index()
     products = data.get("products") or []
-    q_tokens = normalize_tokens(f"{title} {sku}")
+    # Title + description drive matching; SKU is a strong bonus when present in Partob media.
+    q_tokens = normalize_tokens(f"{title} {description} {sku}")
+    # Prefer title tokens when scoring identity (description can add noise).
+    title_tokens = normalize_tokens(f"{title} {sku}")
     if not q_tokens:
         return []
 
@@ -357,6 +361,9 @@ def find_matches(
         img = row.get("image_url") or ""
         cand_tokens = normalize_tokens(row.get("title") or slug)
         score = _score_match(q_tokens, cand_tokens)
+        # Re-score with title-heavy query so description filler does not drown the match.
+        if title_tokens:
+            score = max(score, _score_match(title_tokens, cand_tokens))
         if sku_l and len(sku_l) >= 4 and (sku_l in slug.lower() or sku_l in img.lower()):
             score = max(score, 0.95)
         if score < min_score:

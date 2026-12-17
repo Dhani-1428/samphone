@@ -19,7 +19,9 @@ type Row = {
   partobUrl?: string;
   score?: number;
   appliedUrl?: string;
+  status?: string;
   error?: string;
+  skipReason?: string;
 };
 
 export default function AdminImageFinder() {
@@ -30,13 +32,14 @@ export default function AdminImageFinder() {
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
   const [permission, setPermission] = useState(false);
+  const [summary, setSummary] = useState<string | null>(null);
   const [indexCount, setIndexCount] = useState<number | null>(null);
 
   const loadMissing = useCallback(async () => {
     if (!token) return;
     setErr(null);
     try {
-      const miss = await fetchImageFinderMissing({ q, limit: 60, token });
+      const miss = await fetchImageFinderMissing({ q, limit: 80, token });
       setRows(
         (miss.items || []).map((m) => ({
           productId: String(m.id || ""),
@@ -65,6 +68,7 @@ export default function AdminImageFinder() {
       const data = (await res.json().catch(() => ({}))) as Record<string, unknown>;
       if (!res.ok) throw new Error(String(data.detail || res.statusText));
       setIndexCount(typeof data.product_count === "number" ? data.product_count : null);
+      setSummary(`Partob index ready · ${data.product_count ?? "—"} products`);
     } catch (e) {
       setErr(e instanceof Error ? e.message : "Partob index refresh failed.");
     } finally {
@@ -72,140 +76,177 @@ export default function AdminImageFinder() {
     }
   };
 
-  const findPartob = async (mode: "scan_only" | "auto_apply") => {
+  const mapResults = (results: Array<Record<string, unknown>>): Row[] =>
+    results.map((r) => {
+      const item = (r.item as Record<string, unknown>) || {};
+      const top = (r.top as Record<string, unknown> | null) || null;
+      const applied = (r.applied as Record<string, unknown> | undefined) || undefined;
+      return {
+        productId: String(item.product_id || item.id || ""),
+        title: String(item.title || ""),
+        sku: String(item.sku || ""),
+        partobImage: top ? String(top.image_url || "") : undefined,
+        partobTitle: top ? String(top.title || "") : undefined,
+        partobUrl: top ? String(top.product_url || "") : undefined,
+        score: top && typeof top.score === "number" ? top.score : undefined,
+        appliedUrl: applied ? String(applied.image_url || "") : undefined,
+        status: String(item.status || ""),
+        error: r.apply_error ? String(r.apply_error) : undefined,
+        skipReason: r.skip_reason ? String(r.skip_reason) : undefined,
+      };
+    });
+
+  /** Match by title/description and immediately publish Partob images onto missing products. */
+  const autoFillFromPartob = async () => {
     if (!token) return;
-    if (mode === "auto_apply" && !permission) {
-      setErr("Confirm Partob permission before applying images.");
+    if (!permission) {
+      setErr("Confirm Partob commercial permission before auto-fill.");
       return;
     }
     setBusy(true);
     setErr(null);
+    setSummary(null);
     try {
       const data = await runImageFinderAutoFind(
         {
-          mode,
-          batch_size: 40,
-          max_products: 40,
+          mode: "auto_apply",
+          batch_size: 50,
+          max_products: 50,
           include_web: true,
-          confirm_auto_apply: mode === "auto_apply",
-          admin_confirmed_permission: permission,
+          confirm_auto_apply: true,
+          admin_confirmed_permission: true,
+          refresh_index: true,
           q: q || undefined,
+          min_auto_score: 0.5,
         },
         token,
       );
       const results = (data.results as Array<Record<string, unknown>>) || [];
-      setRows(
-        results.map((r) => {
-          const item = (r.item as Record<string, unknown>) || {};
-          const top = (r.top as Record<string, unknown> | null) || null;
-          const applied = (r.applied as Record<string, unknown> | undefined) || undefined;
-          return {
-            productId: String(item.product_id || item.id || ""),
-            title: String(item.title || ""),
-            sku: String(item.sku || ""),
-            partobImage: top ? String(top.image_url || "") : undefined,
-            partobTitle: top ? String(top.title || "") : undefined,
-            partobUrl: top ? String(top.product_url || "") : undefined,
-            score: top && typeof top.score === "number" ? top.score : undefined,
-            appliedUrl: applied ? String(applied.image_url || "") : undefined,
-            error: r.apply_error ? String(r.apply_error) : undefined,
-          };
-        }),
+      setRows(mapResults(results));
+      setSummary(
+        `Scanned ${data.scanned ?? results.length} · matched ${data.matched ?? 0} · applied ${data.applied ?? 0} from partob.com`,
       );
-      if (mode === "auto_apply") await loadMissing();
+      await loadMissing();
     } catch (e) {
-      setErr(e instanceof Error ? e.message : "Partob match failed.");
+      setErr(e instanceof Error ? e.message : "Auto-fill failed.");
     } finally {
       setBusy(false);
     }
   };
 
-  const withPartob = rows.filter((r) => r.partobImage);
-  const withoutPartob = rows.filter((r) => !r.partobImage);
+  const previewMatches = async () => {
+    if (!token) return;
+    setBusy(true);
+    setErr(null);
+    try {
+      const data = await runImageFinderAutoFind(
+        {
+          mode: "scan_only",
+          batch_size: 50,
+          max_products: 50,
+          include_web: true,
+          q: q || undefined,
+        },
+        token,
+      );
+      const results = (data.results as Array<Record<string, unknown>>) || [];
+      setRows(mapResults(results));
+      setSummary(`Preview · scanned ${data.scanned ?? results.length} · matched ${data.matched ?? 0}`);
+    } catch (e) {
+      setErr(e instanceof Error ? e.message : "Preview failed.");
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const applied = rows.filter((r) => r.appliedUrl).length;
+  const matched = rows.filter((r) => r.partobImage).length;
 
   return (
     <AdminShell title="Image finder">
       <div className="mx-auto max-w-4xl space-y-5">
-        <div className="flex flex-wrap items-end justify-between gap-3">
-          <div>
-            <h1 className="font-display text-2xl font-bold text-navy">Partob images</h1>
-            <p className="mt-1 text-sm text-neutral-600">
-              Only products on our site that have no photo — matched from{" "}
-              <a className="underline" href="https://partob.com/" target="_blank" rel="noreferrer">
-                partob.com
-              </a>
-              .
-            </p>
-            {indexCount != null ? (
-              <p className="mt-1 text-xs text-neutral-500">{indexCount} Partob products indexed</p>
-            ) : null}
-          </div>
-          <div className="flex flex-wrap gap-2">
-            <Input
-              className="h-9 w-48"
-              value={q}
-              onChange={(e) => setQ(e.target.value)}
-              placeholder="Search title / SKU"
-              onKeyDown={(e) => {
-                if (e.key === "Enter") void loadMissing();
-              }}
-            />
-            <Button type="button" variant="outline" className="h-9" disabled={busy} onClick={() => void loadMissing()}>
-              Reload
-            </Button>
-            <Button type="button" variant="outline" className="h-9" disabled={busy} onClick={() => void refreshPartob()}>
-              Refresh Partob
-            </Button>
-            <Button
-              type="button"
-              className="h-9 bg-brand text-white hover:bg-brand-dark"
-              disabled={busy}
-              onClick={() => void findPartob("scan_only")}
-            >
-              Find Partob matches
-            </Button>
-          </div>
+        <div>
+          <h1 className="font-display text-2xl font-bold text-navy">Partob auto images</h1>
+          <p className="mt-1 text-sm text-neutral-600">
+            Products on our site with no photo are matched to{" "}
+            <a className="underline" href="https://partob.com/" target="_blank" rel="noreferrer">
+              partob.com
+            </a>{" "}
+            by <strong>title</strong> and <strong>description</strong>. When a confident match exists, the
+            Partob image is downloaded and set on the product automatically.
+          </p>
+          {indexCount != null ? (
+            <p className="mt-1 text-xs text-neutral-500">{indexCount} Partob products indexed</p>
+          ) : null}
         </div>
 
-        <label className="flex items-start gap-2 text-sm text-neutral-700">
+        <div className="flex flex-wrap items-end gap-2">
+          <Input
+            className="h-10 w-56"
+            value={q}
+            onChange={(e) => setQ(e.target.value)}
+            placeholder="Filter title / SKU"
+            onKeyDown={(e) => {
+              if (e.key === "Enter") void loadMissing();
+            }}
+          />
+          <Button type="button" variant="outline" className="h-10" disabled={busy} onClick={() => void loadMissing()}>
+            Reload missing
+          </Button>
+          <Button type="button" variant="outline" className="h-10" disabled={busy} onClick={() => void previewMatches()}>
+            Preview matches
+          </Button>
+        </div>
+
+        <label className="flex items-start gap-2 rounded-xl bg-[#F7F8FC] px-4 py-3 text-sm text-neutral-800">
           <input
             type="checkbox"
             className="mt-1"
             checked={permission}
             onChange={(e) => setPermission(e.target.checked)}
           />
-          <span>I confirm commercial permission to use Partob images on Samphone.</span>
+          <span>
+            I confirm Samphone has commercial permission to use Partob images. Auto-fill will set matching
+            images on our catalogue products.
+          </span>
         </label>
 
         <Button
           type="button"
-          className="bg-sam text-white hover:bg-sam-dark"
-          disabled={busy || !permission || withPartob.length === 0}
-          onClick={() => void findPartob("auto_apply")}
+          className="h-11 bg-sam px-6 text-white hover:bg-sam-dark"
+          disabled={busy || !permission}
+          onClick={() => void autoFillFromPartob()}
         >
-          Apply Partob images ({withPartob.length})
+          Automatically fill missing images from Partob
         </Button>
 
+        {summary ? <p className="text-sm font-medium text-navy">{summary}</p> : null}
         {err ? <p className="text-sm text-red-600">{err}</p> : null}
-        {busy ? <p className="text-sm text-neutral-500">Working…</p> : null}
+        {busy ? <p className="text-sm text-neutral-500">Working — downloading and attaching Partob images…</p> : null}
 
         <div className="overflow-hidden rounded-2xl border border-black/[0.06] bg-white shadow-sm">
           <div className="border-b border-black/[0.06] px-4 py-3">
             <p className="text-sm font-semibold text-navy">
               Missing on our site
-              {withPartob.length ? ` · ${withPartob.length} with Partob match` : ""}
+              {matched ? ` · ${matched} Partob matches` : ""}
+              {applied ? ` · ${applied} applied` : ""}
             </p>
           </div>
           <ul className="divide-y divide-black/[0.06]">
             {rows.map((r) => (
               <li key={r.productId || r.title} className="flex flex-wrap items-center gap-4 px-4 py-3">
-                <div className="flex h-16 w-16 shrink-0 items-center justify-center rounded-lg bg-neutral-100 text-[10px] text-neutral-400 ring-1 ring-black/[0.06]">
-                  No image
+                <div className="flex h-16 w-16 shrink-0 items-center justify-center overflow-hidden rounded-lg bg-neutral-100 text-[10px] text-neutral-400 ring-1 ring-black/[0.06]">
+                  {r.appliedUrl ? (
+                    <img src={r.appliedUrl} alt="" className="h-full w-full object-cover" />
+                  ) : (
+                    "No image"
+                  )}
                 </div>
                 <div className="min-w-0 flex-1">
                   <p className="text-sm font-medium text-navy">{r.title}</p>
                   <p className="text-xs text-neutral-500">{r.sku || "no SKU"}</p>
-                  {r.appliedUrl ? <p className="text-xs text-emerald-700">Applied</p> : null}
+                  {r.appliedUrl ? <p className="text-xs font-semibold text-emerald-700">Applied from Partob</p> : null}
+                  {r.skipReason ? <p className="text-xs text-amber-700">{r.skipReason}</p> : null}
                   {r.error ? <p className="text-xs text-red-600">{r.error}</p> : null}
                 </div>
                 {r.partobImage ? (
@@ -224,12 +265,12 @@ export default function AdminImageFinder() {
                       <p className="text-xs font-semibold text-navy">partob.com</p>
                       <p className="truncate text-[11px] text-neutral-500">{r.partobTitle || "match"}</p>
                       {r.score != null ? (
-                        <p className="text-[11px] text-neutral-400">{Math.round(r.score * 100)}%</p>
+                        <p className="text-[11px] text-neutral-400">{Math.round(r.score * 100)}% match</p>
                       ) : null}
                     </div>
                   </a>
                 ) : (
-                  <p className="text-xs text-neutral-400">No Partob match yet — run Find Partob matches</p>
+                  <p className="text-xs text-neutral-400">No Partob match for this title/description</p>
                 )}
               </li>
             ))}
@@ -240,12 +281,6 @@ export default function AdminImageFinder() {
             ) : null}
           </ul>
         </div>
-
-        {withoutPartob.length > 0 && withPartob.length > 0 ? (
-          <p className="text-xs text-neutral-500">
-            {withoutPartob.length} still have no Partob match after the last scan.
-          </p>
-        ) : null}
       </div>
     </AdminShell>
   );

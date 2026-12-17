@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import logging
 import os
+import re
 import time
 from pathlib import Path
 from typing import Any, Callable, Optional
@@ -33,15 +34,17 @@ _NEXT_CAND = 1
 
 class AutoFindBody(BaseModel):
     mode: str = Field(default="scan_only")  # scan_only | validate | auto_apply
-    batch_size: int = Field(default=10, ge=1, le=50)
+    batch_size: int = Field(default=25, ge=1, le=100)
     offset: int = Field(default=0, ge=0)
-    max_products: int = Field(default=25, ge=1, le=200)
+    max_products: int = Field(default=50, ge=1, le=500)
     download_validate: bool = False
     include_web: bool = True
     confirm_auto_apply: bool = False
     admin_confirmed_permission: bool = False
     q: Optional[str] = None
     refresh_index: bool = False
+    # Only auto-apply Partob hits at/above this confidence (title/description match).
+    min_auto_score: float = Field(default=0.50, ge=0.3, le=0.99)
 
 
 class BatchBody(BaseModel):
@@ -113,12 +116,24 @@ def _list_missing_products(
             scanned += 1
             if product_has_real_image(p):
                 continue
+            desc = (
+                p.get("description")
+                or p.get("short_description")
+                or p.get("shortDescription")
+                or ""
+            )
+            if not isinstance(desc, str):
+                desc = str(desc or "")
+            # Strip light HTML so Partob matching sees plain words.
+            desc = re.sub(r"<[^>]+>", " ", desc)
+            desc = re.sub(r"\s+", " ", desc).strip()[:500]
             collected.append(
                 {
                     "id": str(p.get("id") or p.get("wc_id") or ""),
                     "wc_id": p.get("wc_id"),
                     "title": p.get("title") or p.get("name") or "",
                     "sku": p.get("sku") or "",
+                    "description": desc,
                     "image": p.get("image") or "",
                     "source": "catalog",
                 }
@@ -306,11 +321,21 @@ def register_image_finder_routes(
                 "wc_id": prod.get("wc_id"),
                 "title": prod.get("title") or "",
                 "sku": prod.get("sku") or "",
+                "description": (prod.get("description") or "")[:200],
                 "status": "scanned",
                 "source": "partob",
             }
             _ITEMS[item_id] = item
-            matches = find_matches(title=item["title"], sku=item["sku"], limit=5) if body.include_web else []
+            matches = (
+                find_matches(
+                    title=item["title"],
+                    sku=item["sku"],
+                    description=str(prod.get("description") or ""),
+                    limit=5,
+                )
+                if body.include_web
+                else []
+            )
             top = matches[0] if matches else None
             for m in matches:
                 cid = _NEXT_CAND
@@ -330,9 +355,12 @@ def register_image_finder_routes(
                 except Exception as exc:
                     row["validate_error"] = str(exc)
                     item["status"] = "validate_failed"
-            if top and body.mode == "auto_apply":
+            score = float((top or {}).get("score") or 0)
+            if top and body.mode == "auto_apply" and score >= float(body.min_auto_score):
                 try:
-                    attached = _attach_partob_image(woo, str(prod["id"]), str(top["image_url"]), root_dir=root_dir)
+                    attached = _attach_partob_image(
+                        woo, str(prod["id"]), str(top["image_url"]), root_dir=root_dir
+                    )
                     item["status"] = "applied"
                     row["applied"] = attached
                     applied += 1
@@ -341,6 +369,9 @@ def register_image_finder_routes(
                     item["status"] = "apply_failed"
                     row["apply_error"] = str(exc)[:300]
                     _log("auto_apply_failed", job_id=job_id, item_id=item_id, error=str(exc)[:300])
+            elif top and body.mode == "auto_apply" and score < float(body.min_auto_score):
+                item["status"] = "skipped_low_score"
+                row["skip_reason"] = f"score {score:.2f} below min_auto_score {body.min_auto_score}"
             results.append(row)
             _log("scan", job_id=job_id, item_id=item_id, matches=len(matches), title=item["title"][:120])
 
@@ -351,6 +382,7 @@ def register_image_finder_routes(
             "scanned": len(results),
             "matched": sum(1 for r in results if r.get("top")),
             "applied": applied,
+            "min_auto_score": body.min_auto_score,
             "source": PARTOB_ORIGIN,
             "results": results,
         }

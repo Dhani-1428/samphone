@@ -2980,6 +2980,8 @@ export async function runImageFinderAutoFind(
     confirm_auto_apply?: boolean;
     admin_confirmed_permission?: boolean;
     q?: string;
+    min_auto_score?: number;
+    refresh_index?: boolean;
   } = {},
   token?: string | null,
 ) {
@@ -2996,6 +2998,8 @@ export async function runImageFinderAutoFind(
       confirm_auto_apply: body.confirm_auto_apply ?? false,
       admin_confirmed_permission: body.admin_confirmed_permission ?? false,
       q: body.q?.trim() || undefined,
+      min_auto_score: body.min_auto_score ?? 0.5,
+      refresh_index: body.refresh_index ?? false,
     }),
   });
 }

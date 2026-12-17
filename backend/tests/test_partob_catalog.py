@@ -51,6 +51,14 @@ def test_find_matches_from_fixture(tmp_path: Path, monkeypatch):
     assert sku_hit
     assert sku_hit[0]["score"] >= 0.95
 
+    desc_hit = pc.find_matches(
+        title="iPhone 13 Pro Max cell",
+        description="OEM battery replacement pack for Apple iPhone 13 Pro Max",
+        limit=3,
+    )
+    assert desc_hit
+    assert "battery" in desc_hit[0]["slug"]
+
 
 def test_download_image_rejects_non_partob():
     try:
