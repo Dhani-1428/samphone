@@ -182,7 +182,7 @@ No DB migration to roll back.
 ## Staging commit hashes
 
 - Prior Stage 4A review: `db2bbe5`
-- Stage 4B remediation: *(filled after commit)*
+- Stage 4B remediation: 57dbb1c
 
 ---
 
