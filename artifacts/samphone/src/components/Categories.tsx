@@ -4,7 +4,7 @@ import { Search, X } from "lucide-react";
 import { CatalogTypeChip } from "@/components/CatalogPageChrome";
 import { groupIcon } from "@/components/AccessoryFilterChip";
 import { useLang } from "@/contexts/LanguageContext";
-import { useTranslatedText } from "@/hooks/useTranslatedText";
+import { applyCatalogGlossary } from "@/lib/catalog-glossary";
 import {
   ACCESSORY_NAV_PAGES,
   accessoryPageHref,
@@ -78,7 +78,9 @@ function AccessoriesHeroBanner() {
 
 function AccessoryCircle({ page, index }: { page: AccessoryNavPage; index: number }) {
   const Icon = groupIcon(page.group);
-  const label = useTranslatedText(page.label);
+  const { lang } = useLang();
+  // Local glossary only — network translate on every circle was stalling Accessories.
+  const label = applyCatalogGlossary(page.label, lang) || page.label;
 
   return (
     <Link

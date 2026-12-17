@@ -9,7 +9,6 @@ import {
   type CarouselApi,
 } from "@/components/ui/carousel";
 import { useLang } from "@/contexts/LanguageContext";
-import { useTranslatedText } from "@/hooks/useTranslatedText";
 import { cn } from "@/lib/utils";
 
 const navInset = "w-full max-w-[1600px] mx-auto px-5 sm:px-8 md:px-10 lg:px-14 xl:px-16";
@@ -29,8 +28,9 @@ export default function HomeProductRail({
   children: ReactNode;
 }) {
   const { t } = useLang();
-  const heading = useTranslatedText(title);
-  const sub = useTranslatedText(subtitle);
+  // Titles come from t(titleKey) / static copy — do not re-translate via /translate.
+  const heading = title;
+  const sub = subtitle || "";
   const [api, setApi] = useState<CarouselApi>();
   const [pageIndex, setPageIndex] = useState(1);
   const [pageTotal, setPageTotal] = useState(1);

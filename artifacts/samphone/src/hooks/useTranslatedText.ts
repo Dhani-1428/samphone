@@ -178,6 +178,10 @@ function skipTranslate(text: string): boolean {
   if (!t) return true;
   if (t.length < 2) return true;
   if (/^[\d\s.,+\-€$£#/]+$/.test(t)) return true;
+  // SKU / model titles (digits, storage, OEM codes) — glossary only, never /translate.
+  // Homepage used to fire dozens of these and stall for seconds on a cold cache.
+  if (/\d/.test(t) && /[A-Za-z]/.test(t)) return true;
+  if (/\b(\d+\s?(GB|TB|mm|mAh|W|Hz))\b/i.test(t)) return true;
   return false;
 }
 
