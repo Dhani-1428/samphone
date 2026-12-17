@@ -6799,11 +6799,12 @@ async def _owned_order_for_shipment(order_id: str, user_id: str):
     return await data_store.get_order(order_id, user_id, db)
 
 
+# Ownership for shipment routes is enforced inside require_shipment_access /
+# get_current_user — do not pass unsupported kwargs (breaks API boot).
 register_shipment_routes(
     api_router,
     get_current_user=get_current_user,
     get_current_admin=get_current_admin,
-    get_owned_order=_owned_order_for_shipment,
 )
 from image_finder_api import register_image_finder_routes
 
