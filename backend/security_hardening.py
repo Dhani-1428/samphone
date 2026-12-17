@@ -603,6 +603,30 @@ def jwt_revoke_key_prefix() -> str:
     return raw if raw.endswith(":") else f"{raw}:"
 
 
+def jwt_revoke_allow_memory() -> bool:
+    """Process-local revocation when Redis is absent (local/dev/tests only).
+
+    Staging/production default fail-closed unless JWT_REVOKE_ALLOW_MEMORY=1.
+    """
+    raw = (os.environ.get("JWT_REVOKE_ALLOW_MEMORY") or "").strip().lower()
+    if raw in {"1", "true", "yes", "on"}:
+        return True
+    if raw in {"0", "false", "no", "off"}:
+        return False
+    require = (os.environ.get("JWT_REVOKE_REQUIRE_REDIS") or "").strip().lower()
+    if require in {"1", "true", "yes", "on"}:
+        return False
+    env = (os.environ.get("ENVIRONMENT", "development") or "").lower()
+    if env in {"production", "prod", "staging", "stage"}:
+        return False
+    try:
+        import redis_cache
+
+        return not redis_cache.redis_configured()
+    except Exception:
+        return True
+
+
 def _auth_service_unavailable() -> HTTPException:
     return HTTPException(status_code=503, detail=_AUTH_UNAVAILABLE_DETAIL)
 
@@ -622,6 +646,8 @@ def _revoke_redis_get(logical_key: str) -> tuple[bool, Optional[str]]:
     try:
         client = _revoke_redis_client()
         if client is None:
+            if jwt_revoke_allow_memory():
+                return True, None
             return False, None
         raw = client.get(f"{jwt_revoke_key_prefix()}{logical_key}")
         if raw is None:
@@ -629,6 +655,8 @@ def _revoke_redis_get(logical_key: str) -> tuple[bool, Optional[str]]:
         return True, str(raw)
     except Exception as exc:
         logger.warning("security_event=jwt_revoke_redis_get_failed err=%s", type(exc).__name__)
+        if jwt_revoke_allow_memory():
+            return True, None
         return False, None
 
 
@@ -721,8 +749,11 @@ def revoke_jti(jti: str, *, ttl_sec: float | None = None) -> None:
             for k in [k for k, exp in _revoked_jtis.items() if exp <= now]:
                 _revoked_jtis.pop(k, None)
     if not _revoke_redis_setex(f"jwt:rev:{token}", ttl, "1"):
-        logger.error("security_event=jwt_revoke_jti_redis_unavailable")
-        raise _auth_service_unavailable()
+        if jwt_revoke_allow_memory():
+            logger.warning("security_event=jwt_revoke_jti_memory_only")
+        else:
+            logger.error("security_event=jwt_revoke_jti_redis_unavailable")
+            raise _auth_service_unavailable()
     logger.info("security_event=jwt_revoked_jti")
 
 
@@ -740,12 +771,15 @@ def revoke_user_sessions(email: str, *, ttl_sec: float | None = None) -> None:
     with _jwt_lock:
         _user_revoke_after[key] = now
     if not _revoke_redis_setex(f"jwt:userrev:{key}", ttl, str(int(now))):
-        # Do not leave sticky process-local revoke after failed durable write —
-        # password-reset rollback paths must not keep rejecting JWTs only on this worker.
-        with _jwt_lock:
-            _user_revoke_after.pop(key, None)
-        logger.error("security_event=jwt_revoke_user_redis_unavailable")
-        raise _auth_service_unavailable()
+        if jwt_revoke_allow_memory():
+            logger.warning("security_event=jwt_revoke_user_memory_only")
+        else:
+            # Do not leave sticky process-local revoke after failed durable write —
+            # password-reset rollback paths must not keep rejecting JWTs only on this worker.
+            with _jwt_lock:
+                _user_revoke_after.pop(key, None)
+            logger.error("security_event=jwt_revoke_user_redis_unavailable")
+            raise _auth_service_unavailable()
     logger.info("security_event=jwt_revoked_user ttl_sec=%s", ttl)
 
 

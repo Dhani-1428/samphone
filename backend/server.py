@@ -107,9 +107,14 @@ if data_store.uses_mongo():
     client = AsyncIOMotorClient(mongo_url)
     db = client[os.environ.get("DB_NAME", "samphone")]
 
+from jwt_session import access_token_expire_minutes as _access_token_expire_minutes
+from jwt_session import pin_jwt_algorithm as _pin_jwt_algorithm
+
 JWT_SECRET = os.environ['JWT_SECRET']
-JWT_ALGORITHM = os.environ['JWT_ALGORITHM']
-ACCESS_TOKEN_EXPIRE_MINUTES = int(os.environ['ACCESS_TOKEN_EXPIRE_MINUTES'])
+JWT_ALGORITHM = _pin_jwt_algorithm(os.environ.get('JWT_ALGORITHM') or 'HS256')
+ACCESS_TOKEN_EXPIRE_MINUTES = _access_token_expire_minutes(
+    int(os.environ.get('ACCESS_TOKEN_EXPIRE_MINUTES') or '60')
+)
 
 security = HTTPBearer(auto_error=False)
 
@@ -616,17 +621,13 @@ def _assert_account_lock(email: str, password: str, *, admin: bool) -> None:
 
 
 def create_token(email: str) -> str:
-    now = datetime.now(timezone.utc)
-    expire = now + timedelta(minutes=ACCESS_TOKEN_EXPIRE_MINUTES)
-    return jwt.encode(
-        {
-            "sub": email,
-            "exp": expire,
-            "iat": now,
-            "jti": str(uuid.uuid4()),
-        },
-        JWT_SECRET,
+    from jwt_session import encode_access_token
+
+    return encode_access_token(
+        email,
+        secret=JWT_SECRET,
         algorithm=JWT_ALGORITHM,
+        expire_minutes=ACCESS_TOKEN_EXPIRE_MINUTES,
     )
 
 
@@ -1222,20 +1223,24 @@ def _cache_admin_user(public: dict, *, ttl: float | None = None) -> dict:
 
 
 def _email_from_access_token(token: str) -> str:
+    from jwt_session import decode_access_token, email_from_payload
+
     try:
-        payload = jwt.decode(token, JWT_SECRET, algorithms=[JWT_ALGORITHM])
+        payload = decode_access_token(
+            token, secret=JWT_SECRET, algorithm=JWT_ALGORITHM
+        )
         assert_token_not_revoked(payload)
-        return str(payload.get("sub") or "").strip().lower()
-    except HTTPException:
-        raise
-    except JWTError:
+        return email_from_payload(payload)
+    except HTTPException as exc:
+        if exc.status_code == 503:
+            raise
         # Avoid Clerk JWKS lookups for obvious non-Clerk tokens (keeps /account usable under load).
         try:
             header = jwt.get_unverified_header(token)
-        except Exception as exc:
-            raise HTTPException(status_code=401, detail="Invalid token") from exc
+        except Exception as header_exc:
+            raise HTTPException(status_code=401, detail="Invalid token") from header_exc
         if str(header.get("alg") or "").upper() != "RS256" or not header.get("kid"):
-            raise HTTPException(status_code=401, detail="Invalid token")
+            raise
         clerk = _verify_clerk_session_token(token)
         return str(clerk.get("email") or "").strip().lower()
 
@@ -1312,9 +1317,13 @@ async def get_optional_user(creds: Optional[HTTPAuthorizationCredentials] = Depe
     if creds is None:
         return None
     try:
-        payload = jwt.decode(creds.credentials, JWT_SECRET, algorithms=[JWT_ALGORITHM])
+        from jwt_session import decode_access_token, email_from_payload
+
+        payload = decode_access_token(
+            creds.credentials, secret=JWT_SECRET, algorithm=JWT_ALGORITHM
+        )
         assert_token_not_revoked(payload)
-        email = payload.get("sub")
+        email = email_from_payload(payload)
     except Exception:
         return None
     if not email:
@@ -2086,7 +2095,7 @@ async def resend_email_verification(
 
 
 @api_router.post("/auth/admin-login")
-async def admin_login(body: UserLogin, request: Request):
+async def admin_login(body: UserLogin, request: Request, background_tasks: BackgroundTasks):
     """Dedicated admin login — password from ADMIN_PASSWORD env only."""
     global ADMIN_EMAIL, ADMIN_PASSWORD, ADMIN_EMAILS
     reject_honeypot(body.website)
@@ -2116,6 +2125,10 @@ async def admin_login(body: UserLogin, request: Request):
         raise HTTPException(status_code=503, detail=AUTH_DB_UNAVAILABLE_DETAIL)
     user = {**user, "role": "admin", "email": email}
     raise_if_pending_blocks_login(user)
+    import mfa as mfa_mod
+
+    if mfa_mod.login_mfa_required(user):
+        return mfa_mod.issue_challenge(email, background_tasks)
     token = create_token(email)
     public = _cache_admin_user(user_public(user))
     return {"access_token": token, "user": public}
@@ -2188,6 +2201,10 @@ async def clerk_sync(body: ClerkSyncBody, request: Request, background_tasks: Ba
             cal.assert_bindings_allow(decision, user)
             cal.bind_clerk_identity(decision)
             raise_if_pending_blocks_login(user)
+            import mfa as mfa_mod
+
+            if mfa_mod.login_mfa_required(user):
+                return mfa_mod.issue_challenge(email, background_tasks)
             token = create_token(email)
             public = _cache_admin_user(user_public(user))
             return {"access_token": token, "user": public}
@@ -2551,13 +2568,15 @@ async def logout(creds: Optional[HTTPAuthorizationCredentials] = Depends(securit
     if creds is None:
         return {"ok": True}
     try:
-        payload = jwt.decode(
+        from jwt_session import decode_access_token
+
+        payload = decode_access_token(
             creds.credentials,
-            JWT_SECRET,
-            algorithms=[JWT_ALGORITHM],
-            options={"verify_exp": False},
+            secret=JWT_SECRET,
+            algorithm=JWT_ALGORITHM,
+            verify_exp=False,
         )
-    except JWTError:
+    except HTTPException:
         return {"ok": True}
     jti = str(payload.get("jti") or "").strip()
     email = str(payload.get("sub") or "").strip().lower()
@@ -2569,6 +2588,70 @@ async def logout(creds: Optional[HTTPAuthorizationCredentials] = Depends(securit
         revoke_user_sessions(email, ttl_sec=ttl)
     if email:
         _admin_user_cache.pop(email, None)
+    return {"ok": True}
+
+
+class PasswordResetRequestBody(BaseModel):
+    email: str
+    website: Optional[str] = None
+
+
+class PasswordResetConfirmBody(BaseModel):
+    email: str
+    code: str
+    password: str
+    website: Optional[str] = None
+
+
+@api_router.post("/auth/password-reset/request")
+async def password_reset_request(
+    body: PasswordResetRequestBody, request: Request, background_tasks: BackgroundTasks
+):
+    """Enumeration-safe reset OTP. Always returns ok=true for well-formed emails."""
+    import password_reset as pwreset
+
+    reject_honeypot(body.website)
+    email = normalize_login_identity(body.email)
+    rate_limit(request, "auth_pwreset_ip", limit=20, window_sec=60)
+    auth_attempt_limit(request, email, bucket="auth_pwreset_request", per_account=5, per_ip=20)
+    if "@" not in email:
+        return {"ok": True}
+    user = await data_store.find_user(email, db)
+    if user and user.get("hashed_password") and str(user.get("hashed_password")) not in {"", "!"}:
+        try:
+            pwreset.issue_challenge(email, background_tasks)
+        except HTTPException as exc:
+            if exc.status_code == 429:
+                raise
+            logger.debug("password reset issue deferred: %s", exc)
+    return {"ok": True}
+
+
+@api_router.post("/auth/password-reset/confirm")
+async def password_reset_confirm(body: PasswordResetConfirmBody, request: Request):
+    """Consume reset OTP, set new password, revoke all sessions."""
+    import password_reset as pwreset
+
+    reject_honeypot(body.website)
+    email = normalize_login_identity(body.email)
+    password = (body.password or "").strip()
+    rate_limit(request, "auth_pwreset_confirm_ip", limit=30, window_sec=60)
+    auth_attempt_limit(request, email, bucket="auth_pwreset_confirm", per_account=10, per_ip=30)
+    if len(password) < 8:
+        raise HTTPException(status_code=400, detail="Password must be at least 8 characters")
+    verified = pwreset.verify_and_consume(email, body.code)
+    user = await data_store.find_user(verified, db)
+    if not user:
+        raise HTTPException(status_code=400, detail="Invalid or expired reset code")
+    # Revoke first so a failed password write cannot leave old JWTs alive after a retry succeeds.
+    revoke_user_sessions(verified)
+    updated = await data_store.update_user(
+        verified, {"hashed_password": hash_password(password)}, db
+    )
+    if not updated:
+        raise HTTPException(status_code=400, detail="Invalid or expired reset code")
+    _admin_user_cache.pop(verified, None)
+    log_security_event("password_reset_completed", email_domain=(verified.split("@")[-1] if "@" in verified else ""))
     return {"ok": True}
 
 
@@ -5141,6 +5224,14 @@ async def admin_suspend_wholesale(user_id: str, admin=Depends(get_current_admin)
         row = await data_store.suspend_wholesale(user_id, admin["id"], db)
         if not row:
             raise HTTPException(status_code=404, detail="User not found")
+        suspend_email = str((row or {}).get("email") or "").strip().lower()
+        if suspend_email:
+            try:
+                revoke_user_sessions(suspend_email)
+            except HTTPException as exc:
+                if exc.status_code != 503:
+                    raise
+                logger.warning("wholesale suspend revoke deferred for %s", suspend_email)
         return row
     raise HTTPException(status_code=501, detail="Wholesale admin requires app MySQL or USE_MEMORY=1")
 
