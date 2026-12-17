@@ -20,6 +20,7 @@ from __future__ import annotations
 
 import logging
 import os
+from dataclasses import dataclass
 from typing import Any, Optional
 
 import stripe
@@ -63,6 +64,68 @@ def public_api_base() -> str:
         or os.environ.get("API_PUBLIC_URL", "").strip()
         or "https://samphone.cloud"
     ).rstrip("/")
+
+
+def _allowed_redirect_hosts() -> set[str]:
+    hosts: set[str] = set()
+    for key in (
+        "PUBLIC_API_URL",
+        "API_PUBLIC_URL",
+        "PUBLIC_SITE_URL",
+        "SITE_URL",
+        "WC_SITE_URL",
+        "STRIPE_ALLOWED_RETURN_ORIGINS",
+    ):
+        raw = (os.environ.get(key) or "").strip()
+        if not raw:
+            continue
+        for part in raw.split(","):
+            part = part.strip()
+            if not part:
+                continue
+            if "://" not in part:
+                part = "https://" + part
+            try:
+                from urllib.parse import urlparse
+
+                host = (urlparse(part).hostname or "").lower()
+                if host:
+                    hosts.add(host)
+            except Exception:
+                continue
+    # Always allow first-party Samphone hosts.
+    hosts.update(
+        {
+            "samphone.eu",
+            "www.samphone.eu",
+            "samphone.cloud",
+            "www.samphone.cloud",
+            "samphone.pt",
+            "www.samphone.pt",
+        }
+    )
+    return hosts
+
+
+def assert_safe_stripe_return_url(url: str, *, field: str = "return_url") -> str:
+    """Fail closed: only https URLs on allowlisted Samphone (or configured) hosts."""
+    raw = (url or "").strip()
+    if not raw:
+        return ""
+    from urllib.parse import urlparse
+
+    try:
+        parsed = urlparse(raw)
+    except Exception as exc:
+        raise ValueError(f"Invalid {field}") from exc
+    if parsed.scheme.lower() != "https":
+        raise ValueError(f"{field} must use https")
+    host = (parsed.hostname or "").lower()
+    if not host or host not in _allowed_redirect_hosts():
+        raise ValueError(f"{field} host is not allowlisted")
+    if parsed.username or parsed.password:
+        raise ValueError(f"{field} must not include credentials")
+    return raw
 
 
 def is_stripe_paid_method(method: str) -> bool:
@@ -286,6 +349,9 @@ def _base_checkout_params(
         "mode": "payment",
         "customer_email": email or None,
         "metadata": metadata,
+        # Copy owner metadata onto the PaymentIntent. Session metadata alone is not
+        # enough when the client later submits the pi_ id.
+        "payment_intent_data": {"metadata": metadata},
         "line_items": _line_items(cents),
         "locale": _checkout_locale(),
         # Helps MB WAY (phone) and PT local methods.
@@ -386,9 +452,12 @@ def create_checkout_session(
     pmd_name = pmd.get("domain_name") or ""
 
     if mode in {"embedded", "elements"}:
-        ret = (return_url or success_url or "").strip() or (
-            f"{base}/api/payments/stripe/return?session_id={{CHECKOUT_SESSION_ID}}"
-        )
+        try:
+            ret = assert_safe_stripe_return_url(
+                (return_url or success_url or "").strip(), field="return_url"
+            ) or (f"{base}/api/payments/stripe/return?session_id={{CHECKOUT_SESSION_ID}}")
+        except ValueError as exc:
+            raise RuntimeError(str(exc)) from exc
         dahlia = os.environ.get("STRIPE_API_VERSION", "2026-03-25.dahlia").strip() or "2026-03-25.dahlia"
         last_exc: Exception | None = None
         session = None
@@ -437,10 +506,15 @@ def create_checkout_session(
         }
 
     # Classic Stripe-hosted page → checkout.stripe.com
-    success = (success_url or "").strip() or (
-        f"{base}/api/payments/stripe/return?session_id={{CHECKOUT_SESSION_ID}}"
-    )
-    cancel = (cancel_url or "").strip() or f"{base}/api/payments/stripe/return?canceled=1"
+    try:
+        success = assert_safe_stripe_return_url(
+            (success_url or "").strip(), field="success_url"
+        ) or (f"{base}/api/payments/stripe/return?session_id={{CHECKOUT_SESSION_ID}}")
+        cancel = assert_safe_stripe_return_url(
+            (cancel_url or "").strip(), field="cancel_url"
+        ) or f"{base}/api/payments/stripe/return?canceled=1"
+    except ValueError as exc:
+        raise RuntimeError(str(exc)) from exc
     params = {
         **shared,
         "success_url": success,
@@ -470,8 +544,131 @@ def create_checkout_session(
     }
 
 
-def verify_payment_intent(payment_intent_id: str, expected_amount_eur: float) -> bool:
-    return verify_stripe_payment(payment_intent_id, expected_amount_eur)
+_DELAYED_SETTLEMENT_METHODS = frozenset({"mb_way", "multibanco"})
+
+
+def _meta_value(meta: Any, key: str) -> str:
+    if meta is None:
+        return ""
+    if isinstance(meta, dict):
+        return str(meta.get(key) or "").strip()
+    getter = getattr(meta, "get", None)
+    if callable(getter):
+        try:
+            found = getter(key)
+        except Exception:
+            found = None
+        if found:
+            return str(found).strip()
+    return str(getattr(meta, key, "") or "").strip()
+
+
+def _payment_owner_matches(meta: Any, *, owner_email: str, owner_user_id: str) -> bool:
+    """Bind a Stripe object to the signed-in shopper. Metadata is written by the server."""
+    want_uid = (owner_user_id or "").strip()
+    want_email = (owner_email or "").strip().lower()
+    if not want_uid and not want_email:
+        return False
+    uid = _meta_value(meta, "user_id")
+    email = _meta_value(meta, "customer_email").lower()
+    if uid:
+        return bool(want_uid) and uid == want_uid
+    if email and want_email:
+        return email == want_email
+    return False
+
+
+def _detail_type(details: Any) -> str:
+    if details is None:
+        return ""
+    if isinstance(details, dict):
+        return str(details.get("type") or "")
+    return str(getattr(details, "type", "") or "")
+
+
+def _resolved_payment_method(intent: Any) -> str:
+    charge = getattr(intent, "latest_charge", None)
+    details = None
+    if isinstance(charge, dict):
+        details = charge.get("payment_method_details")
+    elif charge is not None and not isinstance(charge, str):
+        details = getattr(charge, "payment_method_details", None)
+    kind = _detail_type(details)
+    if not kind:
+        pm = getattr(intent, "payment_method", None)
+        if isinstance(pm, dict):
+            kind = str(pm.get("type") or "")
+        elif pm is not None and not isinstance(pm, str):
+            kind = str(getattr(pm, "type", "") or "")
+    if kind:
+        return _normalize_preferred_method(kind)
+    types = [str(item) for item in (getattr(intent, "payment_method_types", None) or [])]
+    delayed = [item for item in types if item in _DELAYED_SETTLEMENT_METHODS]
+    if len(types) == 1 and delayed:
+        return delayed[0]
+    return "card"
+
+
+def _currency_ok(value: Any) -> bool:
+    return str(value or "").strip().lower() == "eur"
+
+
+def _intent_status_accepted(intent: Any) -> bool:
+    """Card must be succeeded. MB WAY and Multibanco may still be processing."""
+    status = str(getattr(intent, "status", "") or "").strip().lower()
+    if status == "succeeded":
+        return True
+    if status == "processing" and status in PAID_INTENT_STATUSES:
+        return _resolved_payment_method(intent) in _DELAYED_SETTLEMENT_METHODS
+    return False
+
+
+def _amount_refunded(intent: Any) -> int:
+    """Full or partial refunds both count. A refunded PaymentIntent stays succeeded."""
+    direct = int(getattr(intent, "amount_refunded", 0) or 0)
+    charge = getattr(intent, "latest_charge", None)
+    charged = 0
+    if isinstance(charge, dict):
+        charged = int(charge.get("amount_refunded") or 0)
+    elif charge is not None and not isinstance(charge, str):
+        charged = int(getattr(charge, "amount_refunded", 0) or 0)
+    return max(direct, charged)
+
+
+def _intent_covers_payment(
+    intent: Any,
+    expected_cents: int,
+    *,
+    owner_email: str,
+    owner_user_id: str,
+) -> bool:
+    if _amount_refunded(intent) > 0:
+        return False
+    amount = int(getattr(intent, "amount", 0) or 0)
+    if amount != expected_cents or not _currency_ok(getattr(intent, "currency", "")):
+        return False
+    if not _payment_owner_matches(
+        getattr(intent, "metadata", None),
+        owner_email=owner_email,
+        owner_user_id=owner_user_id,
+    ):
+        return False
+    return _intent_status_accepted(intent)
+
+
+def verify_payment_intent(
+    payment_intent_id: str,
+    expected_amount_eur: float,
+    *,
+    owner_email: str = "",
+    owner_user_id: str = "",
+) -> bool:
+    return verify_stripe_payment(
+        payment_intent_id,
+        expected_amount_eur,
+        owner_email=owner_email,
+        owner_user_id=owner_user_id,
+    )
 
 
 def refund_payment_intent(
@@ -537,51 +734,124 @@ def refund_payment_intent(
         raise
 
 
-def verify_stripe_payment(payment_id: str, expected_amount_eur: float) -> bool:
-    """
-    True when a PaymentIntent or Checkout Session covers the expected EUR amount.
+@dataclass
+class PaymentResolution:
+    ok: bool
+    payment_intent_id: str = ""
+    checkout_session_id: Optional[str] = None
+    reason: str = ""
 
-    PaymentIntent: accept succeeded or processing (Multibanco / MB WAY delayed settlement).
-    Reject requires_payment_method, canceled, requires_action, and other incomplete states.
-    """
+
+def resolve_canonical_payment(
+    payment_id: str,
+    expected_amount_eur: float,
+    *,
+    owner_email: str = "",
+    owner_user_id: str = "",
+) -> PaymentResolution:
+    """Resolve pi_ and cs_ to one PaymentIntent. Any amount_refunded above zero is rejected."""
     if not stripe.api_key:
-        return False
+        return PaymentResolution(False, reason="unavailable")
     raw = (payment_id or "").strip()
     if not raw:
-        return False
+        return PaymentResolution(False, reason="missing_intent")
+    if not (owner_email or "").strip() and not (owner_user_id or "").strip():
+        logger.info("Stripe verify rejected %s: missing owner", raw[:24])
+        return PaymentResolution(False, reason="owner")
     expected = _amount_cents(expected_amount_eur)
     try:
         if raw.startswith("cs_"):
-            session = stripe.checkout.Session.retrieve(raw)
-            paid = (session.payment_status or "") == "paid" or (session.status or "") == "complete"
-            amount = int(session.amount_total or 0)
-            return bool(paid and amount == expected)
+            session = stripe.checkout.Session.retrieve(raw, expand=["payment_intent"])
+            if not _currency_ok(getattr(session, "currency", "")):
+                return PaymentResolution(False, reason="amount", checkout_session_id=raw)
+            amount = int(getattr(session, "amount_total", 0) or 0)
+            if amount != expected:
+                return PaymentResolution(False, reason="amount", checkout_session_id=raw)
+            if not _payment_owner_matches(
+                getattr(session, "metadata", None),
+                owner_email=owner_email,
+                owner_user_id=owner_user_id,
+            ):
+                logger.info("Stripe session %s owner mismatch", raw[:24])
+                return PaymentResolution(False, reason="owner", checkout_session_id=raw)
+            pi = getattr(session, "payment_intent", None)
+            if isinstance(pi, str):
+                if not pi.startswith("pi_"):
+                    return PaymentResolution(False, reason="missing_intent", checkout_session_id=raw)
+                pi = stripe.PaymentIntent.retrieve(pi, expand=["latest_charge", "payment_method"])
+            if pi is None:
+                return PaymentResolution(False, reason="missing_intent", checkout_session_id=raw)
+            pi_id = str(getattr(pi, "id", "") or "")
+            if not pi_id.startswith("pi_"):
+                return PaymentResolution(False, reason="missing_intent", checkout_session_id=raw)
+            if _amount_refunded(pi) > 0:
+                return PaymentResolution(
+                    False, reason="refunded", payment_intent_id=pi_id, checkout_session_id=raw
+                )
+            if int(getattr(pi, "amount", 0) or 0) != expected or not _currency_ok(getattr(pi, "currency", "")):
+                return PaymentResolution(
+                    False, reason="amount", payment_intent_id=pi_id, checkout_session_id=raw
+                )
+            if not _intent_status_accepted(pi):
+                return PaymentResolution(
+                    False, reason="status", payment_intent_id=pi_id, checkout_session_id=raw
+                )
+            return PaymentResolution(True, payment_intent_id=pi_id, checkout_session_id=raw, reason="ok")
 
-        intent = stripe.PaymentIntent.retrieve(raw)
-        status = (intent.status or "").strip().lower()
-        amount = int(intent.amount or 0)
-        if amount != expected:
+        intent = stripe.PaymentIntent.retrieve(raw, expand=["latest_charge", "payment_method"])
+        pi_id = str(getattr(intent, "id", "") or raw)
+        if not pi_id.startswith("pi_"):
+            pi_id = raw if raw.startswith("pi_") else ""
+        if not pi_id.startswith("pi_"):
+            return PaymentResolution(False, reason="missing_intent")
+        if _amount_refunded(intent) > 0:
+            return PaymentResolution(False, reason="refunded", payment_intent_id=pi_id)
+        ok = _intent_covers_payment(
+            intent,
+            expected,
+            owner_email=owner_email,
+            owner_user_id=owner_user_id,
+        )
+        if not ok:
             logger.info(
-                "Stripe intent %s amount mismatch: got %s expected %s",
-                raw[:24],
-                amount,
-                expected,
+                "Stripe intent %s rejected status=%s",
+                pi_id[:24],
+                str(getattr(intent, "status", "") or "")[:32],
             )
-            return False
-        if status in PAID_INTENT_STATUSES:
-            return True
-        if status in REJECTED_INTENT_STATUSES:
-            logger.info("Stripe intent %s rejected status=%s", raw[:24], status)
-            return False
-        logger.info("Stripe intent %s unaccepted status=%s", raw[:24], status)
-        return False
+            return PaymentResolution(False, reason="status", payment_intent_id=pi_id)
+        return PaymentResolution(True, payment_intent_id=pi_id, reason="ok")
     except Exception as exc:
         logger.warning("Stripe verify failed for %s: %s", raw[:20], exc)
-        return False
+        return PaymentResolution(False, reason="unavailable")
 
 
-def get_checkout_session(session_id: str) -> Optional[dict[str, Any]]:
-    """Session status — matches Stripe sample `/session-status` shape."""
+def verify_stripe_payment(
+    payment_id: str,
+    expected_amount_eur: float,
+    *,
+    owner_email: str = "",
+    owner_user_id: str = "",
+) -> bool:
+    """
+    True when this shopper's PaymentIntent or Checkout Session covers the EUR amount.
+
+    Card must be succeeded. MB WAY and Multibanco may be processing.
+    Metadata user id (or email, when no user id was stored) must match the caller.
+    Any amount_refunded above zero is rejected. A Checkout Session must resolve to a pi_.
+    """
+    return resolve_canonical_payment(
+        payment_id,
+        expected_amount_eur,
+        owner_email=owner_email,
+        owner_user_id=owner_user_id,
+    ).ok
+
+
+def get_checkout_session(
+    session_id: str,
+    owner_user_id: str = "",
+) -> Optional[dict[str, Any]]:
+    """Session status for the owning user only — never returns client_secret."""
     raw = (session_id or "").strip()
     if not raw or not stripe.api_key:
         return None
@@ -589,6 +859,15 @@ def get_checkout_session(session_id: str) -> Optional[dict[str, Any]]:
         raw,
         expand=["payment_intent"],
     )
+    want = (owner_user_id or "").strip()
+    if want:
+        meta = getattr(session, "metadata", None) or {}
+        owner = _meta_value(meta, "user_id") or _meta_value(meta, "owner_user_id")
+        if owner and owner != want:
+            return None
+        if not owner:
+            # Fail closed when ownership was requested but metadata has no owner.
+            return None
     pi = session.payment_intent
     pi_id = None
     pi_status = None
@@ -609,8 +888,7 @@ def get_checkout_session(session_id: str) -> Optional[dict[str, Any]]:
         "payment_intent_id": pi_id,
         "payment_intent_status": pi_status,
         "url": session.url or _pay_page_url(session.id),
-        "clientSecret": session.client_secret,
-        "client_secret": session.client_secret,
+        # Intentionally omit client_secret — polling must not re-issue secrets.
         "payment_method_types": list(session.payment_method_types or []),
     }
 
@@ -743,85 +1021,75 @@ def _slack_ops(text: str) -> None:
 
 def handle_webhook_event(event: Any) -> dict[str, Any]:
     """
-    Safety-net handler for Stripe events.
-    Orders are normally created by the app after confirm; this keeps status in sync
-    and alerts when Stripe paid but no order row exists.
+    Idempotent Stripe webhook (Phase 2).
+
+    Durable uniqueness is ``processed_webhook_events.event_key`` (evt_…).
+    Redis once-mark must never be the only replay guard.
+    Stale events reconcile from live PaymentIntent amount_refunded when possible.
+
+    QR shop payments (metadata.purpose=qr_shop_payment) are handled on a separate
+    path that never touches orders or stock and never raises orphan Slack alerts.
     """
     from app_db import get_app_db
-
-    etype = getattr(event, "type", None) or (event.get("type") if isinstance(event, dict) else "")
-    data_obj = getattr(event, "data", None)
-    obj = getattr(data_obj, "object", None) if data_obj is not None else None
-    if obj is None and isinstance(event, dict):
-        obj = (event.get("data") or {}).get("object") or {}
-
-    def _g(o: Any, key: str, default=None):
-        if isinstance(o, dict):
-            return o.get(key, default)
-        return getattr(o, key, default)
+    from payment_integrity import process_stripe_webhook
+    from qr_shop_payments import (
+        PURPOSE as QR_PURPOSE,
+        event_purpose,
+        extract_payment_intent_id,
+        process_qr_shop_webhook,
+    )
+    from services.catalog_service import get_catalog_service
 
     db = get_app_db()
-    result: dict[str, Any] = {"type": etype, "handled": True}
+    catalog = get_catalog_service()
 
-    if etype == "payment_intent.succeeded":
-        pi_id = str(_g(obj, "id") or "")
-        amount = int(_g(obj, "amount") or 0)
-        order = db.find_order_by_stripe_payment_id(pi_id) if pi_id else None
-        if order:
-            result["order_id"] = order.get("id")
-            result["order_number"] = order.get("order_number")
-            logger.info("Stripe PI %s matched order %s", pi_id, order.get("order_number"))
-        else:
-            msg = (
-                f":warning: Stripe paid but no app order — PI `{pi_id}` "
-                f"amount={amount / 100:.2f} EUR"
-            )
-            logger.error(msg)
-            _slack_ops(msg)
-            result["orphan"] = True
+    pi_id = extract_payment_intent_id(event)
+    purpose = event_purpose(event)
+    qr_row = db.find_qr_shop_payment_by_pi(pi_id) if pi_id.startswith("pi_") else None
+    if purpose == QR_PURPOSE or qr_row:
+        result = process_qr_shop_webhook(
+            event,
+            claim_event=db.claim_webhook_event,
+            find_by_pi=db.find_qr_shop_payment_by_pi,
+            update_status=db.update_qr_shop_payment_status,
+            mark_event=db.mark_webhook_event,
+        )
+        logger.info(
+            "Stripe QR %s pi=%s status=%s",
+            result.get("type"),
+            str(result.get("payment_intent_id") or "")[:24],
+            result.get("status") or result.get("reason") or "",
+        )
         return result
 
-    if etype == "payment_intent.payment_failed":
-        pi_id = str(_g(obj, "id") or "")
-        order = db.find_order_by_stripe_payment_id(pi_id) if pi_id else None
-        if order and (order.get("status") or "") not in {"refunded", "cancelled", "delivered"}:
-            db.update_order_status_by_id(order["id"], "payment_failed")
-            result["order_id"] = order["id"]
-            result["status"] = "payment_failed"
-        return result
+    def _fetch_pi(pi_id: str):
+        raw = (pi_id or "").strip()
+        if not raw.startswith("pi_") or not stripe.api_key:
+            return {}
+        intent = stripe.PaymentIntent.retrieve(raw)
+        return {
+            "id": str(getattr(intent, "id", raw) or raw),
+            "status": str(getattr(intent, "status", "") or ""),
+            "amount": int(getattr(intent, "amount", 0) or 0),
+            "amount_refunded": int(getattr(intent, "amount_refunded", 0) or 0),
+        }
 
-    if etype == "checkout.session.completed":
-        cs_id = str(_g(obj, "id") or "")
-        pi = _g(obj, "payment_intent")
-        pi_id = str(pi or "")
-        paid = (_g(obj, "payment_status") or "") == "paid" or (_g(obj, "status") or "") == "complete"
-        order = None
-        if cs_id:
-            order = db.find_order_by_stripe_payment_id(cs_id)
-        if not order and pi_id:
-            order = db.find_order_by_stripe_payment_id(pi_id)
-        if order:
-            result["order_id"] = order.get("id")
-            result["order_number"] = order.get("order_number")
-        elif paid:
-            msg = (
-                f":warning: Stripe Checkout paid but no app order — "
-                f"session `{cs_id}` PI `{pi_id}`"
-            )
-            logger.error(msg)
-            _slack_ops(msg)
-            result["orphan"] = True
-        return result
-
-    if etype == "charge.refunded":
-        pi = _g(obj, "payment_intent")
-        pi_id = str(pi or "")
-        order = db.find_order_by_stripe_payment_id(pi_id) if pi_id else None
-        if order:
-            db.update_order_status_by_id(order["id"], "refunded")
-            result["order_id"] = order["id"]
-            result["status"] = "refunded"
-        return result
-
-    result["handled"] = False
+    result = process_stripe_webhook(
+        event,
+        claim_event=db.claim_webhook_event,
+        find_order=db.find_order_by_stripe_payment_id,
+        set_status=lambda order_id, status: db.update_order_status_by_id(order_id, status),
+        read_effect=catalog.read_stock_effect,
+        apply_restore=catalog.apply_idempotent_restore,
+        mark_event=db.mark_webhook_event,
+        apply_payment_state=db.apply_payment_state,
+        fetch_payment_intent=_fetch_pi,
+    )
+    if result.get("orphan"):
+        pi_id = str(result.get("payment_intent_id") or "")
+        msg = f":warning: Stripe paid but no app order — PI `{pi_id}`"
+        logger.error(msg)
+        _slack_ops(msg)
+    elif result.get("order_id"):
+        logger.info("Stripe %s matched order %s", result.get("type"), result.get("order_id"))
     return result

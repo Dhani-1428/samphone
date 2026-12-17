@@ -73,8 +73,12 @@ export function sanitizeProductHtml(raw: string): string {
         }
       }
       if (el.tagName === "A") {
-        const href = el.getAttribute("href") ?? "";
-        if (!/^(https?:|mailto:|\/)/i.test(href)) el.removeAttribute("href");
+        const href = (el.getAttribute("href") ?? "").trim();
+        // Allow http(s)/mailto, or same-origin absolute paths — never protocol-relative //evil.
+        const ok =
+          /^(https?:|mailto:)/i.test(href) ||
+          (/^\//.test(href) && !href.startsWith("//"));
+        if (!ok) el.removeAttribute("href");
         el.setAttribute("rel", "noopener noreferrer");
         el.setAttribute("target", "_blank");
       }

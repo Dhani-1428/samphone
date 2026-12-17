@@ -1,6 +1,7 @@
-import { FormEvent, ReactNode, useState } from "react";
+import { FormEvent, ReactNode, useMemo, useState } from "react";
 import { Eye, EyeOff } from "lucide-react";
-import { SITE_LOCK_PASSWORD } from "@/lib/storefront-preview";
+import { useLocation } from "wouter";
+import { PRIVATE_PREVIEW, SITE_LOCK_PASSWORD } from "@/lib/storefront-preview";
 
 const STORAGE_KEY = "samphone_preview_unlock";
 
@@ -12,15 +13,27 @@ function isUnlocked(): boolean {
   }
 }
 
+/** Shop-counter QR payments must work without the private preview password. */
+function isPublicPayPath(path: string): boolean {
+  const p = (path || "/").split("?")[0];
+  return p === "/pay" || p === "/pay/";
+}
+
 export default function SiteLockGate({ children }: { children: ReactNode }) {
+  const [location] = useLocation();
+  const payPublic = useMemo(() => isPublicPayPath(location), [location]);
   const [unlocked, setUnlocked] = useState(isUnlocked);
   const [password, setPassword] = useState("");
   const [showPassword, setShowPassword] = useState(false);
   const [error, setError] = useState(false);
 
+  // No password configured → gate disabled (public storefront).
+  const gateEnabled = PRIVATE_PREVIEW && Boolean(SITE_LOCK_PASSWORD);
+  const allow = !gateEnabled || unlocked || payPublic;
+
   const submit = (e: FormEvent) => {
     e.preventDefault();
-    if (password === SITE_LOCK_PASSWORD) {
+    if (gateEnabled && password === SITE_LOCK_PASSWORD) {
       try {
         sessionStorage.setItem(STORAGE_KEY, "1");
       } catch {
@@ -35,10 +48,10 @@ export default function SiteLockGate({ children }: { children: ReactNode }) {
 
   return (
     <>
-      <div className={unlocked ? undefined : "hidden"} aria-hidden={!unlocked}>
+      <div className={allow ? undefined : "hidden"} aria-hidden={!allow}>
         {children}
       </div>
-      {unlocked ? null : (
+      {allow ? null : (
         <div className="fixed inset-0 z-[99999] flex items-center justify-center bg-white">
           <form
             onSubmit={submit}
