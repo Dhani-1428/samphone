@@ -237,6 +237,13 @@ def register_website_routes(
         user = await data_store.find_user(email, mongo_db)
         if not user:
             raise HTTPException(status_code=400, detail="User not found")
+        import email_verification as ev
+
+        ev.require_email_verified(user)
+        if str(user.get("wholesaleStatus") or "").strip().lower() == "suspended" and str(
+            user.get("role") or ""
+        ).strip().lower() != "admin":
+            raise HTTPException(status_code=403, detail="Account suspended")
         return {"access_token": create_token(email), "user": user_public_wholesale(user)}
 
     @api_router.post("/auth/mfa/setup")
@@ -304,8 +311,57 @@ def register_website_routes(
             user = await data_store.find_user(em, mongo_db)
         return user
 
+    async def _ensure_app_user_for_admin_patch(
+        user_id: str, body: AdminUserPatchBody
+    ) -> Optional[dict]:
+        """Create a minimal app row for Clerk-only EU signups missing from MySQL."""
+        import secrets
+        import uuid
+        from datetime import datetime, timezone
+
+        from server import hash_password
+        from wholesale import default_wholesale_user_fields
+
+        em = (body.email or "").strip().lower()
+        if not em or "@" not in em:
+            return None
+        existing = await data_store.find_user(em, mongo_db)
+        if existing:
+            return existing
+        biz = (body.businessName or body.business_name or "").strip()
+        vat = (body.vatNumber or body.vat_number or "").strip()
+        name = (body.name or "").strip() or em.split("@")[0]
+        status = (body.wholesaleStatus or body.wholesale_status or "").strip().lower()
+        wants_b2b = status in {"approved", "pending", "suspended", "rejected"} or bool(biz or vat)
+        row = {
+            "id": str(uuid.uuid4()),
+            "email": em,
+            "name": name,
+            "hashed_password": hash_password(secrets.token_urlsafe(24)),
+            "role": "customer",
+            "created_at": datetime.now(timezone.utc).isoformat(),
+            **default_wholesale_user_fields(),
+            "accountType": "b2b" if wants_b2b else "b2c",
+            "businessName": biz or (name if wants_b2b else ""),
+            "vatNumber": vat,
+            "companyAddress": (body.companyAddress or body.company_address or "").strip(),
+            "phone": (body.phone or "").strip(),
+            "source": "samphone.eu",
+            "isWholesale": False,
+            "wholesaleStatus": "pending" if wants_b2b else None,
+            "clerk_id": user_id if str(user_id or "").startswith("user_") else None,
+        }
+        await data_store.insert_user(row, mongo_db)
+        return await data_store.find_user(em, mongo_db) or row
+
     async def _patch_admin_user(user_id: str, body: AdminUserPatchBody, admin: dict):
         user = await _resolve_admin_user(user_id, body.email or "")
+        if not user:
+            status_hint = (body.wholesaleStatus or body.wholesale_status or "").strip().lower()
+            if status_hint in {"approved", "pending", "suspended", "rejected"} or (
+                body.email or ""
+            ).strip():
+                user = await _ensure_app_user_for_admin_patch(user_id, body)
         if not user:
             raise HTTPException(status_code=404, detail="User not found")
         if (user.get("role") or "") == "admin":
@@ -329,11 +385,30 @@ def register_website_routes(
         status = (body.wholesaleStatus or body.wholesale_status or "").strip().lower()
         resolved_id = str(user.get("id") or user_id)
         if status == "approved":
+            # Match POST /admin/wholesale/{id}/approve: promote shop B2B signups
+            # even when company fields were incomplete on first sync.
             if not is_business_account(user):
-                raise HTTPException(
-                    status_code=400,
-                    detail="Personal accounts stay B2C. Only business registrations from the shop or app can be approved as B2B.",
+                biz_name = (
+                    (body.businessName or body.business_name or "").strip()
+                    or (user.get("businessName") or user.get("business_name") or "").strip()
+                    or (user.get("name") or user.get("email") or "B2B dealer")
                 )
+                user = await data_store.update_user(
+                    user["email"],
+                    {
+                        "accountType": "b2b",
+                        "businessName": biz_name,
+                        "wholesaleStatus": "pending",
+                        "isWholesale": False,
+                    },
+                    mongo_db,
+                ) or {
+                    **user,
+                    "accountType": "b2b",
+                    "businessName": biz_name,
+                    "wholesaleStatus": "pending",
+                    "isWholesale": False,
+                }
             user = await data_store.approve_wholesale(resolved_id, admin.get("id"), mongo_db) or user
         elif status == "rejected":
             user = await data_store.reject_wholesale(

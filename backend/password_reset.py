@@ -97,6 +97,37 @@ def _redis_key(email: str) -> str:
     return f"{prefix}{digest}"
 
 
+def _resend_redis_key(email: str) -> str:
+    return f"{_redis_key(email)}:resend"
+
+
+def _resend_allowed(email_n: str, now: float) -> bool:
+    """True when a new OTP may be issued. Records cooldown in Redis when available."""
+    client = _redis()
+    if client is not None:
+        try:
+            key = _resend_redis_key(email_n)
+            # SET NX EX — only the first request in the window proceeds.
+            ok = client.set(key, str(int(now)), nx=True, ex=RESEND_COOLDOWN_SEC)
+            if ok:
+                with _MEM_LOCK:
+                    _MEM_RESEND[email_n] = now
+                return True
+            return False
+        except Exception as exc:
+            logger.warning("password_reset resend redis failed: %s", type(exc).__name__)
+            if not _allow_memory():
+                raise HTTPException(status_code=503, detail="Password reset is temporarily unavailable")
+    elif not _allow_memory():
+        raise HTTPException(status_code=503, detail="Password reset is temporarily unavailable")
+    with _MEM_LOCK:
+        last = _MEM_RESEND.get(email_n, 0.0)
+        if last and now - last < RESEND_COOLDOWN_SEC:
+            return False
+        _MEM_RESEND[email_n] = now
+        return True
+
+
 def peek_test_code(email: str) -> Optional[str]:
     env = (os.environ.get("ENVIRONMENT", "development") or "").lower()
     if env in {"production", "prod"}:
@@ -122,11 +153,11 @@ def issue_challenge(email: str, background_tasks, *, force: bool = False) -> Non
         raise HTTPException(status_code=400, detail="Valid email is required")
 
     now = time.time()
-    with _MEM_LOCK:
-        last = _MEM_RESEND.get(email_n, 0.0)
-        if not force and last and now - last < RESEND_COOLDOWN_SEC:
-            raise HTTPException(status_code=429, detail="Please wait before requesting another code")
-        _MEM_RESEND[email_n] = now
+    # Cooldown is enforced silently for callers that must stay enumeration-safe.
+    # Returns without issuing when cooling down (unless force=True).
+    if not force and not _resend_allowed(email_n, now):
+        logger.info("security_event=password_reset_cooldown email_hash=%s", hashlib.sha256(email_n.encode()).hexdigest()[:12])
+        return
 
     code = f"{secrets.randbelow(10 ** CODE_DIGITS):0{CODE_DIGITS}d}"
     row = {

@@ -795,11 +795,85 @@ def _token_iat_unix(payload: dict) -> float:
         return 0.0
 
 
+_remembered_clerk_sids: dict[str, str] = {}
+_revoked_clerk_sids: dict[str, float] = {}
+
+
 def _clear_memory_revocations_for_tests() -> None:
     """Test helper: drop process-local revoke state (Redis keys untouched)."""
     with _jwt_lock:
         _revoked_jtis.clear()
         _user_revoke_after.clear()
+        _remembered_clerk_sids.clear()
+        _revoked_clerk_sids.clear()
+
+
+def remember_clerk_session(email: str, sid: str, *, ttl_sec: int | None = None) -> None:
+    """Bind the latest Clerk session id to an app user (for logout invalidation)."""
+    email_n = (email or "").strip().lower()
+    sid_n = (sid or "").strip()
+    if not email_n or not sid_n:
+        return
+    ttl = max(60, int(ttl_sec if ttl_sec is not None else _DEFAULT_TOKEN_TTL_SEC))
+    with _jwt_lock:
+        _remembered_clerk_sids[email_n] = sid_n
+    _revoke_redis_setex(f"jwt:clerksidmap:{email_n}", ttl, sid_n)
+
+
+def lookup_clerk_session(email: str) -> Optional[str]:
+    email_n = (email or "").strip().lower()
+    if not email_n:
+        return None
+    ok, raw = _revoke_redis_get(f"jwt:clerksidmap:{email_n}")
+    if ok and raw:
+        return str(raw).strip() or None
+    with _jwt_lock:
+        return _remembered_clerk_sids.get(email_n)
+
+
+def revoke_clerk_session(sid: str, *, ttl_sec: int | None = None) -> None:
+    """Mark a Clerk session id as unusable for clerk-sync → app JWT issuance.
+
+    Does not call Clerk's API — the Clerk session cookie/JWT may still exist
+    client-side until Clerk expires it. Samphone will refuse to mint a new app JWT.
+    """
+    sid_n = (sid or "").strip()
+    if not sid_n:
+        return
+    ttl = max(60, int(ttl_sec if ttl_sec is not None else _DEFAULT_TOKEN_TTL_SEC))
+    expires = time.time() + ttl
+    with _jwt_lock:
+        _revoked_clerk_sids[sid_n] = expires
+    if not _revoke_redis_setex(f"jwt:clerksidrev:{sid_n}", ttl, "1"):
+        if jwt_revoke_allow_memory():
+            logger.warning("security_event=clerk_sid_revoke_memory_only")
+        else:
+            raise _auth_service_unavailable()
+    logger.info("security_event=clerk_sid_revoked")
+
+
+def assert_clerk_session_not_revoked(sid: str) -> None:
+    sid_n = (sid or "").strip()
+    if not sid_n:
+        raise HTTPException(status_code=401, detail="Clerk session required")
+    ok, hit = _revoke_redis_get(f"jwt:clerksidrev:{sid_n}")
+    if not ok:
+        raise _auth_service_unavailable()
+    if hit:
+        raise HTTPException(
+            status_code=401,
+            detail="Clerk session is no longer valid for Samphone. Sign in again.",
+        )
+    now = time.time()
+    with _jwt_lock:
+        exp = _revoked_clerk_sids.get(sid_n)
+        if exp and exp > now:
+            raise HTTPException(
+                status_code=401,
+                detail="Clerk session is no longer valid for Samphone. Sign in again.",
+            )
+        if exp and exp <= now:
+            _revoked_clerk_sids.pop(sid_n, None)
 
 
 def assert_token_not_revoked(payload: dict) -> None:

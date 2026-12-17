@@ -61,6 +61,7 @@ from security_hardening import (
     SecurityHeadersMiddleware,
     admin_password_ok,
     assert_admin_lockout,
+    assert_clerk_session_not_revoked,
     assert_login_lockout,
     assert_safe_image_bytes,
     assert_token_not_revoked,
@@ -72,14 +73,17 @@ from security_hardening import (
     cors_origins,
     login_lockout,
     log_security_event,
+    lookup_clerk_session,
     mark_webhook_once,
     production_mode,
     rate_limit,
     record_admin_failure,
     record_login_failure,
     reject_honeypot,
+    remember_clerk_session,
     reserve_account_create,
     reject_public_clerk_bootstrap,
+    revoke_clerk_session,
     revoke_jti,
     revoke_ttl_seconds_from_claims,
     revoke_user_sessions,
@@ -1223,26 +1227,43 @@ def _cache_admin_user(public: dict, *, ttl: float | None = None) -> dict:
 
 
 def _email_from_access_token(token: str) -> str:
+    """Accept Samphone app JWTs only.
+
+    Stage 4B: Clerk RS256 session JWTs must not authorize API routes after app
+    logout. Clients exchange a Clerk session via ``/auth/clerk-sync`` for an app JWT.
+    """
     from jwt_session import decode_access_token, email_from_payload
 
     try:
-        payload = decode_access_token(
-            token, secret=JWT_SECRET, algorithm=JWT_ALGORITHM
-        )
-        assert_token_not_revoked(payload)
-        return email_from_payload(payload)
-    except HTTPException as exc:
-        if exc.status_code == 503:
-            raise
-        # Avoid Clerk JWKS lookups for obvious non-Clerk tokens (keeps /account usable under load).
-        try:
-            header = jwt.get_unverified_header(token)
-        except Exception as header_exc:
-            raise HTTPException(status_code=401, detail="Invalid token") from header_exc
-        if str(header.get("alg") or "").upper() != "RS256" or not header.get("kid"):
-            raise
-        clerk = _verify_clerk_session_token(token)
-        return str(clerk.get("email") or "").strip().lower()
+        header = jwt.get_unverified_header(token)
+    except Exception as header_exc:
+        raise HTTPException(status_code=401, detail="Invalid token") from header_exc
+    alg = str(header.get("alg") or "").upper()
+    if alg == "RS256" or (header.get("kid") and alg != "HS256"):
+        # Do not treat Clerk (or other asymmetric) tokens as app sessions.
+        raise HTTPException(status_code=401, detail="Invalid token")
+    payload = decode_access_token(token, secret=JWT_SECRET, algorithm=JWT_ALGORITHM)
+    assert_token_not_revoked(payload)
+    return email_from_payload(payload)
+
+
+def _assert_user_not_suspended(user: Optional[dict]) -> None:
+    """Reject suspended wholesale accounts even if a JWT/cache is still warm."""
+    if not user:
+        return
+    if str(user.get("role") or "").strip().lower() == "admin":
+        return
+    status = str(user.get("wholesaleStatus") or "").strip().lower()
+    if status == "suspended":
+        raise HTTPException(status_code=403, detail="Account suspended")
+
+
+def _clerk_sid_from_payload(clerk: dict) -> str:
+    for key in ("sid", "session_id", "sessionId"):
+        val = str(clerk.get(key) or "").strip()
+        if val:
+            return val
+    return ""
 
 
 async def get_current_user(creds: Optional[HTTPAuthorizationCredentials] = Depends(security)):
@@ -1303,12 +1324,14 @@ async def get_current_user(creds: Optional[HTTPAuthorizationCredentials] = Depen
     from session_security import raise_if_session_security_pending
 
     raise_if_session_security_pending(user)
+    _assert_user_not_suspended(user)
     public = user_public_wholesale(user)
     if is_admin_email(email):
         public = _elevate_clerk_admin({**public, "email": email})
     # Admin polls don't need personal-discount lookups (extra MySQL round-trips).
     if public.get("role") == "admin":
         return _cache_admin_user(public)
+    _assert_user_not_suspended(public)
     return await _attach_active_discounts(public)
 
 
@@ -1575,13 +1598,24 @@ def _build_user_from_register(body: UserCreate) -> dict:
 
 
 def _issue_app_token_or_verification(
-    user: dict, background_tasks: Optional[BackgroundTasks] = None
+    user: dict,
+    background_tasks: Optional[BackgroundTasks] = None,
+    *,
+    clerk_sid: str = "",
 ) -> dict:
     """Issue JWT only when email ownership is established; otherwise start OTP challenge."""
     import email_verification as ev
+    import mfa as mfa_mod
 
     if ev.is_email_verified(user):
-        return {"access_token": create_token(user["email"]), "user": user_public(user)}
+        if mfa_mod.login_mfa_required(user):
+            if background_tasks is None:
+                raise HTTPException(status_code=400, detail="MFA required")
+            return mfa_mod.issue_challenge(user["email"], background_tasks)
+        token = create_token(user["email"])
+        if clerk_sid:
+            remember_clerk_session(str(user.get("email") or ""), clerk_sid)
+        return {"access_token": token, "user": user_public(user)}
     if background_tasks is not None:
         try:
             ev.issue_challenge(user["email"], background_tasks, force=True)
@@ -1843,6 +1877,11 @@ async def login(body: UserLogin, request: Request, background_tasks: BackgroundT
         user = {**user, "role": "admin", "email": email}
         raise_if_pending_blocks_login(user)
         background_tasks.add_task(_send_login_email_task, dict(user))
+        import mfa as mfa_mod
+
+        # Stage 4B: never issue an admin app JWT from /auth/login before MFA.
+        if mfa_mod.login_mfa_required(user):
+            return mfa_mod.issue_challenge(email, background_tasks)
         public = _cache_admin_user(user_public(user))
         return {"access_token": create_token(email), "user": public}
 
@@ -2146,6 +2185,10 @@ async def clerk_sync(body: ClerkSyncBody, request: Request, background_tasks: Ba
     global ADMIN_EMAIL, ADMIN_PASSWORD, ADMIN_EMAILS
     rate_limit(request, "auth_clerk_sync", limit=120, window_sec=60)
     clerk = _verify_clerk_session_token(body.clerk_token.strip())
+    clerk_sid = _clerk_sid_from_payload(clerk)
+    # Stage 4B: a Clerk sid marked at app logout cannot mint a new app JWT.
+    if clerk_sid:
+        assert_clerk_session_not_revoked(clerk_sid)
     import email_verification as ev
     import clerk_account_linking as cal
 
@@ -2206,6 +2249,8 @@ async def clerk_sync(body: ClerkSyncBody, request: Request, background_tasks: Ba
             if mfa_mod.login_mfa_required(user):
                 return mfa_mod.issue_challenge(email, background_tasks)
             token = create_token(email)
+            if clerk_sid:
+                remember_clerk_session(email, clerk_sid)
             public = _cache_admin_user(user_public(user))
             return {"access_token": token, "user": public}
 
@@ -2441,9 +2486,16 @@ async def clerk_sync(body: ClerkSyncBody, request: Request, background_tasks: Ba
                     "emailVerified": True,
                     "emailVerifiedAt": datetime.now(timezone.utc).isoformat(),
                 }
-            return {"access_token": create_token(user["email"]), "user": user_public(user)}
+            import mfa as mfa_mod
+
+            if mfa_mod.login_mfa_required(user):
+                return mfa_mod.issue_challenge(user["email"], background_tasks)
+            token = create_token(user["email"])
+            if clerk_sid:
+                remember_clerk_session(user["email"], clerk_sid)
+            return {"access_token": token, "user": user_public(user)}
         # Authenticated Clerk session without a verified primary email → OTP gate (no JWT).
-        return _issue_app_token_or_verification(user, background_tasks)
+        return _issue_app_token_or_verification(user, background_tasks, clerk_sid=clerk_sid)
     finally:
         cal.release_link_lock(decision.clerk_id, email)
 
@@ -2562,30 +2614,72 @@ async def delete_account(current=Depends(get_current_user)):
     return {"ok": True, "deleted": True, "clerk_deleted": clerk_deleted}
 
 
-@api_router.post("/auth/logout")
-async def logout(creds: Optional[HTTPAuthorizationCredentials] = Depends(security)):
-    """Invalidate the current app JWT (secure logout / session kill)."""
-    if creds is None:
-        return {"ok": True}
-    try:
-        from jwt_session import decode_access_token
+class LogoutBody(BaseModel):
+    """Optional Clerk session JWT — used to block clerk-sync reuse of the same Clerk sid.
 
-        payload = decode_access_token(
-            creds.credentials,
-            secret=JWT_SECRET,
-            algorithm=JWT_ALGORITHM,
-            verify_exp=False,
-        )
-    except HTTPException:
+    Providing this does not call Clerk's revoke API; it only blocks Samphone app JWT minting
+    from that Clerk session until the user signs in to Clerk again (new sid).
+    """
+
+    clerk_token: Optional[str] = None
+
+
+@api_router.post("/auth/logout")
+async def logout(
+    request: Request,
+    creds: Optional[HTTPAuthorizationCredentials] = Depends(security),
+):
+    """Invalidate the current app JWT and bind any presented Clerk sid as unusable for sync."""
+    clerk_token = None
+    try:
+        data = await request.json()
+        if isinstance(data, dict):
+            clerk_token = (data.get("clerk_token") or data.get("clerkToken") or "").strip() or None
+    except Exception:
+        clerk_token = None
+
+    if creds is None and not clerk_token:
         return {"ok": True}
-    jti = str(payload.get("jti") or "").strip()
-    email = str(payload.get("sub") or "").strip().lower()
-    # TTL from JWT exp remaining lifetime (not ACCESS_TOKEN_EXPIRE_MINUTES).
-    ttl = revoke_ttl_seconds_from_claims(payload)
-    if jti:
-        revoke_jti(jti, ttl_sec=ttl)
-    elif email:
-        revoke_user_sessions(email, ttl_sec=ttl)
+
+    email = ""
+    ttl = None
+    if creds is not None:
+        try:
+            from jwt_session import decode_access_token
+
+            payload = decode_access_token(
+                creds.credentials,
+                secret=JWT_SECRET,
+                algorithm=JWT_ALGORITHM,
+                verify_exp=False,
+            )
+            jti = str(payload.get("jti") or "").strip()
+            email = str(payload.get("sub") or "").strip().lower()
+            ttl = revoke_ttl_seconds_from_claims(payload)
+            # Kill this JWT and all other app JWTs for the inbox.
+            if jti:
+                revoke_jti(jti, ttl_sec=ttl)
+            if email:
+                revoke_user_sessions(email, ttl_sec=ttl)
+        except HTTPException as exc:
+            if exc.status_code == 503:
+                raise
+            # Still attempt Clerk sid revoke below when token was already invalid.
+            pass
+
+    sid = ""
+    if clerk_token:
+        try:
+            clerk = _verify_clerk_session_token(clerk_token)
+            sid = _clerk_sid_from_payload(clerk)
+            if not email:
+                email = str(clerk.get("email") or "").strip().lower()
+        except HTTPException:
+            sid = ""
+    if not sid and email:
+        sid = lookup_clerk_session(email) or ""
+    if sid:
+        revoke_clerk_session(sid, ttl_sec=ttl)
     if email:
         _admin_user_cache.pop(email, None)
     return {"ok": True}
@@ -2619,11 +2713,14 @@ async def password_reset_request(
     user = await data_store.find_user(email, db)
     if user and user.get("hashed_password") and str(user.get("hashed_password")) not in {"", "!"}:
         try:
+            # Enumeration-safe: never surface 429/404 differences to the client.
             pwreset.issue_challenge(email, background_tasks)
         except HTTPException as exc:
-            if exc.status_code == 429:
-                raise
-            logger.debug("password reset issue deferred: %s", exc)
+            if exc.status_code == 503:
+                # Shared failure mode — still avoid confirming account existence.
+                logger.warning("password reset store unavailable")
+            else:
+                logger.debug("password reset issue deferred: %s", exc)
     return {"ok": True}
 
 
@@ -5226,12 +5323,12 @@ async def admin_suspend_wholesale(user_id: str, admin=Depends(get_current_admin)
             raise HTTPException(status_code=404, detail="User not found")
         suspend_email = str((row or {}).get("email") or "").strip().lower()
         if suspend_email:
-            try:
-                revoke_user_sessions(suspend_email)
-            except HTTPException as exc:
-                if exc.status_code != 503:
-                    raise
-                logger.warning("wholesale suspend revoke deferred for %s", suspend_email)
+            # Stage 4B: fail closed — do not report suspend success if revoke cannot persist.
+            revoke_user_sessions(suspend_email)
+            sid = lookup_clerk_session(suspend_email)
+            if sid:
+                revoke_clerk_session(sid)
+            _admin_user_cache.pop(suspend_email, None)
         return row
     raise HTTPException(status_code=501, detail="Wholesale admin requires app MySQL or USE_MEMORY=1")
 
