@@ -5,7 +5,9 @@ import {
   Building2,
   UserRound,
   ShoppingCart,
+  QrCode,
   Search,
+  ImageIcon,
 } from "lucide-react";
 import { useAuth } from "@/contexts/AuthContext";
 
@@ -14,6 +16,8 @@ const WORKSPACE = [
   { href: "/admin/b2b", label: "B2B", Icon: Building2 },
   { href: "/admin/b2c", label: "B2C", Icon: UserRound },
   { href: "/admin/orders", label: "Orders", Icon: ShoppingCart },
+  { href: "/admin/qr-payments", label: "QR Pay", Icon: QrCode },
+  { href: "/admin/image-finder", label: "Images", Icon: ImageIcon },
 ];
 
 function navActive(path: string, href: string, exact?: boolean) {

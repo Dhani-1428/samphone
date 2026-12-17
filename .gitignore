@@ -74,3 +74,8 @@ backend/products_seed.json
 backend/**/__pycache__/
 backend/reports/
 
+
+# Partob image-finder cache (built at runtime)
+backend/_scrape/partob_product_images.json
+backend/_scrape/partob_product_images.tmp
+backend/_scrape/image_rights_acks.json
