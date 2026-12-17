@@ -1,0 +1,20 @@
+# SAMPHONE Stage 4D — myapi auth baseline (post-4D remediation)
+# Generated: 20261217T173947Z UTC
+# Live tree: /Users/yugrajsingh/Downloads/myapi (NOT a git repository; git init NOT performed)
+# Versioned copy: artifacts/myapi-auth-baseline/ (inside samphone-main)
+# Prior Stage 4C snapshot left intact: SAMPHONE_STAGE4C_MYAPI_AUTH_SNAPSHOT.sha256
+# Sibling tarball/backups untouched.
+#
+7f0a0d9ad5a9536bf8fb8e5664e58e561ad13405e51cc3e6ba66cbf5d88c0e1a  jwt_session.py
+ab8107bba292095d678b1344c7737a159639b5753fe93ba2ef4d6768c39c5eb2  mfa.py
+7a85405a2aa5a6f46ac6043237311cdb71edd6644f1d6daa29277bd34b8d6e44  password_reset.py
+182456cdf24ed988193b683157d33be5ea40d66850394cd3fb86cedfc50912a2  security_hardening.py
+c2b42b906c07e8a4db9e444ff0876d3fbfe86be61f0268db1c244e6f343d77e7  server.py
+f5927025e30dc45b1366a36b62c9853f5eec5b07a2faa133900f083618c50a4b  email_verification.py
+18b8fe72550cf5d09da9a0eb908ec0aa211900a75bc70a71223559d3ad59e4e9  clerk_account_linking.py
+292e7b01929a707cf66ccd11373b3005903586df2da1bb87344b52b8a2975905  vat_verification.py
+1d74598e4f0b66927a6fce3e687efa045f99a7434c8233b45e2e3e8307649c2c  session_security.py
+3a4c079e966638b83765b935915d6cc3c5177e2aeb0d4480deca6a0d595abdd5  recaptcha.py
+a9eb00569ea8961d9fc42b5911c098143e35e7a963742c880fcab8f2332f07bf  tests/test_auth_session_stage4.py
+e36cf7a2452a888a2e1b4259058f4c4553c3c9696297a7c74286c46afebda966  tests/test_auth_session_stage4b.py
+23ee37181342ec3e47a483384a3b033bf4350cd9ba3c039da26d8e7fd5e1f722  tests/test_auth_session_stage4d.py

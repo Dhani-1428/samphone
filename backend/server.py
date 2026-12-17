@@ -1597,6 +1597,34 @@ def _build_user_from_register(body: UserCreate) -> dict:
     return elevated
 
 
+def _issue_app_jwt_or_mfa(
+    user: dict,
+    background_tasks: Optional[BackgroundTasks] = None,
+    *,
+    clerk_sid: str = "",
+    public_user: Optional[dict] = None,
+) -> dict:
+    """Mint an app JWT, or an MFA challenge when login MFA is required.
+
+    Stage 4D: every privileged (admin) mint path must go through this helper so
+    registration / elevation / verify-email cannot skip MFA.
+    """
+    import mfa as mfa_mod
+
+    if mfa_mod.login_mfa_required(user):
+        if background_tasks is None:
+            raise HTTPException(status_code=400, detail="MFA required")
+        return mfa_mod.issue_challenge(str(user.get("email") or ""), background_tasks)
+    email = str(user.get("email") or "").strip().lower()
+    token = create_token(email)
+    if clerk_sid:
+        remember_clerk_session(email, clerk_sid)
+    public = public_user if public_user is not None else user_public(user)
+    if str(public.get("role") or "").strip().lower() == "admin":
+        public = _cache_admin_user(public)
+    return {"access_token": token, "user": public}
+
+
 def _issue_app_token_or_verification(
     user: dict,
     background_tasks: Optional[BackgroundTasks] = None,
@@ -1605,17 +1633,9 @@ def _issue_app_token_or_verification(
 ) -> dict:
     """Issue JWT only when email ownership is established; otherwise start OTP challenge."""
     import email_verification as ev
-    import mfa as mfa_mod
 
     if ev.is_email_verified(user):
-        if mfa_mod.login_mfa_required(user):
-            if background_tasks is None:
-                raise HTTPException(status_code=400, detail="MFA required")
-            return mfa_mod.issue_challenge(user["email"], background_tasks)
-        token = create_token(user["email"])
-        if clerk_sid:
-            remember_clerk_session(str(user.get("email") or ""), clerk_sid)
-        return {"access_token": token, "user": user_public(user)}
+        return _issue_app_jwt_or_mfa(user, background_tasks, clerk_sid=clerk_sid)
     if background_tasks is not None:
         try:
             ev.issue_challenge(user["email"], background_tasks, force=True)
@@ -1623,7 +1643,6 @@ def _issue_app_token_or_verification(
             if exc.status_code != 429:
                 raise
     return ev.verification_pending_payload(user["email"], user_public(user))
-
 
 async def _mark_email_verified(email: str) -> Optional[dict]:
     now = datetime.now(timezone.utc).isoformat()
@@ -1818,10 +1837,12 @@ async def register(body: UserCreate, request: Request, background_tasks: Backgro
         user.get("accountType") == "b2b" or user.get("wholesaleStatus") == "pending"
     )
     # Welcome / wholesale-pending mail after ownership is proven (verify-email).
-    # Stage 2: never issue JWT until email ownership OTP succeeds (admins exempt).
-    if user.get("role") == "admin":
+    # Stage 2: never issue JWT until email ownership OTP succeeds (admins exempt from email OTP).
+    # Stage 4D: admins are NOT exempt from MFA — never mint an admin app JWT here.
+    if user.get("role") == "admin" or is_admin_email(user.get("email")):
+        user = {**user, "role": "admin"}
         _queue_signup_emails(background_tasks, user, pending_notice=pending_notice)
-        return {"access_token": create_token(user["email"]), "user": user_public(user)}
+        return _issue_app_jwt_or_mfa(user, background_tasks, public_user=user_public(user))
     import email_verification as ev
 
     try:
@@ -1830,7 +1851,6 @@ async def register(body: UserCreate, request: Request, background_tasks: Backgro
         if exc.status_code != 429:
             raise
     return ev.verification_pending_payload(user["email"], user_public(user))
-
 
 @api_router.post("/auth/login")
 async def login(body: UserLogin, request: Request, background_tasks: BackgroundTasks):
@@ -1877,13 +1897,8 @@ async def login(body: UserLogin, request: Request, background_tasks: BackgroundT
         user = {**user, "role": "admin", "email": email}
         raise_if_pending_blocks_login(user)
         background_tasks.add_task(_send_login_email_task, dict(user))
-        import mfa as mfa_mod
-
-        # Stage 4B: never issue an admin app JWT from /auth/login before MFA.
-        if mfa_mod.login_mfa_required(user):
-            return mfa_mod.issue_challenge(email, background_tasks)
-        public = _cache_admin_user(user_public(user))
-        return {"access_token": create_token(email), "user": public}
+        # Stage 4B/4D: never issue an admin app JWT from /auth/login before MFA.
+        return _issue_app_jwt_or_mfa(user, background_tasks, public_user=user_public(user))
 
     user = await data_store.find_user(email, db)
     authenticated = bool(user and verify_password(password, user["hashed_password"]))
@@ -2103,13 +2118,15 @@ async def verify_email(body: EmailVerifyBody, request: Request, background_tasks
         "emailVerified": True,
         "emailVerifiedAt": datetime.now(timezone.utc).isoformat(),
     }
+    user = _elevate_clerk_admin(user)
     pending_notice = user.get("role") != "admin" and (
         user.get("accountType") == "b2b" or user.get("wholesaleStatus") == "pending"
     )
     if user.get("role") != "admin":
         _queue_signup_emails(background_tasks, user, pending_notice=pending_notice)
     # Wholesale remains gated by wholesaleStatus — email verify does not change it.
-    return {"access_token": create_token(verified_email), "user": user_public(user)}
+    # Stage 4D: admin elevation after verify still requires MFA before app JWT.
+    return _issue_app_jwt_or_mfa(user, background_tasks, public_user=user_public(user))
 
 
 @api_router.post("/auth/resend-verification")
@@ -2164,13 +2181,7 @@ async def admin_login(body: UserLogin, request: Request, background_tasks: Backg
         raise HTTPException(status_code=503, detail=AUTH_DB_UNAVAILABLE_DETAIL)
     user = {**user, "role": "admin", "email": email}
     raise_if_pending_blocks_login(user)
-    import mfa as mfa_mod
-
-    if mfa_mod.login_mfa_required(user):
-        return mfa_mod.issue_challenge(email, background_tasks)
-    token = create_token(email)
-    public = _cache_admin_user(user_public(user))
-    return {"access_token": token, "user": public}
+    return _issue_app_jwt_or_mfa(user, background_tasks, public_user=user_public(user))
 
 
 @api_router.post("/auth/clerk-sync")
@@ -2244,15 +2255,10 @@ async def clerk_sync(body: ClerkSyncBody, request: Request, background_tasks: Ba
             cal.assert_bindings_allow(decision, user)
             cal.bind_clerk_identity(decision)
             raise_if_pending_blocks_login(user)
-            import mfa as mfa_mod
-
-            if mfa_mod.login_mfa_required(user):
-                return mfa_mod.issue_challenge(email, background_tasks)
-            token = create_token(email)
-            if clerk_sid:
-                remember_clerk_session(email, clerk_sid)
-            public = _cache_admin_user(user_public(user))
-            return {"access_token": token, "user": public}
+            # Stage 4B/4D: Clerk admin sync cannot mint JWT before MFA.
+            return _issue_app_jwt_or_mfa(
+                user, background_tasks, clerk_sid=clerk_sid or "", public_user=user_public(user)
+            )
 
         meta = clerk.get("unsafe_metadata") or {}
         if not isinstance(meta, dict):
@@ -2486,14 +2492,9 @@ async def clerk_sync(body: ClerkSyncBody, request: Request, background_tasks: Ba
                     "emailVerified": True,
                     "emailVerifiedAt": datetime.now(timezone.utc).isoformat(),
                 }
-            import mfa as mfa_mod
-
-            if mfa_mod.login_mfa_required(user):
-                return mfa_mod.issue_challenge(user["email"], background_tasks)
-            token = create_token(user["email"])
-            if clerk_sid:
-                remember_clerk_session(user["email"], clerk_sid)
-            return {"access_token": token, "user": user_public(user)}
+            return _issue_app_jwt_or_mfa(
+                user, background_tasks, clerk_sid=clerk_sid or "", public_user=user_public(user)
+            )
         # Authenticated Clerk session without a verified primary email → OTP gate (no JWT).
         return _issue_app_token_or_verification(user, background_tasks, clerk_sid=clerk_sid)
     finally:
