@@ -171,7 +171,7 @@ No DB migration to roll back.
 
 ## Staging commit hash
 
-_(filled after commit)_
+`c7af792` (pushed to `origin/main` for staging packaging only — **not** a production deploy).
 
 ## Stop
 
