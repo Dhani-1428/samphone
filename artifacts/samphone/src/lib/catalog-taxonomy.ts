@@ -87,7 +87,18 @@ function hay(p: TaxonomyProduct): string {
 }
 
 const ACCESSORY_RE =
-  /\b(jelly|silicone?|magsafe|tempered|full glue|privacy glass|screen protect|protector|wallet|flip cover|antishock|popsocket|holder|earphones?|headset|earbuds|tws|charger|carregador|adaptador|wall charg|power bank|usb-c cable|lightning cable|data cable|capa|capas|capinha|funda|tampas?|covers?|cases?|design cover|soft jelly|back cover|rear cover|battery cover|pel[ií]cula|3[\s-]*in[\s-]*1|lens complete)\b/i;
+  /\b(jelly|silicone?|magsafe|tempered|full glue|privacy glass|screen protect|protector|wallet|flip cover|antishock|popsocket|holder|earphones?|headset|earbuds|tws|charger|carregador|adaptador|wall charg|power bank|usb-c cable|lightning cable|data cable|capa|capas|capinha|funda|covers?|cases?|design cover|soft jelly|pel[ií]cula|3[\s-]*in[\s-]*1|lens complete)\b/i;
+
+/** Soft protective cases worn on the outside of the phone — always accessories. */
+const OUTER_CASE_RE =
+  /\b(jelly|soft jelly|silicone?|silicon soft|antishock|flip\s*(cover|case)|design\s*(cover|case)|magsafe\s*(cover|case)|ring\s*(cover|case)|tpu|wallet|phone case|bumper|capa|capinha|funda)\b/i;
+
+/** OEM / replacement rear housing panel (spare part), not a silicone/jelly case. */
+function isReplacementBackCoverName(n: string): boolean {
+  if (OUTER_CASE_RE.test(n)) return false;
+  if (/\b(tempered|protector|full glue|privacy glass|pel[ií]cula)\b/i.test(n)) return false;
+  return /\b(back\s*cover|rear\s*cover|battery\s*cover|tampa(\s*traseira)?)\b/i.test(n);
+}
 
 /** Internal repair hardware — never an accessory, even if the title starts with a phone model. */
 const PART_RE =
@@ -104,13 +115,13 @@ const OEM_HOUSING_RE =
   /\b(back\s*cover|rear\s*cover|battery\s*cover)\b[\s+]*((with\s+)?(magnet|wireless\s*flash|\bflash\b)|\+?\s*frame|\bframe\b)/i;
 
 function isOemHousingName(n: string): boolean {
-  if (/\b(jelly|silicone?|antishock|flip\s*cover|design\s*(cover|case)|tpu|wallet|soft jelly)\b/i.test(n)) return false;
-  if (/\bmagsafe\s*(cover|case)\b/i.test(n)) return false;
+  if (OUTER_CASE_RE.test(n)) return false;
   if (OEM_HOUSING_RE.test(n)) return true;
-  if (/\b(back\s*cover|rear\s*cover)\b/i.test(n) && /\b(frame|magnet|wireless\s*flash|\bflash\b|housing|chassis)\b/i.test(n)) {
+  if (/\b(back\s*cover|rear\s*cover|battery\s*cover)\b/i.test(n) && /\b(frame|magnet|wireless\s*flash|\bflash\b|housing|chassis)\b/i.test(n)) {
     return true;
   }
-  return false;
+  // Plain OEM/replacement back cover (no jelly/silicone/case signals) is a spare part.
+  return isReplacementBackCoverName(n);
 }
 
 /** Replacement jack module on a phone. A 3.5mm adapter, cable, or earbuds stay accessories. */
@@ -131,13 +142,16 @@ function isInternalJackPart(n: string): boolean {
 
 function isPartName(n: string): boolean {
   if (isInternalJackPart(n)) return true;
-  if (isOemHousingName(n)) return true;
+  if (isOemHousingName(n) || isReplacementBackCoverName(n)) return true;
   if (/\b(3[\s-]*in[\s-]*1|lens\s*complete|camera\s*lens\s*complete)\b/i.test(n)) return false;
-  if (/\b(battery\s*cover|back\s*cover|rear\s*cover)\b/i.test(n) && !isOemHousingName(n)) return false;
-  if (/\b(tempered|protector|full glue|privacy glass|pel[ií]cula|jelly|silicone?|magsafe)\b/i.test(n) && !/\b(lcd|oled|flex|housing|battery)\b/i.test(n)) {
+  if (OUTER_CASE_RE.test(n)) return false;
+  if (/\b(tempered|protector|full glue|privacy glass|pel[ií]cula|magsafe)\b/i.test(n) && !/\b(lcd|oled|flex|housing|battery)\b/i.test(n)) {
     return false;
   }
-  if (/\b(cover|case|capa|capinha)\b/i.test(n) && !/\b(back glass|rear glass|lcd|oled|housing|flex|frame|magnet|flash)\b/i.test(n)) return false;
+  // Generic "cover/case" without OEM back-cover wording stays an accessory.
+  if (/\b(cover|case|capa|capinha)\b/i.test(n) && !/\b(back glass|rear glass|lcd|oled|housing|flex|frame|magnet|flash|back\s*cover|rear\s*cover|battery\s*cover)\b/i.test(n)) {
+    return false;
+  }
   if (/\bscreen\b/i.test(n) && /\bprotect/i.test(n)) return false;
   if (/\bpower bank\b/i.test(n)) return false;
   if (AUDIO_ACCESSORY_RE.test(n) && !/\b(ear[\s-]?speaker|earpiece|loud[\s-]?speaker)\b/i.test(n)) return false;
@@ -166,16 +180,16 @@ export function looksLikeFinishedDevice(name: string, extraHay = ""): boolean {
 }
 
 function isAccessoryName(n: string): boolean {
-  if (isOemHousingName(n)) return false;
-  if (isPartName(n) && !/\b(jelly|silicone?|magsafe|tempered|protector|full glue|privacy glass|case|capa|capinha|charger|earphones?)\b/i.test(n)) {
+  if (isOemHousingName(n) || isReplacementBackCoverName(n)) return false;
+  if (isPartName(n) && !OUTER_CASE_RE.test(n) && !/\b(magsafe|tempered|protector|full glue|privacy glass|charger|earphones?)\b/i.test(n)) {
     return false;
   }
-  if (!ACCESSORY_RE.test(n)) return false;
-  if (/\b(tempered|protector|full glue|privacy|pel[ií]cula|jelly|silicone?|magsafe|case|cover|capa|capinha)\b/i.test(n)) {
+  if (!ACCESSORY_RE.test(n) && !OUTER_CASE_RE.test(n)) return false;
+  if (OUTER_CASE_RE.test(n) || /\b(tempered|protector|full glue|privacy|pel[ií]cula|magsafe|case|capa|capinha)\b/i.test(n)) {
     if (/\b(lcd|oled|incell|digitizer|service pack|flex|ear[\s-]?speaker)\b/i.test(n)) return false;
     return true;
   }
-  if (/\b(charging (port|flex|board)|housing|chassis|back glass|rear glass|\bflex\b|ear[\s-]?speaker|vibrat)\b/i.test(n)) {
+  if (/\b(charging (port|flex|board)|housing|chassis|back glass|rear glass|back\s*cover|rear\s*cover|battery\s*cover|\bflex\b|ear[\s-]?speaker|vibrat)\b/i.test(n)) {
     return false;
   }
   return true;
@@ -186,11 +200,8 @@ function accessorySub(h: string): AccessoriesSubcategory {
   if (/\b(tempered|privacy glass|full glue|screen protect|normal glass|curved glass|pel[ií]cula|vidro templado)\b/i.test(h) && !/\b(lcd|oled|digitizer)\b/i.test(h)) {
     return "screen-protector";
   }
-  if (/\b(jelly|silicone?\s*(soft)?|soft jelly|antishock|magsafe\s*(cover|case)|flip (cover|case)|wallet|design (cover|case)|phone case|tpu case)\b/i.test(h)) {
+  if (OUTER_CASE_RE.test(h)) {
     return "case";
-  }
-  if (/\b(back cover|rear cover|tampa|cover)\b/i.test(h) && !/\b(lcd|oled|back glass|flex|frame|magnet|flash)\b/i.test(h)) {
-    return "back-cover";
   }
   if (/\b(charger|carregador|adaptador|wall charg|gan charg|pd\s*\d{2,3}w)\b/i.test(h) && !/\bcharging\s*(port|flex|board)\b/i.test(h)) {
     return "charger";
@@ -208,7 +219,7 @@ function partSub(h: string): PartsSubcategory {
   if (/\b(touch\s*\+|lcd|oled|incell|digitizer|service pack|display)\b/i.test(h) && !/\b(tempered|protector|full glue)\b/i.test(h)) {
     return "screen";
   }
-  if (/\bbattery\b/i.test(h) && !/\bpower bank\b/i.test(h)) return "battery";
+  if (/\bbattery\b/i.test(h) && !/\b(power bank|battery\s*cover)\b/i.test(h)) return "battery";
   if (/\b(charging (port|flex|board)|charge flex|usb flex)\b/i.test(h)) return "charging-port";
   if (/\b(front camera|rear camera|back camera|camera lens)\b/i.test(h) && !/\b(3[\s-]*in[\s-]*1|complete|protect)\b/i.test(h)) {
     return "camera";
@@ -217,7 +228,12 @@ function partSub(h: string): PartsSubcategory {
     return "speaker";
   }
   if (/\b(flex|volume flex|power flex|main flex|side button)\b/i.test(h)) return "flex-cable";
-  if (/\b(housing|chassis)\b/i.test(h) || isOemHousingName(h) || (/\bframe\b/i.test(h) && !/\b(case|bumper)\b/i.test(h))) {
+  if (
+    /\b(housing|chassis)\b/i.test(h) ||
+    isOemHousingName(h) ||
+    isReplacementBackCoverName(h) ||
+    (/\bframe\b/i.test(h) && !/\b(case|bumper)\b/i.test(h))
+  ) {
     return "housing";
   }
   return "other-parts";
@@ -257,7 +273,6 @@ function typeIdFor(category: CatalogTopCategory, subcategory: CatalogSubcategory
       if (/\bring (cover|case)\b/i.test(h)) return "ring";
       return "design";
     }
-    if (subcategory === "back-cover") return "back-cover";
     if (subcategory === "charger") return "charger";
     if (subcategory === "cable") return "cable";
     if (subcategory === "earphones") return "earphones";
@@ -270,14 +285,18 @@ function typeIdFor(category: CatalogTopCategory, subcategory: CatalogSubcategory
   if (subcategory === "camera") return /\bfront camera\b/i.test(h) ? "front-cam" : "rear-cam";
   if (subcategory === "speaker") return "speaker";
   if (subcategory === "flex-cable") return /\bcharging\b/i.test(h) ? "charging-flex" : "main-flex";
-  if (subcategory === "housing") return "housing";
+  if (subcategory === "housing") {
+    if (/\bback glass|rear glass\b/i.test(h)) return "back-glass";
+    if (isReplacementBackCoverName(h) && !/\b(frame|magnet|flash|housing|chassis)\b/i.test(h)) return "back-cover";
+    return "housing";
+  }
   if (/\bback glass|rear glass\b/i.test(h)) return "back-glass";
   return "other-parts";
 }
 
 /**
  * Name-first classification. API `partType` / Phone Parts tags are hints only —
- * jelly/covers must never land in Parts because Woo tagged them as Phone Parts.
+ * jelly/silicone outer cases must never land in Parts; OEM back covers stay Parts.
  */
 export function classifyCatalogProduct(p: TaxonomyProduct): CatalogClassification {
   const h = hay(p);
@@ -293,7 +312,8 @@ export function classifyCatalogProduct(p: TaxonomyProduct): CatalogClassificatio
   const apiTop = (p.taxonomyTop || "").trim().toLowerCase();
   let category: CatalogTopCategory;
   if (accessoryNamed && partNamed) {
-    category = /\b(lcd|oled|incell|digitizer|charging (port|flex)|back glass|rear glass|housing|frame|magnet|flash|camera lens)\b/i.test(n)
+    category = /\b(lcd|oled|incell|digitizer|charging (port|flex)|back glass|rear glass|housing|frame|magnet|flash|camera lens|back\s*cover|rear\s*cover|battery\s*cover)\b/i.test(n) &&
+      !OUTER_CASE_RE.test(n)
       ? "parts"
       : "accessories";
   } else if (partNamed && !finishedDevice) category = "parts";

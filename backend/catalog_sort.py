@@ -63,7 +63,7 @@ _REPAIR_TITLE_RE = re.compile(
     r"loud[\s-]*speaker|\bspeaker\b|buzzer|ringer|"
     r"flashlight|flash[\s-]*light|\bflex\b|"
     r"front\s*camera|rear\s*camera|camera\s*lens(?!\s*(?:3|complete))|back\s*glass|housing|middle\s*frame|"
-    r"back\s*cover.{0,48}(frame|magnet|wireless\s*flash|\bflash\b)|"
+    r"back\s*cover|rear\s*cover|battery\s*cover|tampa(?:\s*traseira)?|"
     r"microphone|\bmic\b|proximity"
     r")\b",
     re.I,
@@ -71,6 +71,7 @@ _REPAIR_TITLE_RE = re.compile(
 
 _GLASS_COVER_TITLE_RE = re.compile(
     r"soft\s*jelly|magsafe|antishock|flip\s*cover|ring\s*cover|design\s*cover|"
+    r"silicone?|silicon\s*soft|jelly|capa|capinha|"
     r"tempered\s*glass|privacy\s*glass|full\s*glue|curved\s*full\s*glue|"
     r"normal\s*glass|smart\s*watch\s*glass",
     re.I,
@@ -112,13 +113,16 @@ def _repair_title_hit(title: str) -> bool:
         r"ear[\s-]*speaker|earpiece|loud[\s-]*speaker", text, re.I
     ):
         text = re.sub(r"\bspeaker\b", " ", text, flags=re.I)
+    # Outer protective cases (jelly/silicone/MagSafe case) are accessories, not repair parts.
+    if _GLASS_COVER_TITLE_RE.search(text):
+        return False
     return bool(text and _REPAIR_TITLE_RE.search(text))
 
 
 def is_phone_parts_product(product: dict) -> bool:
     """
-    True for repair hardware (LCD, battery, SIM tray, flex, …).
-    Glass/covers/cases sort as accessories on model pages.
+    True for repair hardware (LCD, battery, SIM tray, flex, OEM back cover, …).
+    Jelly/silicone/outer cases and tempered glass sort as accessories on model pages.
     """
     if is_glass_cover_product(product):
         return False

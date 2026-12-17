@@ -104,12 +104,21 @@ export const MODEL_PART_TYPES: ModelTypeBucket[] = [
       !/\b(jelly|silicon|silicone|antishock|flip|magsafe|ring cover|design cover|case|tempered)\b/i.test(h),
   },
   {
+    id: "back-cover",
+    label: "Back Cover",
+    kind: "part",
+    match: (h) =>
+      /\b(back cover|rear cover|battery cover|tampa(\s*traseira)?)\b/i.test(h) &&
+      !/\b(jelly|soft jelly|silicon|silicone|antishock|flip|magsafe|ring cover|design cover|tpu|wallet|case|capa|capinha|tempered|bumper)\b/i.test(h) &&
+      !/\b(frame|magnet|wireless\s*flash|\bflash\b|housing|chassis)\b/i.test(h),
+  },
+  {
     id: "housing",
     label: "Housing / Frame",
     kind: "part",
     match: (h) =>
       /\b(housing|chassis)\b/i.test(h) ||
-      (/\b(back cover|rear cover)\b/i.test(h) &&
+      (/\b(back cover|rear cover|battery cover)\b/i.test(h) &&
         /\b(frame|magnet|flash)\b/i.test(h) &&
         !/\b(jelly|silicon|silicone|antishock|flip|design cover|tpu|wallet)\b/i.test(h)) ||
       (/\bframe\b/i.test(h) && !/\b(case|jelly|silicone?|bumper)\b/i.test(h)),
@@ -278,16 +287,6 @@ export const MODEL_ACCESSORY_TYPES: ModelTypeBucket[] = [
     match: (h) => /\bdesign (cover|case)\b/i.test(h),
   },
   {
-    id: "back-cover",
-    label: "Back Cover",
-    kind: "accessory",
-    match: (h) =>
-      (/\b(back cover|rear cover)\b/i.test(h) ||
-        (/\bcovers?\b/i.test(h) &&
-          !/\b(lcd|oled|back glass|jelly|magsafe|flip|antishock|silicon|silicone|case|tempered)\b/i.test(h))) &&
-      !/\b(frame|magnet|wireless\s*flash|\bflash\b|housing|chassis)\b/i.test(h),
-  },
-  {
     id: "charger",
     label: "Charger",
     kind: "accessory",
@@ -328,12 +327,18 @@ export const OTHER_ACCESSORIES_TYPE: ModelTypeBucket = {
 };
 
 const ADD_ON =
-  /\b(jelly|soft jelly|magsafe|silicon|silicone|tempered|full glue|privacy glass|screen protect|protector|wallet|flip cover|antishock|popsocket|holder|lens 3|camera lens)\b/i;
+  /\b(jelly|soft jelly|magsafe|silicon|silicone|tempered|full glue|privacy glass|screen protect|protector|wallet|flip cover|antishock|popsocket|holder|lens 3|camera lens|capa|capinha)\b/i;
 const REPAIR =
-  /\b(touch\s*\+|lcd|oled|incell|digitizer|service pack|battery|front camera|back camera|rear camera|flex|charging (flex|port|board)|sim tray|frame|housing|buzzer|vibrat(?:or|er)|earpiece|ear[\s-]?speaker|loudspeaker|\bspeaker\b|motherboard|back cover with|back cover\s*\+?\s*frame|back glass|flashlight|flash[\s-]?light|wireless\s*flash)\b/i;
+  /\b(touch\s*\+|lcd|oled|incell|digitizer|service pack|battery|front camera|back camera|rear camera|flex|charging (flex|port|board)|sim tray|frame|housing|buzzer|vibrat(?:or|er)|earpiece|ear[\s-]?speaker|loudspeaker|\bspeaker\b|motherboard|back cover|rear cover|battery cover|tampa(\s*traseira)?|back glass|flashlight|flash[\s-]?light|wireless\s*flash)\b/i;
 
 export function isModelRepairPart(name: string): boolean {
-  if (ADD_ON.test(name) && !/\b(touch\s*\+|lcd|oled|incell|flex|charging flex)\b/i.test(name)) return false;
+  if (ADD_ON.test(name) && !/\b(touch\s*\+|lcd|oled|incell|flex|charging flex|back cover|rear cover|battery cover)\b/i.test(name)) {
+    return false;
+  }
+  // Outer protective cases stay accessories even if the title also says "cover".
+  if (/\b(jelly|soft jelly|silicone?|antishock|flip\s*(cover|case)|design\s*(cover|case)|magsafe\s*(cover|case)|capa|capinha)\b/i.test(name)) {
+    return false;
+  }
   return REPAIR.test(name);
 }
 
@@ -409,7 +414,6 @@ const ACCESSORY_MATCH_ORDER = [
   "ring",
   "magsafe",
   "design",
-  "back-cover",
   "charger",
   "cable",
   "earphones",

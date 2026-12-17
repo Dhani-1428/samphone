@@ -32,7 +32,7 @@ describe("model serial order", () => {
 });
 
 describe("catalog taxonomy", () => {
-  it("keeps jelly/covers out of Parts even when tagged Phone Parts", () => {
+  it("keeps jelly/silicone cases in Accessories; OEM back covers in Parts", () => {
     const jelly = classifyCatalogProduct({
       name: "Silicon Soft Jelly Cover iPhone 17 Pro Max",
       catalogGroup: "Phone Parts",
@@ -46,8 +46,9 @@ describe("catalog taxonomy", () => {
       name: "Back Cover iPhone 17 Pro Max",
       catalogGroup: "Phone Parts",
     });
-    assert.equal(cover.category, "accessories");
-    assert.equal(cover.subcategory, "back-cover");
+    assert.equal(cover.category, "parts");
+    assert.equal(cover.subcategory, "housing");
+    assert.equal(cover.typeId, "back-cover");
 
     const lcd = classifyCatalogProduct({ name: "Touch + LCD OLED iPhone 17 Pro Max" });
     assert.equal(lcd.category, "parts");
@@ -68,7 +69,7 @@ describe("catalog taxonomy", () => {
       classifyCatalogProduct({ name: "Tempered Glass iPhone 17 Pro Max", catalogGroup: "Phone Parts" }).category,
       "accessories",
     );
-    assert.equal(classifyCatalogProduct({ name: "Back Cover iPhone 17 Pro Max Black", catalogGroup: "Phone Parts" }).category, "accessories");
+    assert.equal(classifyCatalogProduct({ name: "Back Cover iPhone 17 Pro Max Black", catalogGroup: "Phone Parts" }).category, "parts");
     assert.equal(classifyCatalogProduct({ name: "MagSafe Case iPhone 17 Pro Max", catalogGroup: "Phone Parts" }).category, "accessories");
     assert.equal(
       classifyCatalogProduct({ name: "Charging Port Flex iPhone 17 Pro Max", catalogGroup: "Original Accessories" }).category,
@@ -101,7 +102,9 @@ describe("catalog taxonomy", () => {
     );
     assert.equal(classifyCatalogProduct({ name: "Ikrea Stereo Earbuds 3.5 Jack Wc3418 Black" }).category, "accessories");
     assert.equal(classifyCatalogProduct({ name: "Hoco Bluetooth Speaker" }).category, "accessories");
-    assert.equal(classifyCatalogProduct({ name: "iPhone 17 Pro Max Battery Cover Black" }).category, "accessories");
+    assert.equal(classifyCatalogProduct({ name: "iPhone 17 Pro Max Battery Cover Black" }).category, "parts");
+    assert.equal(classifyCatalogProduct({ name: "Silicon Soft Jelly iPhone 17 Pro Max" }).category, "accessories");
+    assert.equal(classifyCatalogProduct({ name: "Antishock Cover iPhone 17 Pro Max" }).category, "accessories");
     assert.equal(classifyCatalogProduct({ name: "Camera Lens 3 in 1 iPhone 17 Pro Max" }).category, "accessories");
     assert.equal(classifyCatalogProduct({ name: "Camera Lens iPhone 17 Pro Max" }).category, "parts");
     assert.equal(classifyCatalogProduct({ name: "iPhone 17 Pro Max", partType: "Battery" }).category, "parts");
@@ -118,9 +121,17 @@ describe("catalog taxonomy", () => {
     assert.equal(classifyCatalogProduct({ name: "Battery iPhone 17 Pro Max" }).category, "parts");
   });
 
-  it("treats case and back cover as distinct", () => {
-    assert.equal(classifyCatalogProduct({ name: "MagSafe Case iPhone 17 Pro Max" }).subcategory, "case");
-    assert.equal(classifyCatalogProduct({ name: "Back Cover iPhone 17 Pro Max" }).subcategory, "back-cover");
+  it("treats outer cases as accessories and OEM back covers as parts", () => {
+    const soft = classifyCatalogProduct({ name: "MagSafe Case iPhone 17 Pro Max" });
+    assert.equal(soft.category, "accessories");
+    assert.equal(soft.subcategory, "case");
+    const jelly = classifyCatalogProduct({ name: "Silicon Soft Jelly iPhone 17 Pro Max" });
+    assert.equal(jelly.category, "accessories");
+    assert.equal(jelly.subcategory, "case");
+    const back = classifyCatalogProduct({ name: "Back Cover iPhone 17 Pro Max" });
+    assert.equal(back.category, "parts");
+    assert.equal(back.subcategory, "housing");
+    assert.equal(back.typeId, "back-cover");
   });
 });
 

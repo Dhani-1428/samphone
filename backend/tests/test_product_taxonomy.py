@@ -55,9 +55,14 @@ def test_oem_back_cover_housing_is_parts():
         assert asg["top"] == "parts", title
         assert asg["sub"] == "housing", title
     plain = assign_taxonomy(title="Back Cover iPhone 17 Pro Max Black")
-    assert plain["top"] == "accessories"
+    assert plain["top"] == "parts"
+    assert plain["sub"] == "housing"
     battery_cover = assign_taxonomy(title="iPhone 17 Pro Max Battery Cover Black")
-    assert battery_cover["top"] == "accessories"
+    assert battery_cover["top"] == "parts"
+    assert battery_cover["sub"] == "housing"
+    jelly = assign_taxonomy(title="Silicon Soft Jelly iPhone 17 Pro Max", category="Phone Parts")
+    assert jelly["top"] == "accessories"
+    assert jelly["sub"] == "cases"
 
 
 def test_cable_vs_port():

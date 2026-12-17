@@ -104,15 +104,25 @@ _AUDIO_ACCESSORY_RE = re.compile(
     r"\bearphones?\b|\bheadset\b|\bearbuds\b|\btws\b|handsfree|neck earphone",
     re.I,
 )
+_OUTER_CASE_RE = re.compile(
+    r"soft\s*jelly|magsafe\s*(cover|case)|antishock|flip\s*(cover|case)|ring\s*(cover|case)|"
+    r"design\s*(cover|case)|\bjelly\b|\bsilicone?\b|\bsilicon\s*soft\b|\btpu\b|\bwallet\b|"
+    r"\bbumper\b|\bphone\s*case\b|\bcase\b|\bcapa\b|\bcapinha\b|\bfunda\b",
+    re.I,
+)
 _HOUSING_RE = re.compile(
     r"back\s*glass|rear\s*glass|\bhousing\b|\bchassis\b|middle\s*frame|"
     r"back\s*cover\s*\+?\s*frame|back\s*cover.{0,48}(frame|magnet|wireless\s*flash|\bflash\b)|"
     r"(frame|magnet).{0,24}back\s*cover",
     re.I,
 )
+_OEM_BACK_COVER_RE = re.compile(
+    r"\b(back\s*cover|rear\s*cover|battery\s*cover|tampa(?:\s*traseira)?)\b",
+    re.I,
+)
 _CASE_RE = re.compile(
     r"soft\s*jelly|magsafe\s*(cover|case)|antishock|flip\s*cover|ring\s*cover|design\s*cover|"
-    r"\bcase\b|\bcapa\b|\bcapinha\b|back\s*cover|rear\s*cover",
+    r"\bjelly\b|\bsilicone?\b|\bcase\b|\bcapa\b|\bcapinha\b|\bfunda\b",
     re.I,
 )
 _GLASS_RE = re.compile(
@@ -191,11 +201,15 @@ def assign_taxonomy(
         top, sub, reason = TopCategory.ACCESSORIES, AccessoriesSubcategory.SCREEN_PROTECTORS, "screen-protector"
     elif _LENS_ADDON_RE.search(name):
         top, sub, reason = TopCategory.ACCESSORIES, AccessoriesSubcategory.SCREEN_PROTECTORS, "lens-addon"
-    elif _HOUSING_RE.search(name):
+    elif _OUTER_CASE_RE.search(name) and not _SCREEN_RE.search(name) and not _HOUSING_RE.search(name):
+        # Soft jelly / silicone / MagSafe outer shells — accessories, even if title says "cover".
+        top, sub, reason = TopCategory.ACCESSORIES, AccessoriesSubcategory.CASES, "outer-case"
+    elif _HOUSING_RE.search(name) or (
+        _OEM_BACK_COVER_RE.search(name) and not _OUTER_CASE_RE.search(name)
+    ):
+        # OEM/replacement rear panel (spare part), not a protective case.
         top, sub, reason = TopCategory.PARTS, PartsSubcategory.HOUSING, "housing"
-    elif re.search(r"(battery|back|rear)\s*cover", name, re.I) and not _HOUSING_RE.search(name):
-        top, sub, reason = TopCategory.ACCESSORIES, AccessoriesSubcategory.CASES, "snap-on-cover"
-    elif _CASE_RE.search(name) and not _SCREEN_RE.search(name) and not _HOUSING_RE.search(name):
+    elif _CASE_RE.search(name) and not _SCREEN_RE.search(name) and not _OEM_BACK_COVER_RE.search(name):
         top, sub, reason = TopCategory.ACCESSORIES, AccessoriesSubcategory.CASES, "case-cover"
     elif _HOLDER_RE.search(name) and not _PORT_FLEX_RE.search(name):
         top, sub, reason = TopCategory.ACCESSORIES, AccessoriesSubcategory.HOLDERS, "holder"

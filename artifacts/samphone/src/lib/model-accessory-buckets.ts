@@ -33,6 +33,13 @@ function testCases(h: string): boolean {
   if (/\b(tempered|privacy|pel[ií]cula|screen\s*protect|protector\s*de\s*ecr|full\s*glue\s*glass|film\s*glass)\b/i.test(h)) {
     if (!/\b(case|cover|funda|capa|bumper|wallet|flip|housing\s*case|charging\s*case)\b/i.test(h)) return false;
   }
+  // OEM rear panels belong under parts / screens_parts, not the cases tab.
+  if (
+    /\b(back\s*cover|rear\s*cover|battery\s*cover|tampa(?:\s*traseira)?)\b/i.test(h) &&
+    !/\b(jelly|soft jelly|silicone?|silicon soft|antishock|flip|magsafe|ring cover|design cover|tpu|wallet|bumper|capa|capinha|funda|\bcase\b)\b/i.test(h)
+  ) {
+    return false;
+  }
   return (
     /\b(case|cover|funda|capa|bumper|wallet|flip\s*cover|flipcover|silicone|silicon|jelly|antishock|ring\s*cover|magsafe\s*cover|book\s*case|tpu|pc\s*case)\b/i.test(
       h,

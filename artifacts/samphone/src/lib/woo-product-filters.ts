@@ -66,7 +66,7 @@ function baseDeviceProducts(products: WooProduct[]): WooProduct[] {
 }
 
 function isLikelySparePart(name: string): boolean {
-  return /\b(parts?|spare|replacement|screen|display|lcd|oled|digitizer|touch\s*panel|touch\s*\+\s*incell|incell|flex|volume\s*flex|volumeflex|power\s*flex|power\s*\+\s*volume\s*flex|power\s*\+\s*volumeflex|camera lens|camera module|rear camera|front camera|back camera|housing|battery for|ringer|buzzer|vibrat(?:or|er)|sim\s*(tray|reader)|sim\s*dream|charging port|charging board|charging flex|sub board|daughter board|connector|ic|mic|microphone sensor|earpiece|ear[\s-]?speaker|loudspeaker|\bspeaker\b|flashlight|flash[\s-]?light|back glass|motherboard|mainboard|logic board|board|pcb|fingerprint sensor|home button|action button|taptic)\b/i.test(
+  return /\b(parts?|spare|replacement|screen|display|lcd|oled|digitizer|touch\s*panel|touch\s*\+\s*incell|incell|flex|volume\s*flex|volumeflex|power\s*flex|power\s*\+\s*volume\s*flex|power\s*\+\s*volumeflex|camera lens|camera module|rear camera|front camera|back camera|housing|battery for|ringer|buzzer|vibrat(?:or|er)|sim\s*(tray|reader)|sim\s*dream|charging port|charging board|charging flex|sub board|daughter board|connector|ic|mic|microphone sensor|earpiece|ear[\s-]?speaker|loudspeaker|\bspeaker\b|flashlight|flash[\s-]?light|back glass|back cover|rear cover|battery cover|motherboard|mainboard|logic board|board|pcb|fingerprint sensor|home button|action button|taptic)\b/i.test(
     name,
   );
 }
@@ -76,7 +76,14 @@ function isSimTrayProduct(name: string): boolean {
 }
 
 function isLikelyAccessory(name: string): boolean {
-  return /\b(back cover|cover|case|wallet case|flip cover|silicon soft jelly|jelly|magsafe|charger|charging cable|cable|adapter|earphone|headphone|earbuds?|headset|handsfree|tempered glass|protector|screen protector|camera protector|film|power bank|holder|mount|car charger|usb-c|type-c|lightning cable)\b/i.test(
+  // OEM/replacement back covers are spare parts — not outer protective cases.
+  if (
+    /\b(back\s*cover|rear\s*cover|battery\s*cover)\b/i.test(name) &&
+    !/\b(jelly|soft jelly|silicone?|silicon soft|antishock|flip|magsafe|ring cover|design cover|tpu|wallet|bumper|capa|capinha|funda)\b/i.test(name)
+  ) {
+    return false;
+  }
+  return /\b(cover|case|wallet case|flip cover|silicon soft jelly|jelly|magsafe|charger|charging cable|cable|adapter|earphone|headphone|earbuds?|headset|handsfree|tempered glass|protector|screen protector|camera protector|film|power bank|holder|mount|car charger|usb-c|type-c|lightning cable)\b/i.test(
     name,
   );
 }
@@ -459,7 +466,7 @@ const SECTION_TITLE_NEEDLES: Record<string, string[]> = {
   "power bank": ["powerbank", "power bank"],
   cables: ["cable", "usb-c", "lightning cable", "type-c"],
   "screen protectors": ["screen protector", "tempered glass", "full glue", "glass protector"],
-  "phone cases": ["phone case", "back cover", "flip cover", "silicon case", "silicone case"],
+  "phone cases": ["phone case", "flip cover", "silicon case", "silicone case", "soft jelly"],
   chargers: ["charger", "wall charger", "fast charger"],
 };
 

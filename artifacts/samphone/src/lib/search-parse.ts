@@ -116,9 +116,9 @@ export type ProductTypeSynonym = {
   tokens: string[];
 };
 
-/** Cases and covers stay distinct subcategories, but search treats them as one family. */
+/** OEM back covers are Parts; soft cases are Accessories. Search still treats both as one cover family. */
 export const PRODUCT_TYPE_SYNONYMS: ProductTypeSynonym[] = [
-  { id: "back-cover", category: "accessories", tokens: ["back cover", "back covers", "covers", "cover", "tampa", "tampas", "capa", "capas", "funda", "fundas", "capinha", "hoesje", "coque"] },
+  { id: "back-cover", category: "parts", tokens: ["back cover", "back covers", "covers", "cover", "tampa", "tampas", "capa", "capas", "funda", "fundas", "capinha", "hoesje", "coque"] },
   { id: "case", category: "accessories", tokens: ["magsafe", "jelly", "cases", "case", "capa", "capas", "funda", "fundas"] },
   {
     id: "screen-protector",
@@ -360,11 +360,19 @@ export function productNameMatchesModel(name: string, model: CanonicalModel): bo
   return hayMatchesModel(name, model.brand, model.label);
 }
 
+function coverFamilyHit(cls: { subcategory: string; typeId: string }): boolean {
+  return (
+    COVER_FAMILY.has(cls.subcategory) ||
+    COVER_FAMILY.has(cls.typeId) ||
+    (cls.subcategory === "housing" && (cls.typeId === "back-cover" || cls.typeId === "back-glass" || cls.typeId === "housing"))
+  );
+}
+
 export function productTypeMatchesParsed(p: TaxonomyProduct, parsed: ParsedSearchQuery): boolean {
   if (!parsed.type) return true;
   const cls = classifyCatalogProduct(p);
-  if (cls.subcategory === parsed.type.id) return true;
-  if (COVER_FAMILY.has(parsed.type.id) && COVER_FAMILY.has(cls.subcategory)) return true;
+  if (cls.subcategory === parsed.type.id || cls.typeId === parsed.type.id) return true;
+  if (COVER_FAMILY.has(parsed.type.id) && coverFamilyHit(cls)) return true;
   if (COVER_FAMILY.has(parsed.type.id) && textMatchesTokenGroups(p.name, [SYNONYM_GROUPS[0]])) return true;
   return false;
 }
@@ -386,7 +394,11 @@ export function rankSearchResults<T extends TaxonomyProduct>(query: string, prod
     .map((p) => {
       const cls = classifyCatalogProduct(p);
       const modelOk = parsed.model ? productNameMatchesModel(p.name, parsed.model) : false;
-      const typeOk = parsed.type ? cls.subcategory === parsed.type.id || (COVER_FAMILY.has(parsed.type.id) && COVER_FAMILY.has(cls.subcategory)) : false;
+      const typeOk = parsed.type
+        ? cls.subcategory === parsed.type.id ||
+          cls.typeId === parsed.type.id ||
+          (COVER_FAMILY.has(parsed.type.id) && coverFamilyHit(cls))
+        : false;
       let rank = 80;
       if (parsed.model && parsed.type && modelOk && typeOk && parsed.modelExact && parsed.typeExact) rank = 1;
       else if (parsed.model && parsed.type && modelOk && typeOk && parsed.modelExact) rank = 2;
