@@ -104,6 +104,14 @@ Required before launch (read-only prod checklist — human): confirm Redis not p
 - Upload magic-byte validation via `assert_safe_image_bytes`.
 - Tests: `tests/test_day1_security_remediation.py`.
 
+**myapi SHA-256 after Day 1 fixes (packaging note — no git remote):**
+
+| File | SHA-256 |
+|------|---------|
+| `server.py` | `f275faf02ba26238356a53089c17d8724257d56d1659268334a2df1eb4d7c55d` |
+| `security_hardening.py` | `3ab63edc2c1226eefb0619293c170910175d3234dbaac55b8cf7434462dd9ae7` |
+| `tests/test_day1_security_remediation.py` | `f7316dc0e1b0a696aba1f1c1284dfe23b4eb0455941250009ee5af16c22fbc38` |
+
 ---
 
 ## Tests (actual)
