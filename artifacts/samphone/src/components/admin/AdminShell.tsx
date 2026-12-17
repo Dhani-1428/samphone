@@ -17,7 +17,7 @@ const WORKSPACE = [
   { href: "/admin/b2c", label: "B2C", Icon: UserRound },
   { href: "/admin/orders", label: "Orders", Icon: ShoppingCart },
   { href: "/admin/qr-payments", label: "QR Pay", Icon: QrCode },
-  { href: "/admin/image-finder", label: "Images", Icon: ImageIcon },
+  { href: "/admin/image-finder", label: "Image finder", Icon: ImageIcon },
 ];
 
 function navActive(path: string, href: string, exact?: boolean) {

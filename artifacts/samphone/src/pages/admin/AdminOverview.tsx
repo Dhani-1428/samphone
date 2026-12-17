@@ -13,7 +13,7 @@ import {
   type AdminWholesaleUser,
 } from "@/lib/samphone-cloud";
 import AdminShell from "@/components/admin/AdminShell";
-import { isB2bAccount } from "@/lib/admin-access";
+import { needsWholesaleApproval } from "@/lib/admin-access";
 
 function money(n: number) {
   return n.toLocaleString("pt-PT", { style: "currency", currency: "EUR" });
@@ -108,7 +108,7 @@ export default function AdminOverview() {
     };
   }, [token]);
 
-  const pending = users.filter((u) => isB2bAccount(u) && (u.wholesaleStatus || "").toLowerCase() === "pending");
+  const pending = users.filter((u) => needsWholesaleApproval(u));
   const processing = orders.filter((o) => {
     const s = String(o.status || "").toLowerCase();
     return s.includes("process") || s.includes("pending") || s === "on-hold";
@@ -145,13 +145,21 @@ export default function AdminOverview() {
           </h1>
           <p className="mt-1 text-sm text-neutral-500">Here’s what’s happening with your store today.</p>
         </div>
-        <Link
-          href="/admin/b2b?add=1"
-          className="inline-flex h-10 items-center gap-1.5 rounded-lg bg-sam px-4 text-sm font-bold text-white hover:bg-sam-dark"
-        >
-          <Plus className="h-4 w-4" />
-          Add product
-        </Link>
+        <div className="flex flex-wrap gap-2">
+          <Link
+            href="/admin/image-finder"
+            className="inline-flex h-10 items-center gap-1.5 rounded-lg bg-white px-4 text-sm font-bold text-navy ring-1 ring-black/[0.08] hover:bg-[#F7F8FC]"
+          >
+            Image finder
+          </Link>
+          <Link
+            href="/admin/b2b?add=1"
+            className="inline-flex h-10 items-center gap-1.5 rounded-lg bg-sam px-4 text-sm font-bold text-white hover:bg-sam-dark"
+          >
+            <Plus className="h-4 w-4" />
+            Add product
+          </Link>
+        </div>
       </div>
 
       {err ? <p className="mb-4 rounded-lg bg-red-50 px-3 py-2 text-sm text-red-700">{err}</p> : null}

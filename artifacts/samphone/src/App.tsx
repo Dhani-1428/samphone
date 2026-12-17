@@ -49,6 +49,8 @@ import ProfileLanguageSync from "@/components/ProfileLanguageSync";
 import AdminLane from "@/pages/admin/AdminLane";
 import AdminOverview from "@/pages/admin/AdminOverview";
 import AdminOrders from "@/pages/admin/AdminOrders";
+import AdminImageFinder from "@/pages/admin/AdminImageFinder";
+import AdminImageRights from "@/pages/admin/AdminImageRights";
 import LegalPage from "@/pages/LegalPage";
 import NotFound from "@/pages/not-found";
 import Layout from "@/components/Layout";
@@ -269,6 +271,20 @@ function Router() {
         <Layout variant="admin">
           <AdminGate>
             <AdminOrders />
+          </AdminGate>
+        </Layout>
+      </Route>
+      <Route path="/admin/image-finder">
+        <Layout variant="admin">
+          <AdminGate>
+            <AdminImageFinder />
+          </AdminGate>
+        </Layout>
+      </Route>
+      <Route path="/admin/image-rights">
+        <Layout variant="admin">
+          <AdminGate>
+            <AdminImageRights />
           </AdminGate>
         </Layout>
       </Route>
