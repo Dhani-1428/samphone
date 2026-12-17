@@ -110,14 +110,50 @@ _MODEL_EXTENDERS = (
     "fe",
 )
 
+_NETWORK_RE = re.compile(r"\b(?:5g|4g|lte|dual\s*sim|wi-?fi)\b", re.I)
+_HARDWARE_CODE_RE = re.compile(r"\b([a-z]{1,3}\d{3,4}[a-z]{0,2})\b", re.I)
+
+_BRAND_PREFIXES = (
+    "Samsung",
+    "Xiaomi",
+    "Apple",
+    "iPhone",
+    "Huawei",
+    "Honor",
+    "Oppo",
+    "Realme",
+    "Vivo",
+    "Motorola",
+    "Moto",
+    "OnePlus",
+    "Alcatel",
+    "TCL",
+    "ZTE",
+    "Nokia",
+    "Google",
+    "LG",
+    "Lenovo",
+    "Galaxy",
+    "Redmi",
+    "Poco",
+)
+
 
 def _brand_model_names(brand: str) -> list[str]:
     return [m["name"] for m in MODELS if m.get("brand") == brand]
 
 
+def _strip_network(value: str) -> str:
+    return re.sub(r"\s+", " ", _NETWORK_RE.sub(" ", value or "")).strip()
+
+
 @lru_cache(maxsize=4096)
 def model_aliases(model_name: str, brand: str) -> tuple[str, ...]:
-    """Title search keys for a catalog model (full name + common short forms)."""
+    """Title search keys for a catalog model (full name + commerce short forms).
+
+    Soft jelly / MagSafe / glass titles often omit ``Galaxy`` and network tokens,
+    e.g. ``SAMSUNG A04S SILICONE SOFT JELLY`` for model ``Samsung Galaxy A04s (A047)``.
+    """
     if not model_name:
         return ()
     out: list[str] = []
@@ -137,32 +173,11 @@ def model_aliases(model_name: str, brand: str) -> tuple[str, ...]:
     add(name)
 
     stripped = name
-    prefixes = []
+    prefixes: list[str] = []
     if brand:
         prefixes.append(brand)
-    prefixes.extend(
-        (
-            "Samsung",
-            "Xiaomi",
-            "Apple",
-            "iPhone",
-            "Huawei",
-            "Honor",
-            "Oppo",
-            "Realme",
-            "Vivo",
-            "Motorola",
-            "Moto",
-            "OnePlus",
-            "Alcatel",
-            "TCL",
-            "ZTE",
-            "Nokia",
-            "Google",
-            "LG",
-            "Lenovo",
-        )
-    )
+    prefixes.extend(_BRAND_PREFIXES)
+
     changed = True
     while changed:
         changed = False
@@ -175,18 +190,86 @@ def model_aliases(model_name: str, brand: str) -> tuple[str, ...]:
                 changed = True
                 break
 
-    code = ""
     m = re.match(r"^(.+?)\s*\(([^)]+)\)\s*$", stripped)
     if m:
         stripped = m.group(1).strip()
         code = m.group(2).strip()
         add(stripped)
         add(f"{brand} {stripped}".strip() if brand else stripped)
-        if code:
-            add(code)
+        for part in re.split(r"[,/]+", code):
+            c = part.strip()
+            if len(c) >= 3:
+                add(c)
 
-    if stripped.lower().startswith("galaxy "):
-        add(stripped[7:].strip())
+    # Drop Galaxy / Redmi / Poco leading tokens for short commerce titles.
+    core = stripped
+    for token in ("galaxy", "redmi", "poco"):
+        if core.lower().startswith(f"{token} "):
+            core = core[len(token) :].strip()
+            add(core)
+
+    brand_key = (brand or "").strip()
+    if brand_key:
+        add(f"{brand_key} {core}".strip())
+        add(f"{brand_key} {stripped}".strip())
+
+    # Soft Jelly / MagSafe titles often omit "Galaxy" and "5G".
+    no_net = _strip_network(core)
+    if no_net and no_net.lower() != core.lower():
+        add(no_net)
+        if brand_key:
+            add(f"{brand_key} {no_net}".strip())
+    stripped_no_net = _strip_network(stripped)
+    if stripped_no_net and stripped_no_net.lower() != stripped.lower():
+        add(stripped_no_net)
+        if brand_key:
+            add(f"{brand_key} {stripped_no_net}".strip())
+
+    if brand_key.lower() == "samsung" or "galaxy" in name.lower():
+        gcore = core if not core.lower().startswith("galaxy ") else core[7:].strip()
+        add(f"Galaxy {gcore}")
+        add(f"Samsung {gcore}")
+        add(f"Samsung Galaxy {gcore}")
+        g_no_net = _strip_network(gcore)
+        if g_no_net:
+            add(f"Galaxy {g_no_net}")
+            add(f"Samsung {g_no_net}")
+            add(f"Samsung Galaxy {g_no_net}")
+
+    if brand_key.lower() in {"xiaomi", "redmi"} or re.search(r"\b(redmi|poco)\b", name, re.I):
+        add(core)
+        redmi_core = re.sub(r"^redmi\s+", "", core, flags=re.I).strip()
+        poco_core = re.sub(r"^poco\s+", "", core, flags=re.I).strip()
+        if re.search(r"\bredmi\b", name, re.I) or brand_key.lower() in {"xiaomi", "redmi"}:
+            add(f"Redmi {_strip_network(redmi_core)}".strip())
+        if re.search(r"\bpoco\b", name, re.I):
+            add(f"Poco {_strip_network(poco_core)}".strip())
+
+    if brand_key.lower() in {"apple", "iphone"} or re.match(r"^iphone\b", name, re.I):
+        rest = re.sub(r"^iphone\s*", "", core, flags=re.I).strip()
+        add(f"iPhone {rest}".strip())
+        if rest:
+            add(rest)
+
+    fold = re.search(r"\bz\s*fold\s*(\d+)", name, re.I)
+    if fold:
+        n = fold.group(1)
+        add(f"Zfold {n}")
+        add(f"Z Fold {n}")
+        add(f"Samsung Zfold {n}")
+        add(f"Samsung Z Fold {n}")
+    flip = re.search(r"\bz\s*flip\s*(\d+)", name, re.I)
+    if flip:
+        n = flip.group(1)
+        add(f"Zflip {n}")
+        add(f"Z Flip {n}")
+        add(f"Samsung Zflip {n}")
+        add(f"Samsung Z Flip {n}")
+
+    for match in _HARDWARE_CODE_RE.finditer(name):
+        token = match.group(1)
+        if token and len(token) >= 4:
+            add(token.upper())
 
     if brand and not name.lower().startswith(brand.lower()):
         add(f"{brand} {name}".strip())
