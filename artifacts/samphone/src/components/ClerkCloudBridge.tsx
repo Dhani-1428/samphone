@@ -1,5 +1,5 @@
 import { useEffect, useRef } from "react";
-import { useAuth as useClerkAuth, useClerk, useUser } from "@clerk/react";
+import { useAuth as useClerkAuth, useClerk, useUser } from "@clerk/clerk-react";
 import { useAuth } from "@/contexts/AuthContext";
 import { STORE_EMAIL } from "@/config/samphone";
 import { clerkSync } from "@/lib/samphone-cloud";
