@@ -55,31 +55,33 @@ describe("catalog taxonomy", () => {
     assert.equal(lcd.subcategory, "screen");
   });
 
-  it("keeps Xiaomi Mi 10 Lite OEM camera lens + back covers in Parts (not Accessories)", () => {
-    const titles = [
+  it("puts outer camera lens protectors in Accessories; OEM back covers stay Parts", () => {
+    for (const name of [
+      "IPHONE 18 PRO MAX CAMERA LENS",
       "XIAOMI MI 10 LITE 5G CAMERA LENS BLACK",
-      "XIAOMI MI 10 LITE 5G BACK COVER DREAM WHITE",
-      "XIAOMI MI 10 LITE 5G BACK COVER COSMIC GRAY",
-      "XIAOMI MI 10 LITE 5G BACK COVER AURORA BLUE",
-      "Xiaomi mi 10 lite 5g back cover dream white",
       "Xiaomi Mi 10 Lite 5g Camera Lens Black",
-    ];
-    for (const name of titles) {
+    ]) {
       for (const catalogGroup of ["Accessories", "Original Accessories", "Phone Parts", ""]) {
-        const p = { name, catalogGroup, taxonomyTop: "accessories" as const };
+        const p = { name, catalogGroup, taxonomyTop: "parts" as const };
         const cls = classifyCatalogProduct(p);
-        assert.equal(cls.category, "parts", `${name} (${catalogGroup})`);
-        assert.equal(isRepairPartProduct(p), true, name);
-        assert.equal(isCustomerAccessoryProduct(p), false, name);
+        assert.equal(cls.category, "accessories", `${name} (${catalogGroup})`);
+        assert.equal(isCustomerAccessoryProduct(p), true, name);
+        assert.equal(isRepairPartProduct(p), false, name);
       }
     }
-    const lens = classifyCatalogProduct({ name: "XIAOMI MI 10 LITE 5G CAMERA LENS BLACK" });
-    assert.equal(lens.subcategory, "camera");
-    assert.equal(lens.typeId, "cam-lens");
-    const cover = classifyCatalogProduct({ name: "XIAOMI MI 10 LITE 5G BACK COVER DREAM WHITE" });
-    assert.equal(cover.subcategory, "housing");
-    assert.equal(cover.typeId, "back-cover");
-    // 3-in-1 kits remain accessories
+    const lens = classifyCatalogProduct({ name: "IPHONE 18 PRO MAX CAMERA LENS" });
+    assert.equal(lens.subcategory, "screen-protector");
+    assert.equal(lens.typeId, "camera-lens");
+    for (const name of [
+      "XIAOMI MI 10 LITE 5G BACK COVER DREAM WHITE",
+      "XIAOMI MI 10 LITE 5G BACK COVER COSMIC GRAY",
+      "Xiaomi mi 10 lite 5g back cover dream white",
+    ]) {
+      const cls = classifyCatalogProduct({ name, catalogGroup: "Accessories" });
+      assert.equal(cls.category, "parts", name);
+      assert.equal(cls.typeId, "back-cover", name);
+    }
+    assert.equal(classifyCatalogProduct({ name: "iPhone 15 Pro Max Rear Camera" }).category, "parts");
     assert.equal(
       classifyCatalogProduct({ name: "Xiaomi Mi 10 Lite 5G Camera Lens 3-IN-1" }).category,
       "accessories",
@@ -137,7 +139,7 @@ describe("catalog taxonomy", () => {
     assert.equal(classifyCatalogProduct({ name: "Silicon Soft Jelly iPhone 17 Pro Max" }).category, "accessories");
     assert.equal(classifyCatalogProduct({ name: "Antishock Cover iPhone 17 Pro Max" }).category, "accessories");
     assert.equal(classifyCatalogProduct({ name: "Camera Lens 3 in 1 iPhone 17 Pro Max" }).category, "accessories");
-    assert.equal(classifyCatalogProduct({ name: "Camera Lens iPhone 17 Pro Max" }).category, "parts");
+    assert.equal(classifyCatalogProduct({ name: "Camera Lens iPhone 17 Pro Max" }).category, "accessories");
     assert.equal(classifyCatalogProduct({ name: "iPhone 17 Pro Max", partType: "Battery" }).category, "parts");
     assert.equal(classifyCatalogProduct({ name: "iPhone 17 Pro Max 256GB", partType: "Battery" }).category, "parts");
     assert.equal(classifyCatalogProduct({ name: "Sim Tray iPhone 17 Pro Max" }).category, "parts");

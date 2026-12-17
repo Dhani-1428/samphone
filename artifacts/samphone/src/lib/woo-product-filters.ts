@@ -66,7 +66,8 @@ function baseDeviceProducts(products: WooProduct[]): WooProduct[] {
 }
 
 function isLikelySparePart(name: string): boolean {
-  return /\b(parts?|spare|replacement|screen|display|lcd|oled|digitizer|touch\s*panel|touch\s*\+\s*incell|incell|flex|volume\s*flex|volumeflex|power\s*flex|power\s*\+\s*volume\s*flex|power\s*\+\s*volumeflex|camera lens|camera module|rear camera|front camera|back camera|housing|battery for|ringer|buzzer|vibrat(?:or|er)|sim\s*(tray|reader)|sim\s*dream|charging port|charging board|charging flex|sub board|daughter board|connector|ic|mic|microphone sensor|earpiece|ear[\s-]?speaker|loudspeaker|\bspeaker\b|flashlight|flash[\s-]?light|back glass|back cover|rear cover|battery cover|motherboard|mainboard|logic board|board|pcb|fingerprint sensor|home button|action button|taptic)\b/i.test(
+  // Plain ``camera lens`` titles are outer protectors (Accessories), not spare modules.
+  return /\b(parts?|spare|replacement|screen|display|lcd|oled|digitizer|touch\s*panel|touch\s*\+\s*incell|incell|flex|volume\s*flex|volumeflex|power\s*flex|power\s*\+\s*volume\s*flex|power\s*\+\s*volumeflex|camera module|rear camera|front camera|back camera|housing|battery for|ringer|buzzer|vibrat(?:or|er)|sim\s*(tray|reader)|sim\s*dream|charging port|charging board|charging flex|sub board|daughter board|connector|ic|mic|microphone sensor|earpiece|ear[\s-]?speaker|loudspeaker|\bspeaker\b|flashlight|flash[\s-]?light|back glass|back cover|rear cover|battery cover|motherboard|mainboard|logic board|board|pcb|fingerprint sensor|home button|action button|taptic)\b/i.test(
     name,
   );
 }
@@ -83,7 +84,7 @@ function isLikelyAccessory(name: string): boolean {
   ) {
     return false;
   }
-  return /\b(cover|case|wallet case|flip cover|silicon soft jelly|jelly|magsafe|charger|charging cable|cable|adapter|earphone|headphone|earbuds?|headset|handsfree|tempered glass|protector|screen protector|camera protector|film|power bank|holder|mount|car charger|usb-c|type-c|lightning cable)\b/i.test(
+  return /\b(cover|case|wallet case|flip cover|silicon soft jelly|jelly|magsafe|charger|charging cable|cable|adapter|earphone|headphone|earbuds?|headset|handsfree|tempered glass|protector|screen protector|camera protector|camera\s*lens|film|power bank|holder|mount|car charger|usb-c|type-c|lightning cable)\b/i.test(
     name,
   );
 }

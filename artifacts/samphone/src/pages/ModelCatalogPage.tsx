@@ -77,6 +77,7 @@ function typeChipIcon(id: string): LucideIcon {
     case "rear-cam":
       return Camera;
     case "cam-lens":
+    case "camera-lens":
     case "lens-3in1":
       return Aperture;
     case "charging-flex":

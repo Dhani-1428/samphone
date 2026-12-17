@@ -65,12 +65,11 @@ function testScreenGlass(h: string): boolean {
 }
 
 function testCameraLens(h: string): boolean {
-  // Plain OEM camera lens glass is a spare part — only protective / 3-in-1 kits stay here.
-  if (/\bcamera\s*lens\b/i.test(h) && !/\b(3[\s-]*in[\s-]*1|complete|protect|ring|film)\b/i.test(h)) {
-    return false;
-  }
-  return /\b(lente\s*c[aâ]mara|lens\s*protect|3\s*in\s*1\s*lens|lens\s*ring|camera\s*glass|lens\s*glass|camera\s*cover|camera\s*lens\s*(?:3|complete))\b/i.test(
-    h,
+  // Outer camera lens protectors (incl. plain "CAMERA LENS" titles) — not internal modules.
+  if (/\b(front\s*camera|rear\s*camera|back\s*camera|camera\s*module)\b/i.test(h)) return false;
+  return (
+    /\bcamera\s*lens\b/i.test(h) ||
+    /\b(lente\s*c[aâ]mara|lens\s*protect|3\s*in\s*1\s*lens|lens\s*ring|camera\s*glass|lens\s*glass|camera\s*cover)\b/i.test(h)
   );
 }
 

@@ -100,9 +100,11 @@ function isReplacementBackCoverName(n: string): boolean {
   return /\b(back\s*cover|rear\s*cover|battery\s*cover|tampa(\s*traseira)?)\b/i.test(n);
 }
 
-/** Internal repair hardware — never an accessory, even if the title starts with a phone model. */
+/** Internal repair hardware — never an accessory, even if the title starts with a phone model.
+ *  Plain ``camera lens`` titles are outer lens protectors (Accessories), not spare modules.
+ */
 const PART_RE =
-  /\b(touch\s*\+|lcd|oled|incell|tft|digitizer|service pack|display assembly|replacement screen|\bscreen\b|battery(?!\s*cover)|front camera|rear camera|back camera|camera module|camera lens(?!\s*(?:3|complete))|charging (flex|port|board)|charge flex|usb flex|dock flex|sim tray|sim reader|housing|chassis|middle frame|sub[\s-]?board|charging coil|power button|volume button|home button|face id|buzzer|ringer|vibrat(?:or|er|ion)|taptic|earpiece|ear[\s-]?speaker|loud[\s-]?speaker|\bspeaker\b|flashlight|flash[\s-]?light|flash (?:flex|lamp)|motherboard|logic board|mainboard|back glass|rear glass|(?:main|volume|power|antenna|fingerprint|finger)\s*flex|\bflex\b|proximity|\bmic\b|microphone|peças?)\b/i;
+  /\b(touch\s*\+|lcd|oled|incell|tft|digitizer|service pack|display assembly|replacement screen|\bscreen\b|battery(?!\s*cover)|front camera|rear camera|back camera|camera module|charging (flex|port|board)|charge flex|usb flex|dock flex|sim tray|sim reader|housing|chassis|middle frame|sub[\s-]?board|charging coil|power button|volume button|home button|face id|buzzer|ringer|vibrat(?:or|er|ion)|taptic|earpiece|ear[\s-]?speaker|loud[\s-]?speaker|\bspeaker\b|flashlight|flash[\s-]?light|flash (?:flex|lamp)|motherboard|logic board|mainboard|back glass|rear glass|(?:main|volume|power|antenna|fingerprint|finger)\s*flex|\bflex\b|proximity|\bmic\b|microphone|peças?)\b/i;
 
 const AUDIO_ACCESSORY_RE =
   /\b(bluetooth\s*speaker|bt\s*speaker|portable\s*speaker|soundbar|earphones?|headset|earbuds|\btws\b|handsfree|neck earphone)\b/i;
@@ -140,9 +142,18 @@ function isInternalJackPart(n: string): boolean {
   return true;
 }
 
+/** Outer camera lens protectors (stick on the camera island) — not internal lens glass. */
+export function isExternalCameraLensProtector(n: string): boolean {
+  if (!/\bcamera\s*lens\b/i.test(n)) return false;
+  // Full camera modules stay Parts.
+  if (/\b(front\s*camera|rear\s*camera|back\s*camera|camera\s*module)\b/i.test(n)) return false;
+  return true;
+}
+
 function isPartName(n: string): boolean {
   if (isInternalJackPart(n)) return true;
   if (isOemHousingName(n) || isReplacementBackCoverName(n)) return true;
+  if (isExternalCameraLensProtector(n)) return false;
   if (/\b(3[\s-]*in[\s-]*1|lens\s*complete|camera\s*lens\s*complete)\b/i.test(n)) return false;
   if (OUTER_CASE_RE.test(n)) return false;
   if (/\b(tempered|protector|full glue|privacy glass|pel[ií]cula|magsafe)\b/i.test(n) && !/\b(lcd|oled|flex|housing|battery)\b/i.test(n)) {
@@ -200,6 +211,9 @@ function accessorySub(h: string): AccessoriesSubcategory {
   if (/\b(tempered|privacy glass|full glue|screen protect|normal glass|curved glass|pel[ií]cula|vidro templado)\b/i.test(h) && !/\b(lcd|oled|digitizer)\b/i.test(h)) {
     return "screen-protector";
   }
+  if (isExternalCameraLensProtector(h)) {
+    return "screen-protector";
+  }
   if (OUTER_CASE_RE.test(h)) {
     return "case";
   }
@@ -221,7 +235,7 @@ function partSub(h: string): PartsSubcategory {
   }
   if (/\bbattery\b/i.test(h) && !/\b(power bank|battery\s*cover)\b/i.test(h)) return "battery";
   if (/\b(charging (port|flex|board)|charge flex|usb flex)\b/i.test(h)) return "charging-port";
-  if (/\b(front camera|rear camera|back camera|camera lens)\b/i.test(h) && !/\b(3[\s-]*in[\s-]*1|complete|protect)\b/i.test(h)) {
+  if (/\b(front camera|rear camera|back camera|camera module)\b/i.test(h)) {
     return "camera";
   }
   if (/\b(earpiece|ear[\s-]?speaker|loud[\s-]?speaker|buzzer|ringer|vibrat(?:or|er)|taptic|\bspeaker\b)\b/i.test(h) && !AUDIO_ACCESSORY_RE.test(h)) {
@@ -260,6 +274,10 @@ function browseSubFor(category: CatalogTopCategory, subcategory: CatalogSubcateg
 function typeIdFor(category: CatalogTopCategory, subcategory: CatalogSubcategory, h: string): string {
   if (category === "accessories") {
     if (subcategory === "screen-protector") {
+      if (isExternalCameraLensProtector(h)) {
+        if (/\b(3[\s-]*in[\s-]*1|lens complete)\b/i.test(h)) return "lens-3in1";
+        return "camera-lens";
+      }
       if (/\bcurved\b/i.test(h) && /\bfull glue\b/i.test(h)) return "curved-full-glue";
       if (/\bfull glue\b/i.test(h)) return "full-glue";
       if (/\bprivacy\b/i.test(h)) return "privacy";
@@ -284,7 +302,6 @@ function typeIdFor(category: CatalogTopCategory, subcategory: CatalogSubcategory
   if (subcategory === "charging-port") return "charging-flex";
   if (subcategory === "camera") {
     if (/\bfront camera\b/i.test(h)) return "front-cam";
-    if (/\bcamera lens\b/i.test(h) && !/\b(3[\s-]*in[\s-]*1|complete)\b/i.test(h)) return "cam-lens";
     return "rear-cam";
   }
   if (subcategory === "speaker") return "speaker";
@@ -315,8 +332,10 @@ export function classifyCatalogProduct(p: TaxonomyProduct): CatalogClassificatio
 
   const apiTop = (p.taxonomyTop || "").trim().toLowerCase();
   let category: CatalogTopCategory;
-  if (accessoryNamed && partNamed) {
-    category = /\b(lcd|oled|incell|digitizer|charging (port|flex)|back glass|rear glass|housing|frame|magnet|flash|camera lens|back\s*cover|rear\s*cover|battery\s*cover)\b/i.test(n) &&
+  if (isExternalCameraLensProtector(n)) {
+    category = "accessories";
+  } else if (accessoryNamed && partNamed) {
+    category = /\b(lcd|oled|incell|digitizer|charging (port|flex)|back glass|rear glass|housing|frame|magnet|flash|back\s*cover|rear\s*cover|battery\s*cover)\b/i.test(n) &&
       !OUTER_CASE_RE.test(n)
       ? "parts"
       : "accessories";

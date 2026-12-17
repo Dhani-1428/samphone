@@ -136,12 +136,6 @@ export const MODEL_PART_TYPES: ModelTypeBucket[] = [
     match: (h) => /\b(rear camera|back camera)\b/i.test(h),
   },
   {
-    id: "cam-lens",
-    label: "Camera Lens",
-    kind: "part",
-    match: (h) => /\bcamera lens\b/i.test(h) && !/\b(3[\s-]*in[\s-]*1|complete)\b/i.test(h),
-  },
-  {
     id: "charging-flex",
     label: "Charging Port Flex",
     kind: "part",
@@ -231,6 +225,16 @@ export const MODEL_ACCESSORY_TYPES: ModelTypeBucket[] = [
     match: (h) =>
       /\b(normal glass|tempered glass|screen protect|protector)\b/i.test(h) &&
       !/\b(privacy|full glue|curved)\b/i.test(h),
+  },
+  {
+    id: "camera-lens",
+    label: "Camera Lens",
+    kind: "accessory",
+    // Outer lens protectors stuck on the camera island (not internal modules).
+    match: (h) =>
+      /\bcamera\s*lens\b/i.test(h) &&
+      !/\b(front\s*camera|rear\s*camera|back\s*camera|camera\s*module)\b/i.test(h) &&
+      !/\b(3[\s-]*in[\s-]*1|lens complete|camera lens complete)\b/i.test(h),
   },
   {
     id: "lens-3in1",
@@ -326,18 +330,21 @@ export const OTHER_ACCESSORIES_TYPE: ModelTypeBucket = {
   match: () => false,
 };
 
-/** Consumer add-ons only — plain OEM ``camera lens`` panels stay Parts (not 3-in-1 / complete). */
+/** Consumer add-ons — outer ``camera lens`` protectors are Accessories (not internal modules). */
 const ADD_ON =
-  /\b(jelly|soft jelly|magsafe|silicon|silicone|tempered|full glue|privacy glass|screen protect|protector|wallet|flip cover|antishock|popsocket|holder|lens\s*3|3[\s-]*in[\s-]*1|lens\s*complete|camera\s*lens\s*complete|capa|capinha)\b/i;
+  /\b(jelly|soft jelly|magsafe|silicon|silicone|tempered|full glue|privacy glass|screen protect|protector|wallet|flip cover|antishock|popsocket|holder|lens\s*3|3[\s-]*in[\s-]*1|lens\s*complete|camera\s*lens|capa|capinha)\b/i;
 const REPAIR =
-  /\b(touch\s*\+|lcd|oled|incell|digitizer|service pack|battery|front camera|back camera|rear camera|camera\s*lens|flex|charging (flex|port|board)|sim tray|frame|housing|buzzer|vibrat(?:or|er)|earpiece|ear[\s-]?speaker|loudspeaker|\bspeaker\b|motherboard|back cover|rear cover|battery cover|tampa(\s*traseira)?|back glass|flashlight|flash[\s-]?light|wireless\s*flash)\b/i;
+  /\b(touch\s*\+|lcd|oled|incell|digitizer|service pack|battery|front camera|back camera|rear camera|camera\s*module|flex|charging (flex|port|board)|sim tray|frame|housing|buzzer|vibrat(?:or|er)|earpiece|ear[\s-]?speaker|loudspeaker|\bspeaker\b|motherboard|back cover|rear cover|battery cover|tampa(\s*traseira)?|back glass|flashlight|flash[\s-]?light|wireless\s*flash)\b/i;
 
 export function isModelRepairPart(name: string): boolean {
-  // 3-in-1 / complete lens kits are accessories; plain camera lens glass is a spare part.
+  // Outer camera lens protectors (and 3-in-1 kits) are accessories.
+  if (/\bcamera\s*lens\b/i.test(name) && !/\b(front\s*camera|rear\s*camera|back\s*camera|camera\s*module)\b/i.test(name)) {
+    return false;
+  }
   if (/\b(3[\s-]*in[\s-]*1|lens\s*complete|camera\s*lens\s*complete)\b/i.test(name)) {
     return false;
   }
-  if (ADD_ON.test(name) && !/\b(touch\s*\+|lcd|oled|incell|flex|charging flex|back cover|rear cover|battery cover|camera\s*lens)\b/i.test(name)) {
+  if (ADD_ON.test(name) && !/\b(touch\s*\+|lcd|oled|incell|flex|charging flex|back cover|rear cover|battery cover)\b/i.test(name)) {
     return false;
   }
   // Outer protective cases stay accessories even if the title also says "cover".
@@ -351,6 +358,7 @@ const API_TYPE_ALIASES: Record<string, string> = {
   "camera lens complete": "lens-3in1",
   "camera lens 3-in-1": "lens-3in1",
   "camera lens 3 in 1": "lens-3in1",
+  "camera lens": "camera-lens",
   "full glue glass": "full-glue",
   "privacy glass": "privacy",
   "normal glass": "normal-glass",
@@ -376,7 +384,6 @@ const API_TYPE_ALIASES: Record<string, string> = {
   "housing / frame": "housing",
   "front camera": "front-cam",
   "rear camera": "rear-cam",
-  "camera lens": "cam-lens",
   "charging port flex": "charging-flex",
   "speaker / earpiece": "speaker",
   "fingerprint flex": "fingerprint",
@@ -412,6 +419,7 @@ const ACCESSORY_MATCH_ORDER = [
   "full-glue",
   "privacy",
   "lens-3in1",
+  "camera-lens",
   "watch-glass",
   "jelly",
   "antishock",
@@ -429,10 +437,17 @@ const ACCESSORY_MATCH_ORDER = [
 export function classifyModelProduct(p: WooProduct): { kind: ModelTypeKind; typeId: string } {
   const h = p.name || "";
 
-  // Hard gates — never treat OEM spare panels as accessories (overrides stale accessory buckets).
-  if (/\bcamera\s*lens\b/i.test(h) && !/\b(3[\s-]*in[\s-]*1|lens\s*complete|camera\s*lens\s*complete)\b/i.test(h)) {
-    return { kind: "part", typeId: "cam-lens" };
+  // Hard gate — outer camera lens protectors are Accessories (stick on the camera island).
+  if (
+    /\bcamera\s*lens\b/i.test(h) &&
+    !/\b(front\s*camera|rear\s*camera|back\s*camera|camera\s*module)\b/i.test(h)
+  ) {
+    if (/\b(3[\s-]*in[\s-]*1|lens\s*complete|camera\s*lens\s*complete)\b/i.test(h)) {
+      return { kind: "accessory", typeId: "lens-3in1" };
+    }
+    return { kind: "accessory", typeId: "camera-lens" };
   }
+  // Hard gate — OEM spare back covers stay Parts (not jelly/silicone cases).
   if (
     /\b(back\s*cover|rear\s*cover|battery\s*cover|tampa(\s*traseira)?)\b/i.test(h) &&
     !/\b(jelly|soft jelly|silicone?|silicon soft|antishock|flip\s*(cover|case)|design\s*(cover|case)|magsafe\s*(cover|case)|tpu|wallet|bumper|capa|capinha|funda|\bcase\b)\b/i.test(
@@ -455,13 +470,15 @@ export function classifyModelProduct(p: WooProduct): { kind: ModelTypeKind; type
     return { kind: "part", typeId: cls.typeId || "other-parts" };
   }
   for (const id of ACCESSORY_MATCH_ORDER) {
-    if (id === "phone" || id === "cam-lens") continue;
+    if (id === "phone") continue;
     const bucket = MODEL_ACCESSORY_TYPES.find((t) => t.id === id);
     if (bucket?.match(h)) return { kind: "accessory", typeId: id };
   }
   const fromApi = bucketFromApiLabel(catalogTypeLabel(p));
-  // Never honour a stale API/alias that maps plain camera lens into accessories.
-  if (fromApi?.typeId === "cam-lens") return { kind: "part", typeId: "cam-lens" };
+  // Stale API "cam-lens" part label for outer protectors → Accessories.
+  if (fromApi?.typeId === "cam-lens" || fromApi?.typeId === "camera-lens") {
+    return { kind: "accessory", typeId: "camera-lens" };
+  }
   if (fromApi?.kind === "accessory") return fromApi;
   if (looksLikeFinishedDevice(h)) return { kind: "accessory", typeId: "phone" };
   return { kind: "accessory", typeId: cls.typeId || "other-accessories" };
@@ -516,7 +533,7 @@ export function splitModelCatalog(products: WooProduct[]): { parts: WooProduct[]
   const parts: WooProduct[] = [];
   const accessories: WooProduct[] = [];
   for (const p of products) {
-    // Single source of truth: name-first taxonomy (OEM back cover / camera lens → Parts).
+    // Single source of truth: name-first taxonomy (OEM back cover → Parts; outer camera lens → Accessories).
     const kind = classifyModelProduct(p).kind;
     if (kind === "part" || isRepairPartProduct(p) || isModelRepairPart(p.name || "")) {
       parts.push(p);
