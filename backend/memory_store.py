@@ -833,6 +833,60 @@ def mark_notification_read(note_id: str, user_id: str) -> bool:
     return False
 
 
+_VAT_EVENTS: list[dict] = []
+
+
+def _norm_vat_key(raw: str) -> str:
+    return "".join(ch for ch in (raw or "").upper() if ch.isalnum())
+
+
+def find_users_by_vat_normalized(vat_normalized: str, *, exclude_user_id: str = "") -> list[dict]:
+    key = _norm_vat_key(vat_normalized)
+    if not key:
+        return []
+    out: list[dict] = []
+    for u in _users.values():
+        if u.get("role") == "admin":
+            continue
+        if exclude_user_id and str(u.get("id") or "") == exclude_user_id:
+            continue
+        candidate = _norm_vat_key(
+            str(u.get("vatNormalized") or u.get("vat_normalized") or u.get("vatNumber") or "")
+        )
+        if candidate == key:
+            out.append(dict(u))
+    return out
+
+
+def insert_vat_verification_event(event: dict) -> None:
+    row = {
+        "id": len(_VAT_EVENTS) + 1,
+        "user_id": event.get("user_id"),
+        "vat_normalized": event.get("vat_normalized"),
+        "event_type": event.get("event_type") or "check",
+        "status": event.get("status") or "",
+        "detail": (event.get("detail") or "")[:255],
+        "source": event.get("source") or "system",
+        "created_at": event.get("created_at") or datetime.now(timezone.utc).isoformat(),
+    }
+    _VAT_EVENTS.append(row)
+    if len(_VAT_EVENTS) > 500:
+        del _VAT_EVENTS[:-500]
+
+
+def list_vat_verification_events(
+    *, user_id: str = "", vat_normalized: str = "", limit: int = 50
+) -> list[dict]:
+    rows = list(_VAT_EVENTS)
+    if user_id:
+        rows = [r for r in rows if str(r.get("user_id") or "") == user_id]
+    if vat_normalized:
+        key = _norm_vat_key(vat_normalized)
+        rows = [r for r in rows if _norm_vat_key(str(r.get("vat_normalized") or "")) == key]
+    rows.sort(key=lambda r: r.get("created_at") or "", reverse=True)
+    return rows[: max(1, min(int(limit or 50), 200))]
+
+
 def list_wholesale_requests(status: Optional[str] = None) -> list[dict]:
     rows = [
         wholesale_request_row(u)

@@ -578,6 +578,8 @@ def user_public_wholesale(user: dict) -> dict:
         "role": user.get("role", "customer"),
         "created_at": user.get("created_at"),
         "notificationPrefs": user.get("notificationPrefs") or {},
+        "emailVerified": user.get("emailVerified", user.get("email_verified")),
+        "emailVerifiedAt": user.get("emailVerifiedAt") or user.get("email_verified_at"),
     }
     for key, default in default_wholesale_user_fields().items():
         base[key] = user.get(key, default)
@@ -600,6 +602,12 @@ def wholesale_request_row(user: dict) -> dict:
         "phone": user.get("phone", ""),
         "businessName": user.get("businessName", ""),
         "vatNumber": user.get("vatNumber", ""),
+        "vatNormalized": user.get("vatNormalized") or user.get("vat_normalized") or "",
+        "vatVerificationStatus": user.get("vatVerificationStatus")
+        or user.get("vat_verification_status")
+        or "",
+        "vatVerifiedAt": user.get("vatVerifiedAt") or user.get("vat_verified_at"),
+        "vatViesName": user.get("vatViesName") or user.get("vat_vies_name") or "",
         "companyAddress": user.get("companyAddress", ""),
         "businessType": user.get("businessType", ""),
         "accountType": user.get("accountType", "b2c"),

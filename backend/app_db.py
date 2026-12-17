@@ -334,6 +334,25 @@ class AppDB:
                     # Stage 2B: permanent Clerk ↔ Samphone binding (additive; ignore if present).
                     "ALTER TABLE users ADD COLUMN clerk_id VARCHAR(64) NULL",
                     "ALTER TABLE users ADD UNIQUE INDEX uq_users_clerk_id (clerk_id)",
+                    # Stage 3: VAT / NIF verification (format ≠ registered business entitlement).
+                    "ALTER TABLE users ADD COLUMN vat_normalized VARCHAR(32) NULL",
+                    "ALTER TABLE users ADD COLUMN vat_verification_status VARCHAR(32) NULL",
+                    "ALTER TABLE users ADD COLUMN vat_verified_at DATETIME NULL",
+                    "ALTER TABLE users ADD COLUMN vat_vies_name VARCHAR(255) NULL",
+                    "ALTER TABLE users ADD COLUMN vat_vies_address TEXT NULL",
+                    "ALTER TABLE users ADD INDEX idx_users_vat_normalized (vat_normalized)",
+                    """CREATE TABLE IF NOT EXISTS vat_verification_events (
+                      id BIGINT NOT NULL AUTO_INCREMENT PRIMARY KEY,
+                      user_id VARCHAR(36) NULL,
+                      vat_normalized VARCHAR(32) NULL,
+                      event_type VARCHAR(64) NOT NULL,
+                      status VARCHAR(32) NOT NULL DEFAULT '',
+                      detail VARCHAR(255) NOT NULL DEFAULT '',
+                      source VARCHAR(32) NOT NULL DEFAULT 'system',
+                      created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                      INDEX idx_vat_events_user (user_id, created_at),
+                      INDEX idx_vat_events_vat (vat_normalized, created_at)
+                    )""",
                     "ALTER TABLE users MODIFY wholesale_status ENUM('pending','approved','rejected','suspended') NULL",
                     "ALTER TABLE users MODIFY dealer_tier ENUM('bronze','standard','silver','gold','platinum') NOT NULL DEFAULT 'bronze'",
                     "ALTER TABLE orders ADD COLUMN language VARCHAR(8) NOT NULL DEFAULT 'en'",
@@ -471,6 +490,16 @@ class AppDB:
             "emailVerifiedAt": _dt_iso(row.get("email_verified_at")),
             "clerkId": row.get("clerk_id") or None,
             "clerk_id": row.get("clerk_id") or None,
+            "vatNormalized": row.get("vat_normalized") or "",
+            "vat_normalized": row.get("vat_normalized") or "",
+            "vatVerificationStatus": row.get("vat_verification_status") or "",
+            "vat_verification_status": row.get("vat_verification_status") or "",
+            "vatVerifiedAt": _dt_iso(row.get("vat_verified_at")),
+            "vat_verified_at": _dt_iso(row.get("vat_verified_at")),
+            "vatViesName": row.get("vat_vies_name") or "",
+            "vat_vies_name": row.get("vat_vies_name") or "",
+            "vatViesAddress": row.get("vat_vies_address") or "",
+            "vat_vies_address": row.get("vat_vies_address") or "",
         }
         return user
 
@@ -505,6 +534,14 @@ class AppDB:
             "email_verified": email_verified_col,
             "email_verified_at": _dt_mysql(user.get("emailVerifiedAt") or user.get("email_verified_at")),
             "clerk_id": (user.get("clerkId") or user.get("clerk_id") or None) or None,
+            "vat_normalized": (user.get("vatNormalized") or user.get("vat_normalized") or "") or None,
+            "vat_verification_status": (
+                user.get("vatVerificationStatus") or user.get("vat_verification_status") or ""
+            )
+            or None,
+            "vat_verified_at": _dt_mysql(user.get("vatVerifiedAt") or user.get("vat_verified_at")),
+            "vat_vies_name": user.get("vatViesName") or user.get("vat_vies_name") or "",
+            "vat_vies_address": user.get("vatViesAddress") or user.get("vat_vies_address") or "",
         }
 
     def find_user(self, email: str) -> Optional[dict]:
@@ -610,6 +647,16 @@ class AppDB:
             "emailVerifiedAt": "email_verified_at",
             "clerkId": "clerk_id",
             "clerk_id": "clerk_id",
+            "vatNormalized": "vat_normalized",
+            "vat_normalized": "vat_normalized",
+            "vatVerificationStatus": "vat_verification_status",
+            "vat_verification_status": "vat_verification_status",
+            "vatVerifiedAt": "vat_verified_at",
+            "vat_verified_at": "vat_verified_at",
+            "vatViesName": "vat_vies_name",
+            "vat_vies_name": "vat_vies_name",
+            "vatViesAddress": "vat_vies_address",
+            "vat_vies_address": "vat_vies_address",
         }
         sets: list[str] = []
         params: list[Any] = []
@@ -624,7 +671,7 @@ class AppDB:
                     value = None
                 else:
                     value = 1 if value else 0
-            if key in {"approvedAt", "emailVerifiedAt"}:
+            if key in {"approvedAt", "emailVerifiedAt", "vatVerifiedAt", "vat_verified_at"}:
                 value = _dt_mysql(value)
             if key == "notificationPrefs":
                 value = json.dumps(value or {})
@@ -1428,6 +1475,98 @@ class AppDB:
                     """,
                     (key, value),
                 )
+
+    def find_users_by_vat_normalized(self, vat_normalized: str, *, exclude_user_id: str = "") -> list[dict]:
+        """Duplicate VAT detection — match normalized VAT / legacy vat_number."""
+        self.ensure_schema()
+        key = (vat_normalized or "").strip().upper()
+        if not key:
+            return []
+        sql = """
+            SELECT * FROM users
+            WHERE role != 'admin'
+              AND (
+                UPPER(IFNULL(vat_normalized, '')) = %s
+                OR REPLACE(REPLACE(REPLACE(UPPER(vat_number), ' ', ''), '-', ''), '.', '') = %s
+              )
+        """
+        params: list[Any] = [key, key]
+        if exclude_user_id:
+            sql += " AND id != %s"
+            params.append(exclude_user_id)
+        sql += " ORDER BY created_at ASC LIMIT 50"
+        with self._conn() as conn:
+            with conn.cursor() as cur:
+                try:
+                    cur.execute(sql, params)
+                    rows = cur.fetchall() or []
+                except Exception:
+                    # Column missing on older schema — fall back to vat_number only.
+                    cur.execute(
+                        """
+                        SELECT * FROM users
+                        WHERE role != 'admin'
+                          AND REPLACE(REPLACE(REPLACE(UPPER(vat_number), ' ', ''), '-', ''), '.', '') = %s
+                        LIMIT 50
+                        """,
+                        (key,),
+                    )
+                    rows = cur.fetchall() or []
+        out = [self._row_to_user(row) for row in rows]
+        if exclude_user_id:
+            out = [u for u in out if str(u.get("id") or "") != exclude_user_id]
+        return out
+
+    def insert_vat_verification_event(self, event: dict) -> None:
+        self.ensure_schema()
+        with self._conn() as conn:
+            with conn.cursor() as cur:
+                try:
+                    cur.execute(
+                        """
+                        INSERT INTO vat_verification_events
+                          (user_id, vat_normalized, event_type, status, detail, source)
+                        VALUES (%s, %s, %s, %s, %s, %s)
+                        """,
+                        (
+                            event.get("user_id"),
+                            event.get("vat_normalized"),
+                            event.get("event_type") or "check",
+                            event.get("status") or "",
+                            (event.get("detail") or "")[:255],
+                            event.get("source") or "system",
+                        ),
+                    )
+                except Exception as exc:
+                    logger.warning("vat_verification_event insert skipped: %s", type(exc).__name__)
+
+    def list_vat_verification_events(
+        self, *, user_id: str = "", vat_normalized: str = "", limit: int = 50
+    ) -> list[dict]:
+        self.ensure_schema()
+        clauses: list[str] = []
+        params: list[Any] = []
+        if user_id:
+            clauses.append("user_id = %s")
+            params.append(user_id)
+        if vat_normalized:
+            clauses.append("vat_normalized = %s")
+            params.append(vat_normalized.upper())
+        where = f"WHERE {' AND '.join(clauses)}" if clauses else ""
+        sql = f"""
+            SELECT * FROM vat_verification_events
+            {where}
+            ORDER BY created_at DESC
+            LIMIT %s
+        """
+        params.append(max(1, min(int(limit or 50), 200)))
+        with self._conn() as conn:
+            with conn.cursor() as cur:
+                try:
+                    cur.execute(sql, params)
+                    return list(cur.fetchall() or [])
+                except Exception:
+                    return []
 
     def list_wholesale_requests(self, status: Optional[str] = None) -> list[dict]:
         self.ensure_schema()

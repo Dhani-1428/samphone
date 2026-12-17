@@ -332,6 +332,46 @@ async def list_wholesale_requests(status: Optional[str] = None, mongo_db=None) -
     raise NotImplementedError("Wholesale admin requires memory or app MySQL")
 
 
+async def find_users_by_vat_normalized(
+    vat_normalized: str, *, exclude_user_id: str = "", mongo_db=None
+) -> list[dict]:
+    if USE_MEMORY:
+        return memory_store.find_users_by_vat_normalized(
+            vat_normalized, exclude_user_id=exclude_user_id
+        )
+    if app_mysql_enabled():
+        return await asyncio.to_thread(
+            lambda: get_app_db().find_users_by_vat_normalized(
+                vat_normalized, exclude_user_id=exclude_user_id
+            )
+        )
+    return []
+
+
+async def insert_vat_verification_event(event: dict, mongo_db=None) -> None:
+    if USE_MEMORY:
+        memory_store.insert_vat_verification_event(event)
+        return
+    if app_mysql_enabled():
+        await asyncio.to_thread(get_app_db().insert_vat_verification_event, event)
+
+
+async def list_vat_verification_events(
+    *, user_id: str = "", vat_normalized: str = "", limit: int = 50, mongo_db=None
+) -> list[dict]:
+    if USE_MEMORY:
+        return memory_store.list_vat_verification_events(
+            user_id=user_id, vat_normalized=vat_normalized, limit=limit
+        )
+    if app_mysql_enabled():
+        return await asyncio.to_thread(
+            lambda: get_app_db().list_vat_verification_events(
+                user_id=user_id, vat_normalized=vat_normalized, limit=limit
+            )
+        )
+    return []
+
+
 async def approve_wholesale(
     user_id: str, admin_id: str, mongo_db=None, dealer_tier: str = "bronze"
 ) -> Optional[dict]:
