@@ -65,12 +65,15 @@ function testScreenGlass(h: string): boolean {
 }
 
 function testCameraLens(h: string): boolean {
-  // Outer camera lens protectors (incl. plain "CAMERA LENS" titles) — not internal modules.
+  // Packaged retail camera-lens protectors only — bare OEM "CAMERA LENS" glass is a Part.
   if (/\b(front\s*camera|rear\s*camera|back\s*camera|camera\s*module)\b/i.test(h)) return false;
-  return (
-    /\bcamera\s*lens\b/i.test(h) ||
-    /\b(lente\s*c[aâ]mara|lens\s*protect|3\s*in\s*1\s*lens|lens\s*ring|camera\s*glass|lens\s*glass|camera\s*cover)\b/i.test(h)
-  );
+  if (
+    /\b(3\s*in\s*1|lens\s*complete|lens\s*protect|protector|pack(?:aging|ed)?|kit)\b/i.test(h) &&
+    /\b(camera\s*lens|lente\s*c[aâ]mara|lens\s*ring|camera\s*glass|lens\s*glass|camera\s*cover)\b/i.test(h)
+  ) {
+    return true;
+  }
+  return false;
 }
 
 function testCables(h: string): boolean {

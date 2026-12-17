@@ -44,7 +44,6 @@ _GLASS_COVER_LEAVES = frozenset(
         "normal glass",
         "camera lens 3-in-1",
         "camera lens complete",
-        "camera lens",
         "curved full glue glass",
         "smart watch glass",
         "silicon soft jelly",
@@ -65,6 +64,7 @@ _PARTS_LEAVES = {
     "housing / frame": PartsSubcategory.HOUSING,
     "front camera": PartsSubcategory.CAMERAS,
     "rear camera": PartsSubcategory.CAMERAS,
+    "camera lens": PartsSubcategory.CAMERAS,
     "speaker / earpiece": PartsSubcategory.SMALL_COMPONENTS,
     "fingerprint flex": PartsSubcategory.SMALL_COMPONENTS,
     "side buttons flex": PartsSubcategory.SMALL_COMPONENTS,
@@ -84,7 +84,6 @@ _ACCESSORY_LEAVES = {
     "smart watch glass": AccessoriesSubcategory.SCREEN_PROTECTORS,
     "camera lens 3-in-1": AccessoriesSubcategory.SCREEN_PROTECTORS,
     "camera lens complete": AccessoriesSubcategory.SCREEN_PROTECTORS,
-    "camera lens": AccessoriesSubcategory.SCREEN_PROTECTORS,
     "silicon soft jelly": AccessoriesSubcategory.CASES,
     "antishock cover": AccessoriesSubcategory.CASES,
     "flip cover": AccessoriesSubcategory.CASES,
@@ -144,17 +143,23 @@ _PORT_FLEX_RE = re.compile(
 )
 _SCREEN_RE = re.compile(r"\b(lcd|oled|incell|tft|digitizer|display|touch\s*\+|screen\s*assembly)\b", re.I)
 _BATTERY_RE = re.compile(r"\bbattery\b", re.I)
-# Internal camera modules only — plain ``camera lens`` titles are outer protectors.
-_CAMERA_RE = re.compile(r"front\s*camera|rear\s*camera|back\s*camera|camera\s*module", re.I)
+# Camera modules + OEM replacement lens glass (Parts). Packaged protectors use _LENS_ADDON_RE.
+_CAMERA_RE = re.compile(
+    r"front\s*camera|rear\s*camera|back\s*camera|camera\s*module|\bcamera\s*lens\b",
+    re.I,
+)
 _SMALL_RE = re.compile(
     r"earpiece|ear[\s-]*speaker|loud[\s-]*speaker|\bspeaker\b|buzzer|ringer|"
     r"vibrat(?:or|er|ion)|taptic|sim\s*tray|sim\s*reader|fingerprint|"
     r"side\s*button|antenna|\bmic\b|microphone|proximity",
     re.I,
 )
-_LENS_ADDON_RE = re.compile(r"3[\s-]*in[\s-]*1|lens\s*complete|camera\s*lens\s*complete", re.I)
-# Outer lens protectors stuck on the camera island (Accessories).
-_CAMERA_LENS_PROTECTOR_RE = re.compile(r"\bcamera\s*lens\b", re.I)
+# Packaged retail lens protectors / kits (Accessories) — not bare spare lens glass.
+_LENS_ADDON_RE = re.compile(
+    r"3[\s-]*in[\s-]*1|lens\s*complete|camera\s*lens\s*complete|lens\s*protect|"
+    r"camera\s*lens\s*(?:protector|pack|kit)|protector\s*(?:camera\s*)?lens",
+    re.I,
+)
 
 
 def validate_taxonomy(top: str, sub: str) -> None:
@@ -204,10 +209,8 @@ def assign_taxonomy(
     elif _GLASS_RE.search(name) and not _SCREEN_RE.search(name):
         top, sub, reason = TopCategory.ACCESSORIES, AccessoriesSubcategory.SCREEN_PROTECTORS, "screen-protector"
     elif _LENS_ADDON_RE.search(name):
+        # Packaged lens protectors (3-in-1 / complete kits) — Accessories.
         top, sub, reason = TopCategory.ACCESSORIES, AccessoriesSubcategory.SCREEN_PROTECTORS, "lens-addon"
-    elif _CAMERA_LENS_PROTECTOR_RE.search(name) and not _CAMERA_RE.search(name):
-        # iPhone/Xiaomi "CAMERA LENS" SKUs are outer protectors, not spare modules.
-        top, sub, reason = TopCategory.ACCESSORIES, AccessoriesSubcategory.SCREEN_PROTECTORS, "camera-lens-protector"
     elif _OUTER_CASE_RE.search(name) and not _SCREEN_RE.search(name) and not _HOUSING_RE.search(name):
         # Soft jelly / silicone / MagSafe outer shells — accessories, even if title says "cover".
         top, sub, reason = TopCategory.ACCESSORIES, AccessoriesSubcategory.CASES, "outer-case"

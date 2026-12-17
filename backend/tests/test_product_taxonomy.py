@@ -72,15 +72,16 @@ def test_cable_vs_port():
     assert port["top"] == "parts" and port["sub"] == "charging-ports"
 
 
-def test_outer_camera_lens_protectors_are_accessories_back_covers_stay_parts():
+def test_oem_camera_lens_are_parts_packaged_protectors_are_accessories():
     for title in (
         "IPHONE 18 PRO MAX CAMERA LENS",
         "XIAOMI MI 10 LITE 5G CAMERA LENS BLACK",
         "Xiaomi Mi 10 Lite 5g Camera Lens Black",
+        "SAMSUNG A04S/A047 CAMERA LENS BLACK",
     ):
-        asg = assign_taxonomy(title=title, category="Phone Parts")
-        assert asg["top"] == "accessories", title
-        assert asg["sub"] == "screen-protectors", title
+        asg = assign_taxonomy(title=title, category="Accessories")
+        assert asg["top"] == "parts", title
+        assert asg["sub"] == "cameras", title
     for title in (
         "XIAOMI MI 10 LITE 5G BACK COVER DREAM WHITE",
         "XIAOMI MI 10 LITE 5G BACK COVER COSMIC GRAY",
@@ -93,5 +94,8 @@ def test_outer_camera_lens_protectors_are_accessories_back_covers_stay_parts():
     # Internal camera modules remain Parts.
     rear = assign_taxonomy(title="iPhone 15 Pro Max Rear Camera")
     assert rear["top"] == "parts" and rear["sub"] == "cameras"
+    # Packaged retail kits stay Accessories.
     kit = assign_taxonomy(title="Xiaomi Mi 10 Lite 5G Camera Lens 3-IN-1", category="Phone Parts")
     assert kit["top"] == "accessories"
+    pack = assign_taxonomy(title="iPhone 15 Camera Lens Protector Pack")
+    assert pack["top"] == "accessories"

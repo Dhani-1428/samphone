@@ -66,8 +66,8 @@ function baseDeviceProducts(products: WooProduct[]): WooProduct[] {
 }
 
 function isLikelySparePart(name: string): boolean {
-  // Plain ``camera lens`` titles are outer protectors (Accessories), not spare modules.
-  return /\b(parts?|spare|replacement|screen|display|lcd|oled|digitizer|touch\s*panel|touch\s*\+\s*incell|incell|flex|volume\s*flex|volumeflex|power\s*flex|power\s*\+\s*volume\s*flex|power\s*\+\s*volumeflex|camera module|rear camera|front camera|back camera|housing|battery for|ringer|buzzer|vibrat(?:or|er)|sim\s*(tray|reader)|sim\s*dream|charging port|charging board|charging flex|sub board|daughter board|connector|ic|mic|microphone sensor|earpiece|ear[\s-]?speaker|loudspeaker|\bspeaker\b|flashlight|flash[\s-]?light|back glass|back cover|rear cover|battery cover|motherboard|mainboard|logic board|board|pcb|fingerprint sensor|home button|action button|taptic)\b/i.test(
+  // Bare ``camera lens`` titles are OEM spare glass (Parts). Packaged protectors stay Accessories.
+  return /\b(parts?|spare|replacement|screen|display|lcd|oled|digitizer|touch\s*panel|touch\s*\+\s*incell|incell|flex|volume\s*flex|volumeflex|power\s*flex|power\s*\+\s*volume\s*flex|power\s*\+\s*volumeflex|camera module|rear camera|front camera|back camera|camera\s*lens|housing|battery for|ringer|buzzer|vibrat(?:or|er)|sim\s*(tray|reader)|sim\s*dream|charging port|charging board|charging flex|sub board|daughter board|connector|ic|mic|microphone sensor|earpiece|ear[\s-]?speaker|loudspeaker|\bspeaker\b|flashlight|flash[\s-]?light|back glass|back cover|rear cover|battery cover|motherboard|mainboard|logic board|board|pcb|fingerprint sensor|home button|action button|taptic)\b/i.test(
     name,
   );
 }
@@ -81,6 +81,13 @@ function isLikelyAccessory(name: string): boolean {
   if (
     /\b(back\s*cover|rear\s*cover|battery\s*cover)\b/i.test(name) &&
     !/\b(jelly|soft jelly|silicone?|silicon soft|antishock|flip|magsafe|ring cover|design cover|tpu|wallet|bumper|capa|capinha|funda)\b/i.test(name)
+  ) {
+    return false;
+  }
+  // Bare OEM camera lens glass is a Part; only packaged protectors/kits count as accessories.
+  if (
+    /\bcamera\s*lens\b/i.test(name) &&
+    !/\b(3[\s-]*in[\s-]*1|lens\s*complete|lens\s*protect|protector|pack(?:aging|ed)?|kit)\b/i.test(name)
   ) {
     return false;
   }

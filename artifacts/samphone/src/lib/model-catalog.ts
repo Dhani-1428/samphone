@@ -1,5 +1,7 @@
 import {
   classifyCatalogProduct,
+  isExternalCameraLensProtector,
+  isOemCameraLensPart,
   isRepairPartProduct,
   looksLikeFinishedDevice,
 } from "@/lib/catalog-taxonomy";
@@ -136,6 +138,13 @@ export const MODEL_PART_TYPES: ModelTypeBucket[] = [
     match: (h) => /\b(rear camera|back camera)\b/i.test(h),
   },
   {
+    id: "camera-lens",
+    label: "Camera Lens",
+    kind: "part",
+    // Bare OEM spare lens glass (no retail packing / 3-in-1 kit wording).
+    match: (h) => isOemCameraLensPart(h),
+  },
+  {
     id: "charging-flex",
     label: "Charging Port Flex",
     kind: "part",
@@ -227,14 +236,11 @@ export const MODEL_ACCESSORY_TYPES: ModelTypeBucket[] = [
       !/\b(privacy|full glue|curved)\b/i.test(h),
   },
   {
-    id: "camera-lens",
-    label: "Camera Lens",
+    id: "camera-lens-protector",
+    label: "Camera Lens Protector",
     kind: "accessory",
-    // Outer lens protectors stuck on the camera island (not internal modules).
-    match: (h) =>
-      /\bcamera\s*lens\b/i.test(h) &&
-      !/\b(front\s*camera|rear\s*camera|back\s*camera|camera\s*module)\b/i.test(h) &&
-      !/\b(3[\s-]*in[\s-]*1|lens complete|camera lens complete)\b/i.test(h),
+    // Packaged retail camera-lens protectors only (not bare OEM spare glass).
+    match: (h) => isExternalCameraLensProtector(h) && !/\b(3[\s-]*in[\s-]*1|lens complete|camera lens complete)\b/i.test(h),
   },
   {
     id: "lens-3in1",
@@ -330,17 +336,16 @@ export const OTHER_ACCESSORIES_TYPE: ModelTypeBucket = {
   match: () => false,
 };
 
-/** Consumer add-ons — outer ``camera lens`` protectors are Accessories (not internal modules). */
+/** Consumer add-ons — packaged camera-lens protectors are Accessories; bare OEM lens glass is a Part. */
 const ADD_ON =
-  /\b(jelly|soft jelly|magsafe|silicon|silicone|tempered|full glue|privacy glass|screen protect|protector|wallet|flip cover|antishock|popsocket|holder|lens\s*3|3[\s-]*in[\s-]*1|lens\s*complete|camera\s*lens|capa|capinha)\b/i;
+  /\b(jelly|soft jelly|magsafe|silicon|silicone|tempered|full glue|privacy glass|screen protect|protector|wallet|flip cover|antishock|popsocket|holder|lens\s*3|3[\s-]*in[\s-]*1|lens\s*complete|capa|capinha)\b/i;
 const REPAIR =
-  /\b(touch\s*\+|lcd|oled|incell|digitizer|service pack|battery|front camera|back camera|rear camera|camera\s*module|flex|charging (flex|port|board)|sim tray|frame|housing|buzzer|vibrat(?:or|er)|earpiece|ear[\s-]?speaker|loudspeaker|\bspeaker\b|motherboard|back cover|rear cover|battery cover|tampa(\s*traseira)?|back glass|flashlight|flash[\s-]?light|wireless\s*flash)\b/i;
+  /\b(touch\s*\+|lcd|oled|incell|digitizer|service pack|battery|front camera|back camera|rear camera|camera\s*module|camera\s*lens|flex|charging (flex|port|board)|sim tray|frame|housing|buzzer|vibrat(?:or|er)|earpiece|ear[\s-]?speaker|loudspeaker|\bspeaker\b|motherboard|back cover|rear cover|battery cover|tampa(\s*traseira)?|back glass|flashlight|flash[\s-]?light|wireless\s*flash)\b/i;
 
 export function isModelRepairPart(name: string): boolean {
-  // Outer camera lens protectors (and 3-in-1 kits) are accessories.
-  if (/\bcamera\s*lens\b/i.test(name) && !/\b(front\s*camera|rear\s*camera|back\s*camera|camera\s*module)\b/i.test(name)) {
-    return false;
-  }
+  if (isOemCameraLensPart(name)) return true;
+  // Packaged retail camera-lens protectors (and 3-in-1 kits) are accessories.
+  if (isExternalCameraLensProtector(name)) return false;
   if (/\b(3[\s-]*in[\s-]*1|lens\s*complete|camera\s*lens\s*complete)\b/i.test(name)) {
     return false;
   }
@@ -419,7 +424,7 @@ const ACCESSORY_MATCH_ORDER = [
   "full-glue",
   "privacy",
   "lens-3in1",
-  "camera-lens",
+  "camera-lens-protector",
   "watch-glass",
   "jelly",
   "antishock",
@@ -437,15 +442,15 @@ const ACCESSORY_MATCH_ORDER = [
 export function classifyModelProduct(p: WooProduct): { kind: ModelTypeKind; typeId: string } {
   const h = p.name || "";
 
-  // Hard gate — outer camera lens protectors are Accessories (stick on the camera island).
-  if (
-    /\bcamera\s*lens\b/i.test(h) &&
-    !/\b(front\s*camera|rear\s*camera|back\s*camera|camera\s*module)\b/i.test(h)
-  ) {
+  // Hard gate — bare OEM camera lens glass is a Part; packaged protectors stay Accessories.
+  if (isOemCameraLensPart(h)) {
+    return { kind: "part", typeId: "camera-lens" };
+  }
+  if (isExternalCameraLensProtector(h) || /\b(3[\s-]*in[\s-]*1|lens\s*complete|camera\s*lens\s*complete)\b/i.test(h)) {
     if (/\b(3[\s-]*in[\s-]*1|lens\s*complete|camera\s*lens\s*complete)\b/i.test(h)) {
       return { kind: "accessory", typeId: "lens-3in1" };
     }
-    return { kind: "accessory", typeId: "camera-lens" };
+    return { kind: "accessory", typeId: "camera-lens-protector" };
   }
   // Hard gate — OEM spare back covers stay Parts (not jelly/silicone cases).
   if (
@@ -475,9 +480,9 @@ export function classifyModelProduct(p: WooProduct): { kind: ModelTypeKind; type
     if (bucket?.match(h)) return { kind: "accessory", typeId: id };
   }
   const fromApi = bucketFromApiLabel(catalogTypeLabel(p));
-  // Stale API "cam-lens" part label for outer protectors → Accessories.
+  // Stale API "cam-lens" / "camera-lens" labels for bare OEM glass → Parts.
   if (fromApi?.typeId === "cam-lens" || fromApi?.typeId === "camera-lens") {
-    return { kind: "accessory", typeId: "camera-lens" };
+    return { kind: "part", typeId: "camera-lens" };
   }
   if (fromApi?.kind === "accessory") return fromApi;
   if (looksLikeFinishedDevice(h)) return { kind: "accessory", typeId: "phone" };
@@ -533,7 +538,7 @@ export function splitModelCatalog(products: WooProduct[]): { parts: WooProduct[]
   const parts: WooProduct[] = [];
   const accessories: WooProduct[] = [];
   for (const p of products) {
-    // Single source of truth: name-first taxonomy (OEM back cover → Parts; outer camera lens → Accessories).
+    // Single source of truth: name-first taxonomy (OEM back cover / bare camera lens → Parts; packaged lens kits → Accessories).
     const kind = classifyModelProduct(p).kind;
     if (kind === "part" || isRepairPartProduct(p) || isModelRepairPart(p.name || "")) {
       parts.push(p);
