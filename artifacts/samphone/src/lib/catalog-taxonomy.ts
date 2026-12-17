@@ -282,7 +282,11 @@ function typeIdFor(category: CatalogTopCategory, subcategory: CatalogSubcategory
   if (subcategory === "screen") return "screen";
   if (subcategory === "battery") return "battery";
   if (subcategory === "charging-port") return "charging-flex";
-  if (subcategory === "camera") return /\bfront camera\b/i.test(h) ? "front-cam" : "rear-cam";
+  if (subcategory === "camera") {
+    if (/\bfront camera\b/i.test(h)) return "front-cam";
+    if (/\bcamera lens\b/i.test(h) && !/\b(3[\s-]*in[\s-]*1|complete)\b/i.test(h)) return "cam-lens";
+    return "rear-cam";
+  }
   if (subcategory === "speaker") return "speaker";
   if (subcategory === "flex-cable") return /\bcharging\b/i.test(h) ? "charging-flex" : "main-flex";
   if (subcategory === "housing") {

@@ -70,3 +70,20 @@ def test_cable_vs_port():
     port = assign_taxonomy(title="Charging Port Flex iPhone 14")
     assert cable["top"] == "accessories" and cable["sub"] == "chargers-cables"
     assert port["top"] == "parts" and port["sub"] == "charging-ports"
+
+
+def test_xiaomi_mi10_lite_oem_lens_and_back_covers_are_parts():
+    for title in (
+        "XIAOMI MI 10 LITE 5G CAMERA LENS BLACK",
+        "XIAOMI MI 10 LITE 5G BACK COVER DREAM WHITE",
+        "XIAOMI MI 10 LITE 5G BACK COVER COSMIC GRAY",
+        "XIAOMI MI 10 LITE 5G BACK COVER AURORA BLUE",
+    ):
+        asg = assign_taxonomy(title=title, category="Accessories")
+        assert asg["top"] == "parts", title
+    lens = assign_taxonomy(title="XIAOMI MI 10 LITE 5G CAMERA LENS BLACK")
+    assert lens["sub"] == "cameras"
+    cover = assign_taxonomy(title="XIAOMI MI 10 LITE 5G BACK COVER DREAM WHITE")
+    assert cover["sub"] == "housing"
+    kit = assign_taxonomy(title="Xiaomi Mi 10 Lite 5G Camera Lens 3-IN-1", category="Phone Parts")
+    assert kit["top"] == "accessories"

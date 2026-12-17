@@ -522,8 +522,17 @@ export function productMatchesHomeRail(p: WooProduct, key: HomeRailKey): boolean
         ) && !LCD_DISPLAY_PART.test(hay)
       );
     case "phone-cases":
+      // OEM/replacement back covers are Parts — never the phone-cases accessory rail.
+      if (
+        /\b(back\s*cover|rear\s*cover|battery\s*cover)\b/i.test(hay) &&
+        !/\b(jelly|soft jelly|silicone?|silicon soft|antishock|flip|magsafe|ring cover|design cover|tpu|wallet|bumper|capa|capinha|funda|\bcase\b)\b/i.test(
+          hay,
+        )
+      ) {
+        return false;
+      }
       return (
-        /\b(phone\s*case|back\s*cover|flip\s*cover|silicon(e)?\s*(soft\s*)?(jelly|case|cover)|jelly|magsafe\s*(cover|case)|wallet\s*case|funda|capa)\b/i.test(
+        /\b(phone\s*case|flip\s*cover|silicon(e)?\s*(soft\s*)?(jelly|case|cover)|jelly|magsafe\s*(cover|case)|wallet\s*case|funda|capa)\b/i.test(
           hay,
         ) &&
         !LCD_DISPLAY_PART.test(hay) &&

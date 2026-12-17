@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { classifyCatalogProduct } from "./catalog-taxonomy.ts";
+import { classifyCatalogProduct, isCustomerAccessoryProduct, isRepairPartProduct } from "./catalog-taxonomy.ts";
 import { compareModelSerial } from "./model-sort.ts";
 import { parseSearchQuery, productMatchesParsedQuery, rankSearchResults } from "./search-parse.ts";
 
@@ -53,6 +53,37 @@ describe("catalog taxonomy", () => {
     const lcd = classifyCatalogProduct({ name: "Touch + LCD OLED iPhone 17 Pro Max" });
     assert.equal(lcd.category, "parts");
     assert.equal(lcd.subcategory, "screen");
+  });
+
+  it("keeps Xiaomi Mi 10 Lite OEM camera lens + back covers in Parts (not Accessories)", () => {
+    const titles = [
+      "XIAOMI MI 10 LITE 5G CAMERA LENS BLACK",
+      "XIAOMI MI 10 LITE 5G BACK COVER DREAM WHITE",
+      "XIAOMI MI 10 LITE 5G BACK COVER COSMIC GRAY",
+      "XIAOMI MI 10 LITE 5G BACK COVER AURORA BLUE",
+      "Xiaomi mi 10 lite 5g back cover dream white",
+      "Xiaomi Mi 10 Lite 5g Camera Lens Black",
+    ];
+    for (const name of titles) {
+      for (const catalogGroup of ["Accessories", "Original Accessories", "Phone Parts", ""]) {
+        const p = { name, catalogGroup, taxonomyTop: "accessories" as const };
+        const cls = classifyCatalogProduct(p);
+        assert.equal(cls.category, "parts", `${name} (${catalogGroup})`);
+        assert.equal(isRepairPartProduct(p), true, name);
+        assert.equal(isCustomerAccessoryProduct(p), false, name);
+      }
+    }
+    const lens = classifyCatalogProduct({ name: "XIAOMI MI 10 LITE 5G CAMERA LENS BLACK" });
+    assert.equal(lens.subcategory, "camera");
+    assert.equal(lens.typeId, "cam-lens");
+    const cover = classifyCatalogProduct({ name: "XIAOMI MI 10 LITE 5G BACK COVER DREAM WHITE" });
+    assert.equal(cover.subcategory, "housing");
+    assert.equal(cover.typeId, "back-cover");
+    // 3-in-1 kits remain accessories
+    assert.equal(
+      classifyCatalogProduct({ name: "Xiaomi Mi 10 Lite 5G Camera Lens 3-IN-1" }).category,
+      "accessories",
+    );
   });
 
   it("keeps parts and accessories in their own sections even with mixed API tags", () => {

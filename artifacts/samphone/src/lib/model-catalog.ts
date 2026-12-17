@@ -326,13 +326,18 @@ export const OTHER_ACCESSORIES_TYPE: ModelTypeBucket = {
   match: () => false,
 };
 
+/** Consumer add-ons only — plain OEM ``camera lens`` panels stay Parts (not 3-in-1 / complete). */
 const ADD_ON =
-  /\b(jelly|soft jelly|magsafe|silicon|silicone|tempered|full glue|privacy glass|screen protect|protector|wallet|flip cover|antishock|popsocket|holder|lens 3|camera lens|capa|capinha)\b/i;
+  /\b(jelly|soft jelly|magsafe|silicon|silicone|tempered|full glue|privacy glass|screen protect|protector|wallet|flip cover|antishock|popsocket|holder|lens\s*3|3[\s-]*in[\s-]*1|lens\s*complete|camera\s*lens\s*complete|capa|capinha)\b/i;
 const REPAIR =
-  /\b(touch\s*\+|lcd|oled|incell|digitizer|service pack|battery|front camera|back camera|rear camera|flex|charging (flex|port|board)|sim tray|frame|housing|buzzer|vibrat(?:or|er)|earpiece|ear[\s-]?speaker|loudspeaker|\bspeaker\b|motherboard|back cover|rear cover|battery cover|tampa(\s*traseira)?|back glass|flashlight|flash[\s-]?light|wireless\s*flash)\b/i;
+  /\b(touch\s*\+|lcd|oled|incell|digitizer|service pack|battery|front camera|back camera|rear camera|camera\s*lens|flex|charging (flex|port|board)|sim tray|frame|housing|buzzer|vibrat(?:or|er)|earpiece|ear[\s-]?speaker|loudspeaker|\bspeaker\b|motherboard|back cover|rear cover|battery cover|tampa(\s*traseira)?|back glass|flashlight|flash[\s-]?light|wireless\s*flash)\b/i;
 
 export function isModelRepairPart(name: string): boolean {
-  if (ADD_ON.test(name) && !/\b(touch\s*\+|lcd|oled|incell|flex|charging flex|back cover|rear cover|battery cover)\b/i.test(name)) {
+  // 3-in-1 / complete lens kits are accessories; plain camera lens glass is a spare part.
+  if (/\b(3[\s-]*in[\s-]*1|lens\s*complete|camera\s*lens\s*complete)\b/i.test(name)) {
+    return false;
+  }
+  if (ADD_ON.test(name) && !/\b(touch\s*\+|lcd|oled|incell|flex|charging flex|back cover|rear cover|battery cover|camera\s*lens)\b/i.test(name)) {
     return false;
   }
   // Outer protective cases stay accessories even if the title also says "cover".
@@ -492,11 +497,13 @@ export function splitModelCatalog(products: WooProduct[]): { parts: WooProduct[]
   const parts: WooProduct[] = [];
   const accessories: WooProduct[] = [];
   for (const p of products) {
-    const name = p.name || "";
-    const partHit = MODEL_PART_TYPES.some((bucket) => bucket.match(name));
-    const accessoryHit = MODEL_ACCESSORY_TYPES.some((bucket) => bucket.match(name));
-    if (isRepairPartProduct(p) || (partHit && !accessoryHit)) parts.push(p);
-    else accessories.push(p);
+    // Single source of truth: name-first taxonomy (OEM back cover / camera lens → Parts).
+    const kind = classifyModelProduct(p).kind;
+    if (kind === "part" || isRepairPartProduct(p) || isModelRepairPart(p.name || "")) {
+      parts.push(p);
+    } else {
+      accessories.push(p);
+    }
   }
   return {
     parts: sortByTypeThenPrice(parts, "part"),
