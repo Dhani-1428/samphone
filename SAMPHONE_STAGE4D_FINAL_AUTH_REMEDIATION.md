@@ -210,7 +210,7 @@ No DB migration to roll back.
 
 - Stage 4C review: `f5ff936`
 - Stage 4B remediation: `57dbb1c`
-- Stage 4D remediation: *(filled after commit)*
+- Stage 4D remediation: `181b53aa2504cc3e5244235bb4b30b4984155e32`
 
 ---
 
