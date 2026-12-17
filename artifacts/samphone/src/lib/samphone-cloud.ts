@@ -14,6 +14,11 @@ import { WooCommerceFetchError, normalizeProductGallery, fillColorSwatchImages }
 import { parseAccountDiscountPercent, parsePersonalPricing, pricingAudience } from "@/lib/customer-price";
 import { capitalizeGalaxyJ } from "@/lib/galaxy-j-casing";
 import { sortNewest } from "@/lib/woo-product-filters";
+import {
+  clearNewArrivalsRequestState,
+  createNewArrivalsRequestState,
+  fetchNewArrivalsShared,
+} from "./new-arrivals-request";
 
 export { catalogImageReferrerPolicy };
 
@@ -115,6 +120,8 @@ function isPublicAuthPath(path: string): boolean {
     p === "/auth/clerk-bootstrap" ||
     p === "/auth/mfa/setup" ||
     p === "/auth/mfa/verify" ||
+    p === "/auth/verify-email" ||
+    p === "/auth/resend-verification" ||
     p === "/auth/password-reset/request" ||
     p === "/auth/password-reset/verify" ||
     p === "/auth/password-reset/confirm" ||
@@ -468,15 +475,24 @@ export async function fetchCloudProductsPage(offset: number, limit = 100): Promi
   return page.items;
 }
 
+/** Shared in-flight + short TTL cache so dual Navbar SmartSearch mounts share one request. */
+const newArrivalsRequestState = createNewArrivalsRequestState<WooProduct>();
+
+export function clearNewArrivalsClientCache(): void {
+  clearNewArrivalsRequestState(newArrivalsRequestState);
+}
+
 export async function fetchCloudNewArrivals(limit = 100): Promise<WooProduct[]> {
   /** Admin-curated only — never fall back to newest catalog products. */
-  const want = Math.max(1, Math.min(Math.floor(limit) || 100, 100));
   try {
-    const items = mapItems(
-      await cloudFetchJson<ListEnvelope<CloudProduct>>(`/new-arrivals?limit=${want}`),
-    );
-    return sortNewest(items).slice(0, want);
+    return await fetchNewArrivalsShared(newArrivalsRequestState, limit, async (want) => {
+      const items = mapItems(
+        await cloudFetchJson<ListEnvelope<CloudProduct>>(`/new-arrivals?limit=${want}`),
+      );
+      return sortNewest(items).slice(0, want);
+    });
   } catch {
+    // Allow a later caller to retry after a failed attempt (no sticky empty cache).
     return [];
   }
 }
@@ -717,18 +733,78 @@ export class CloudMfaRequiredError extends Error {
   }
 }
 
+/** Register/login/clerk-sync finished without an app JWT because the inbox is unverified. */
+export class CloudEmailVerificationRequiredError extends Error {
+  readonly email: string;
+
+  constructor(email: string) {
+    super("email_verification_required");
+    this.name = "CloudEmailVerificationRequiredError";
+    this.email = email;
+  }
+}
+
+function emailOnRecord(source: Record<string, unknown> | null, fallback: string): string {
+  const email = source?.email;
+  return typeof email === "string" && email.trim() ? email.trim() : fallback;
+}
+
+function emailVerificationRequiredFlag(source: Record<string, unknown> | null): boolean {
+  if (!source) return false;
+  return (
+    source.email_verification_required === true ||
+    source.emailVerificationRequired === true ||
+    source.code === "email_verification_required"
+  );
+}
+
+/** Reads a 200 body or a FastAPI `{ detail: { email_verification_required } }` 403. */
+function emailFromVerificationPayload(data: unknown, fallbackEmail: string): string | null {
+  if (!data || typeof data !== "object") return null;
+  const rec = data as Record<string, unknown>;
+  const detail =
+    rec.detail && typeof rec.detail === "object" && !Array.isArray(rec.detail)
+      ? (rec.detail as Record<string, unknown>)
+      : null;
+  if (!emailVerificationRequiredFlag(detail) && !emailVerificationRequiredFlag(rec)) return null;
+  return emailOnRecord(detail, emailOnRecord(rec, fallbackEmail));
+}
+
+function emailFromVerificationError(error: unknown, fallbackEmail: string): string | null {
+  if (!(error instanceof WooCommerceFetchError)) return null;
+  const message = error.message.trim();
+  if (message.startsWith("{") || message.startsWith("[")) {
+    try {
+      const parsed = emailFromVerificationPayload(JSON.parse(message) as unknown, fallbackEmail);
+      if (parsed) return parsed;
+    } catch {
+      /* message was not JSON */
+    }
+  }
+  if (error.status === 403 && /email_verification_required/i.test(message)) return fallbackEmail;
+  return null;
+}
+
 export async function cloudAuth(
   path: "/auth/login" | "/auth/register" | "/auth/clerk-sync" | "/auth/admin-login",
   body: Record<string, string | boolean | number | undefined>,
 ): Promise<CloudAuthSession> {
   const cleaned = Object.fromEntries(Object.entries(body).filter(([, v]) => v !== undefined && v !== ""));
-  const data = await cloudFetchJson<Record<string, unknown>>(path, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify(cleaned),
-  });
   const email = typeof body.email === "string" ? body.email : "";
   const name = typeof body.name === "string" ? body.name : undefined;
+
+  let data: Record<string, unknown>;
+  try {
+    data = await cloudFetchJson<Record<string, unknown>>(path, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(cleaned),
+    });
+  } catch (error) {
+    const pendingEmail = emailFromVerificationError(error, email);
+    if (pendingEmail !== null) throw new CloudEmailVerificationRequiredError(pendingEmail || email);
+    throw error;
+  }
 
   const mfaRequired = data.mfa_required === true || data.mfaRequired === true;
   const mfaToken =
@@ -740,6 +816,10 @@ export async function cloudAuth(
   }
 
   const parsed = parseAuthPayload(data, email, name);
+  const pendingEmail = emailFromVerificationPayload(data, email);
+  if (pendingEmail !== null && !parsed.token) {
+    throw new CloudEmailVerificationRequiredError(pendingEmail || email);
+  }
   if (!parsed.token) {
     throw new WooCommerceFetchError("Sign-in did not return a session. Please try again.");
   }
@@ -804,6 +884,36 @@ export async function cloudMfaVerify(opts: {
   }
   setStoredApiJwt(parsed.token);
   return parsed;
+}
+
+/** Exchange the emailed 6-digit code for an app JWT. Does not grant wholesale. */
+export async function verifyEmailOwnership(opts: {
+  email: string;
+  code: string;
+}): Promise<CloudAuthSession> {
+  const email = opts.email.trim().toLowerCase();
+  const code = opts.code.replace(/\D/g, "");
+  const data = await cloudFetchJson<Record<string, unknown>>("/auth/verify-email", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ email, code }),
+  });
+  const parsed = parseAuthPayload(data, email);
+  if (!parsed.token) {
+    throw new WooCommerceFetchError("Email verification did not return a session.");
+  }
+  setStoredApiJwt(parsed.token);
+  return parsed;
+}
+
+/** Always `{ ok: true }` on success so the client cannot tell whether the inbox exists. */
+export async function resendEmailVerification(opts: { email: string }): Promise<{ ok: true }> {
+  await cloudFetchJson("/auth/resend-verification", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ email: opts.email.trim().toLowerCase() }),
+  });
+  return { ok: true };
 }
 
 /** Result of asking the API to revoke the current app JWT. */
@@ -1976,6 +2086,24 @@ function asAdminUser(raw: unknown): AdminWholesaleUser | null {
   const websiteAccount = source === "website" || id.startsWith("wp-");
   const rawAccountType =
     typeof o.accountType === "string" ? o.accountType : typeof o.account_type === "string" ? o.account_type : undefined;
+  const rawWholesale =
+    typeof o.wholesaleStatus === "string"
+      ? o.wholesaleStatus
+      : typeof o.wholesale_status === "string"
+        ? o.wholesale_status
+        : undefined;
+  const accountTypeNorm = (rawAccountType || (websiteAccount ? "b2c" : undefined) || "").trim().toLowerCase();
+  const businessSignal = Boolean(
+    (typeof o.businessName === "string" && o.businessName.trim()) ||
+      (typeof o.business_name === "string" && o.business_name.trim()) ||
+      (typeof o.vatNumber === "string" && o.vatNumber.trim()) ||
+      (typeof o.vat_number === "string" && o.vat_number.trim()),
+  );
+  // Normalize empty status for EU B2B so admin Approve matches formatStatus("pending").
+  let wholesaleStatus = rawWholesale;
+  if (!wholesaleStatus && (accountTypeNorm === "b2b" || businessSignal) && o.isWholesale !== true) {
+    wholesaleStatus = "pending";
+  }
   return {
     id: id || email,
     email,
@@ -1983,12 +2111,7 @@ function asAdminUser(raw: unknown): AdminWholesaleUser | null {
     role: typeof o.role === "string" ? o.role : undefined,
     createdAt,
     accountType: rawAccountType || (websiteAccount ? "b2c" : undefined),
-    wholesaleStatus:
-      typeof o.wholesaleStatus === "string"
-        ? o.wholesaleStatus
-        : typeof o.wholesale_status === "string"
-          ? o.wholesale_status
-          : undefined,
+    wholesaleStatus,
     isWholesale: (() => {
       const st =
         typeof o.wholesaleStatus === "string"
@@ -2541,6 +2664,7 @@ export async function setAdminNewArrival(
 export const NEW_ARRIVAL_CHANGED_EVENT = "samphone:new-arrival-changed";
 
 export function notifyNewArrivalChanged(productId: string, newArrival: boolean) {
+  clearNewArrivalsClientCache();
   if (typeof window === "undefined") return;
   window.dispatchEvent(
     new CustomEvent(NEW_ARRIVAL_CHANGED_EVENT, { detail: { productId, newArrival } }),
@@ -2855,6 +2979,7 @@ export async function runImageFinderAutoFind(
     include_web?: boolean;
     confirm_auto_apply?: boolean;
     admin_confirmed_permission?: boolean;
+    q?: string;
   } = {},
   token?: string | null,
 ) {
@@ -2870,6 +2995,7 @@ export async function runImageFinderAutoFind(
       include_web: body.include_web ?? true,
       confirm_auto_apply: body.confirm_auto_apply ?? false,
       admin_confirmed_permission: body.admin_confirmed_permission ?? false,
+      q: body.q?.trim() || undefined,
     }),
   });
 }
