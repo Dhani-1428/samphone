@@ -1,0 +1,52 @@
+# SAMPHONE Stage 4C — myapi auth snapshot used for Stage 4+4B tests
+# Generated: 20261217T173340Z UTC
+# Tree: /Users/yugrajsingh/Downloads/myapi (NOT a git repository)
+# git init: NOT performed
+# Related artifacts (left untouched):
+#   ../myapi-backend-download.tar.gz
+#   .security-backups/
+#   ../myapi 2/
+#
+7f0a0d9ad5a9536bf8fb8e5664e58e561ad13405e51cc3e6ba66cbf5d88c0e1a  jwt_session.py
+ab8107bba292095d678b1344c7737a159639b5753fe93ba2ef4d6768c39c5eb2  mfa.py
+7a85405a2aa5a6f46ac6043237311cdb71edd6644f1d6daa29277bd34b8d6e44  password_reset.py
+182456cdf24ed988193b683157d33be5ea40d66850394cd3fb86cedfc50912a2  security_hardening.py
+0b668bec604e0b099feb18831a12dd96ed458184df04de8772579bd1f78e56f1  server.py
+f5927025e30dc45b1366a36b62c9853f5eec5b07a2faa133900f083618c50a4b  email_verification.py
+18b8fe72550cf5d09da9a0eb908ec0aa211900a75bc70a71223559d3ad59e4e9  clerk_account_linking.py
+292e7b01929a707cf66ccd11373b3005903586df2da1bb87344b52b8a2975905  vat_verification.py
+1d74598e4f0b66927a6fce3e687efa045f99a7434c8233b45e2e3e8307649c2c  session_security.py
+3a4c079e966638b83765b935915d6cc3c5177e2aeb0d4480deca6a0d595abdd5  recaptcha.py
+a9eb00569ea8961d9fc42b5911c098143e35e7a963742c880fcab8f2332f07bf  tests/test_auth_session_stage4.py
+e36cf7a2452a888a2e1b4259058f4c4553c3c9696297a7c74286c46afebda966  tests/test_auth_session_stage4b.py
+#
+# Sibling tarball (not the live test tree):
+ed06b8a6ecc37302ad7f32f31737423ccaa4c56774bb9fc5ff7bda1b5bf1b820  myapi-backend-download.tar.gz
+#
+# Security backup files (inventory only):
+10745d7d68d8b5000f373f21a788624991b36d80aac9625bfb454d5cc3beb760  .security-backups/master-auth-20261215/server.py
+fa6ff47e1c3fc86529a372b884e89b4e0c3e525fb6c18868dfc5fb3c63175e3c  .security-backups/master-auth-shared-20261215/security_hardening.py
+df2980f1e6c8760a3b19a4a089ad94916f32605771a24bdc50c4f9175b5f3d12  .security-backups/master-auth-shared-20261215/server.py
+fe72b1970b358113de7112490aa54f087cb14d2cd3dd0d3b65ffa241fb0cd40b  .security-backups/patch_woo_failclosed.py
+d4e8a38d4e95915117e4f3a512e941ba4f0685fb8fa619fe9fe576aa304169e2  .security-backups/phase1-20261214/security_hardening.diff
+c262e32e8d8873aab906ada70b9ed2ab01c3b9c1cb3f0590f0135e7578756ee7  .security-backups/phase1-20261214/security_hardening.py
+7799019dbd981102cfa04b50d55ebbf920b3e3bb1eb1af0d22155f2d1fe92397  .security-backups/phase1-20261214/server.diff
+44b5fbfcc53e2480543ae3d8964bb823207778b551a828068bdccfe48e364ee2  .security-backups/phase1-20261214/server.py
+c0ab1585b486b5756282026f6dc324100442550078a906772eb589d153894de2  .security-backups/phase1-20261214/services/shipment_service.py
+af60fafb87dd45555a1d68196a9bb653f09afabbab72cedfad318332fff92a4a  .security-backups/phase1-20261214/shipment_service.diff
+26c18023228fc8a52c8b50563a0f52dcf9d132186b10e8dc0ed38da5fdc3e715  .security-backups/phase1-20261214/shipments_api.diff
+a23fad1371e12cd809f3ca6e1ca46d6d3dde1535f8143ab4eb115955c876587e  .security-backups/phase1-20261214/shipments_api.py
+cd897de7ec71bed635a19fcfe3de013c0553ebab24033f1ed389e482024b1d3e  .security-backups/phase1-20261214/stripe_service.diff
+67a4e0edb1f629cd5f35bc50cacc89735d78887ee54830db11dfd6da12afa389  .security-backups/phase1-20261214/stripe_service.py
+817c0a8b87c87ef7675af4b6f161615f6be221dcf6c95aef5c85e015906dd24d  .security-backups/phase1b-20261214/app_db.py
+aa7f454b11fcc89869ed0e3f58fc4455dd775b7c1aca278613f00b5c72f84ddd  .security-backups/phase1b-20261214/app_db.py.diff
+5c1df32fc2a174bb50e8445f0ab36f007da9602f62f24ec7ac9b00d56ec13989  .security-backups/phase1b-20261214/order_tracking.py
+274804f6b4b6b37739fa6b151a6a4cb7e5a839902c0f6eb2b92b9da4457fed0a  .security-backups/phase1b-20261214/order_tracking.py.diff
+e49ceb5c5f81e7924fcbcf09bd006178f2f3642db3a37aa342c21bbcfe0999eb  .security-backups/phase1b-20261214/server.py
+a8ae395fc9dd21fcfff5dddc1fa5caaa30952b293ef4eef17e76ee2e30a7e198  .security-backups/phase1b-20261214/server.py.diff
+6b5595aef2a526b4561fae22aeb72d425a0fe193b96672afed574dda9b317044  .security-backups/phase1b-20261214/services/catalog_service.py
+f25d70c2006018433be8f96e3f5fde01f3f32be06ec49948005fc179e28d6c1e  .security-backups/phase1b-20261214/services_catalog_service.py.diff
+04cbdc4c2e09c184eb204ab7338b844793fff29bd3ea5037b6e3f5ab01ced830  .security-backups/phase1b-20261214/stripe_service.py
+b96025b3234244c93cabecbf0d07906fba261fdccf06331b7f18428b29a07d9e  .security-backups/phase1b-20261214/stripe_service.py.diff
+c38859e5253e90add561650a5b269060d0e0ebab26cabf03317b71b59afbb108  .security-backups/phase1b-20261214/tests/test_phase1_security.py
+868b73ace7586a07408f5ff934c282c8a56732de994b34fff767248b4a38425c  .security-backups/phase1b-20261214/tests_test_phase1_security.py.diff
