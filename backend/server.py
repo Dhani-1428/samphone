@@ -5700,6 +5700,12 @@ async def stripe_create_intent(
     if not stripe_service.stripe_enabled():
         raise HTTPException(status_code=503, detail="Stripe is not configured")
     try:
+        from pt_source_resilience import assert_checkout_allowed
+
+        checkout_src = assert_checkout_allowed()
+    except ValueError as exc:
+        raise HTTPException(status_code=503, detail=str(exc)) from exc
+    try:
         _lines, subtotal = await recalculate_line_items(
             body.items,
             current,
@@ -5721,6 +5727,8 @@ async def stripe_create_intent(
         "user_id": str(current.get("id") or ""),
         "server_subtotal": f"{subtotal:.2f}",
         "shipping": f"{shipping_cost:.2f}",
+        "price_source": str(checkout_src.get("price_source") or ""),
+        "inventory_confirmed": "1" if checkout_src.get("inventory_confirmed") else "0",
     }
     if body.order_ref:
         meta["order_ref"] = body.order_ref.strip()
@@ -5767,6 +5775,12 @@ async def stripe_create_checkout(
     if not stripe_service.stripe_enabled():
         raise HTTPException(status_code=503, detail="Stripe is not configured")
     try:
+        from pt_source_resilience import assert_checkout_allowed
+
+        checkout_src = assert_checkout_allowed()
+    except ValueError as exc:
+        raise HTTPException(status_code=503, detail=str(exc)) from exc
+    try:
         _lines, subtotal = await recalculate_line_items(
             body.items,
             current,
@@ -5788,6 +5802,8 @@ async def stripe_create_checkout(
         "user_id": str(current.get("id") or ""),
         "server_subtotal": f"{subtotal:.2f}",
         "shipping": f"{shipping_cost:.2f}",
+        "price_source": str(checkout_src.get("price_source") or ""),
+        "inventory_confirmed": "1" if checkout_src.get("inventory_confirmed") else "0",
     }
     if body.order_ref:
         meta["order_ref"] = body.order_ref.strip()
@@ -6094,6 +6110,13 @@ async def create_order(
     rate_limit(request, "create_order", limit=10, window_sec=60)
 
     try:
+        from pt_source_resilience import assert_checkout_allowed
+
+        checkout_src = assert_checkout_allowed()
+    except ValueError as exc:
+        raise HTTPException(status_code=503, detail=str(exc)) from exc
+
+    try:
         priced_items, server_subtotal = await recalculate_line_items(
             body.items,
             current,
@@ -6102,6 +6125,11 @@ async def create_order(
         )
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    # Distinguish confirmed live inventory from clone-stale pricing during PT outage.
+    for line in priced_items:
+        line["price_source"] = checkout_src.get("price_source") or "local"
+        line["inventory_confirmed"] = bool(checkout_src.get("inventory_confirmed"))
 
     shipping_method = (body.shipping_method or "").strip()
     shipping_method_l = shipping_method.lower()
@@ -6312,6 +6340,9 @@ async def create_order(
             ),
             "status": "order_placed",
             "payment_state": "paid",
+            "price_source": checkout_src.get("price_source") or "local",
+            "inventory_confirmed": bool(checkout_src.get("inventory_confirmed")),
+            "pt_circuit_state": checkout_src.get("circuit_state") or "closed",
             "amount_total_cents": int(round(float(server_subtotal) * 100)),
             "amount_refunded_cents": 0,
             "language": normalize_language(current.get("language")),
@@ -6770,10 +6801,12 @@ async def app_db_health(_admin=Depends(get_current_admin)):
 async def api_health():
     """Lightweight production readiness probe (no secrets / integration inventory)."""
     catalog_ok = False
+    catalog_products = None
     try:
         if _woo_catalog_enabled():
             h = get_woo_db().health()
             catalog_ok = bool(h.get("ok") or h.get("configured"))
+            catalog_products = h.get("published_products")
     except Exception:
         catalog_ok = False
     try:
@@ -6781,11 +6814,20 @@ async def api_health():
     except Exception:
         pass
     redis_h = redis_cache.health()
+    try:
+        from pt_source_resilience import pt_source_status
+
+        pt_status = pt_source_status()
+    except Exception:
+        pt_status = {"circuit_state": "unknown"}
     return {
         "ok": True,
         "environment": os.environ.get("ENVIRONMENT", "development"),
         "catalog_ok": catalog_ok,
+        "catalog_published_products": catalog_products,
         "redis_ok": bool(redis_h.get("ok")),
+        "pt_source": pt_status,
+        "catalog_serves_during_pt_outage": True,
     }
 
 

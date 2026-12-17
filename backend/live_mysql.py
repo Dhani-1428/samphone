@@ -57,30 +57,45 @@ def connect_live(*, read_only: bool = True):
 
     When read_only=True (default), sets SESSION TRANSACTION READ ONLY so
     accidental writes fail at the MySQL level when the server supports it.
+
+    Uses short timeouts + circuit breaker so PT outages fail fast; EU catalog
+    continues from the local MySQL clone.
     """
+    from pt_source_resilience import CircuitOpenError, call_with_retry, mysql_timeouts
+
     if not live_configured():
         raise RuntimeError("LIVE_MYSQL_* not configured")
+
+    timeouts = mysql_timeouts()
     host = resolve_mysql_host(_env("LIVE_MYSQL_HOST"))
-    conn = pymysql.connect(
-        host=host,
-        user=_env("LIVE_MYSQL_USER"),
-        password=_env("LIVE_MYSQL_PASSWORD"),
-        database=_env("LIVE_MYSQL_DATABASE"),
-        port=int(_env("LIVE_MYSQL_PORT", "3306")),
-        charset="utf8mb4",
-        cursorclass=DictCursor,
-        connect_timeout=20,
-        read_timeout=120,
-        write_timeout=60,
-        autocommit=False,
-    )
-    if read_only:
-        try:
-            with conn.cursor() as cur:
-                cur.execute("SET SESSION TRANSACTION READ ONLY")
-        except Exception:
-            logger.debug("Could not set live session READ ONLY", exc_info=True)
-    return conn
+
+    def _open():
+        conn = pymysql.connect(
+            host=host,
+            user=_env("LIVE_MYSQL_USER"),
+            password=_env("LIVE_MYSQL_PASSWORD"),
+            database=_env("LIVE_MYSQL_DATABASE"),
+            port=int(_env("LIVE_MYSQL_PORT", "3306")),
+            charset="utf8mb4",
+            cursorclass=DictCursor,
+            connect_timeout=timeouts["connect_timeout"],
+            read_timeout=timeouts["read_timeout"],
+            write_timeout=timeouts["write_timeout"],
+            autocommit=False,
+        )
+        if read_only:
+            try:
+                with conn.cursor() as cur:
+                    cur.execute("SET SESSION TRANSACTION READ ONLY")
+            except Exception:
+                logger.debug("Could not set live session READ ONLY", exc_info=True)
+        return conn
+
+    # Bounded retries + circuit breaker (fail fast when PT is down).
+    try:
+        return call_with_retry(_open, label="live_mysql_connect")
+    except CircuitOpenError:
+        raise
 
 
 def _set_postmeta(cur, prefix: str, post_id: int, meta_key: str, meta_value: str) -> None:
@@ -239,13 +254,20 @@ def create_via_woocommerce_rest(
         payload["images"] = [{"src": image_url.strip()}]
     url = f"{store}/wp-json/wc/v3/products"
     params = {"consumer_key": key, "consumer_secret": secret}
+    from pt_source_resilience import allow_pt_call, record_pt_failure, record_pt_success, rest_timeout_sec
+
+    if not allow_pt_call():
+        return {"ok": False, "skipped": True, "reason": "PT source circuit open"}
     try:
-        r = requests.post(url, params=params, json=payload, timeout=45)
+        r = requests.post(url, params=params, json=payload, timeout=rest_timeout_sec())
         if r.status_code >= 400:
+            record_pt_failure(f"HTTP {r.status_code}")
             return {"ok": False, "error": f"HTTP {r.status_code}: {r.text[:400]}"}
         data = r.json()
+        record_pt_success()
         return {"ok": True, "product": data, "wc_id": data.get("id")}
     except Exception as exc:
+        record_pt_failure(exc)
         return {"ok": False, "error": str(exc)}
 
 
@@ -257,12 +279,19 @@ def delete_via_woocommerce_rest(wc_id: int, *, force: bool = True) -> dict[str, 
 
     url = f"{store}/wp-json/wc/v3/products/{int(wc_id)}"
     params = {"consumer_key": key, "consumer_secret": secret, "force": "true" if force else "false"}
+    from pt_source_resilience import allow_pt_call, record_pt_failure, record_pt_success, rest_timeout_sec
+
+    if not allow_pt_call():
+        return {"ok": False, "skipped": True, "reason": "PT source circuit open", "wc_id": int(wc_id)}
     try:
-        r = requests.delete(url, params=params, timeout=30)
+        r = requests.delete(url, params=params, timeout=rest_timeout_sec())
         if r.status_code >= 400:
+            record_pt_failure(f"HTTP {r.status_code}")
             return {"ok": False, "error": f"HTTP {r.status_code}: {r.text[:400]}", "wc_id": int(wc_id)}
+        record_pt_success()
         return {"ok": True, "wc_id": int(wc_id)}
     except Exception as exc:
+        record_pt_failure(exc)
         return {"ok": False, "error": str(exc), "wc_id": int(wc_id)}
 
 
@@ -297,12 +326,19 @@ def push_via_woocommerce_rest(
     # Hostinger/FastCGI often strips HTTP Basic Authorization — use query auth.
     url = f"{store}/wp-json/wc/v3/products/{int(wc_id)}"
     params = {"consumer_key": key, "consumer_secret": secret}
+    from pt_source_resilience import allow_pt_call, record_pt_failure, record_pt_success, rest_timeout_sec
+
+    if not allow_pt_call():
+        return {"ok": False, "skipped": True, "reason": "PT source circuit open", "wc_id": int(wc_id)}
     try:
-        r = requests.put(url, params=params, json=payload, timeout=30)
+        r = requests.put(url, params=params, json=payload, timeout=rest_timeout_sec())
         if r.status_code >= 400:
+            record_pt_failure(f"HTTP {r.status_code}")
             return {"ok": False, "error": f"HTTP {r.status_code}: {r.text[:300]}", "wc_id": int(wc_id)}
+        record_pt_success()
         return {"ok": True, "via": "woocommerce_rest", "wc_id": int(wc_id)}
     except Exception as exc:
+        record_pt_failure(exc)
         return {"ok": False, "error": str(exc), "wc_id": int(wc_id)}
 
 
@@ -332,12 +368,19 @@ def push_product_content_to_site(
 
     url = f"{store}/wp-json/wc/v3/products/{int(wc_id)}"
     params = {"consumer_key": key, "consumer_secret": secret}
+    from pt_source_resilience import allow_pt_call, record_pt_failure, record_pt_success, rest_timeout_sec
+
+    if not allow_pt_call():
+        return {"ok": False, "skipped": True, "reason": "PT source circuit open", "wc_id": int(wc_id)}
     try:
-        r = requests.put(url, params=params, json=payload, timeout=45)
+        r = requests.put(url, params=params, json=payload, timeout=rest_timeout_sec())
         if r.status_code >= 400:
+            record_pt_failure(f"HTTP {r.status_code}")
             return {"ok": False, "error": f"HTTP {r.status_code}: {r.text[:300]}", "wc_id": int(wc_id)}
+        record_pt_success()
         return {"ok": True, "via": "woocommerce_rest", "wc_id": int(wc_id)}
     except Exception as exc:
+        record_pt_failure(exc)
         return {"ok": False, "error": str(exc), "wc_id": int(wc_id)}
 
 
@@ -356,12 +399,19 @@ def push_stock_to_site(wc_id: int, stock_quantity: int) -> dict[str, Any]:
     }
     url = f"{store}/wp-json/wc/v3/products/{int(wc_id)}"
     params = {"consumer_key": key, "consumer_secret": secret}
+    from pt_source_resilience import allow_pt_call, record_pt_failure, record_pt_success, rest_timeout_sec
+
+    if not allow_pt_call():
+        return {"ok": False, "skipped": True, "reason": "PT source circuit open", "wc_id": int(wc_id)}
     try:
-        r = requests.put(url, params=params, json=payload, timeout=30)
+        r = requests.put(url, params=params, json=payload, timeout=rest_timeout_sec())
         if r.status_code >= 400:
+            record_pt_failure(f"HTTP {r.status_code}")
             return {"ok": False, "error": f"HTTP {r.status_code}: {r.text[:300]}", "wc_id": int(wc_id)}
+        record_pt_success()
         return {"ok": True, "via": "woocommerce_rest", "wc_id": int(wc_id), "stock_quantity": qty}
     except Exception as exc:
+        record_pt_failure(exc)
         return {"ok": False, "error": str(exc), "wc_id": int(wc_id)}
 
 
@@ -385,12 +435,19 @@ def push_availability_to_site(
         payload["stock_quantity"] = None
     url = f"{store}/wp-json/wc/v3/products/{int(wc_id)}"
     params = {"consumer_key": key, "consumer_secret": secret}
+    from pt_source_resilience import allow_pt_call, record_pt_failure, record_pt_success, rest_timeout_sec
+
+    if not allow_pt_call():
+        return {"ok": False, "skipped": True, "reason": "PT source circuit open", "wc_id": int(wc_id)}
     try:
-        r = requests.put(url, params=params, json=payload, timeout=30)
+        r = requests.put(url, params=params, json=payload, timeout=rest_timeout_sec())
         if r.status_code >= 400:
+            record_pt_failure(f"HTTP {r.status_code}")
             return {"ok": False, "error": f"HTTP {r.status_code}: {r.text[:300]}", "wc_id": int(wc_id)}
+        record_pt_success()
         return {"ok": True, "via": "woocommerce_rest", "wc_id": int(wc_id), "in_stock": bool(in_stock)}
     except Exception as exc:
+        record_pt_failure(exc)
         return {"ok": False, "error": str(exc), "wc_id": int(wc_id)}
 
 

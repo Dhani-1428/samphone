@@ -26,6 +26,14 @@ load_dotenv(Path(__file__).resolve().parents[1] / ".env", override=True)
 
 from catalog_db import get_catalog_db
 from live_mysql import connect_live, live_configured
+from pt_source_resilience import (
+    CircuitOpenError,
+    mark_sync_ok,
+    mark_sync_skipped,
+    pt_source_status,
+    refuse_empty_meta_overwrite,
+    refuse_empty_term_overwrite,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -94,6 +102,9 @@ def _replace_meta_for_products(
     """Delete then bulk-insert price meta for a product batch (faster catch-up)."""
     if not product_ids:
         return 0
+    # Never wipe good clone prices when live returned an empty/partial meta set.
+    if refuse_empty_meta_overwrite(product_ids, meta_rows):
+        return 0
     id_ph = ",".join(["%s"] * len(product_ids))
     key_ph = ",".join(["%s"] * len(meta_keys))
     cur.execute(
@@ -104,8 +115,6 @@ def _replace_meta_for_products(
         """,
         list(product_ids) + list(meta_keys),
     )
-    if not meta_rows:
-        return 0
     cur.executemany(
         f"INSERT INTO `{prefix}postmeta` (post_id, meta_key, meta_value) VALUES (%s,%s,%s)",
         [(int(m["post_id"]), m["meta_key"], m.get("meta_value")) for m in meta_rows],
@@ -127,11 +136,14 @@ def sync_changed_products(*, since_minutes: int = 60, limit: int = 2000) -> dict
         return {"ok": False, "error": "Catalog MySQL not configured"}
 
     # IMPORTANT: live connection is read-only — never write to the live site here.
+    # Circuit breaker lives inside connect_live (fail fast; keep last good clone).
     try:
         live = connect_live(read_only=True)
+    except CircuitOpenError as exc:
+        return mark_sync_skipped(str(exc))
     except Exception as exc:
         logger.warning("Live catalog sync connect failed: %s", exc)
-        return {"ok": False, "error": str(exc)}
+        return {"ok": False, "error": str(exc), "stale_if_error": True}
     prefix = _env("WP_TABLE_PREFIX", "wp_")
     started = time.time()
     changed = 0
@@ -175,8 +187,18 @@ def sync_changed_products(*, since_minutes: int = 60, limit: int = 2000) -> dict
                     ids,
                 )
                 term_rows = cur.fetchall()
+    except Exception as exc:
+        logger.warning("Live catalog sync read failed: %s", exc)
+        try:
+            live.close()
+        except Exception:
+            pass
+        return {"ok": False, "error": str(exc), "stale_if_error": True}
     finally:
-        live.close()
+        try:
+            live.close()
+        except Exception:
+            pass
 
     with catalog.connect() as conn:
         with conn.cursor() as cur:
@@ -219,39 +241,41 @@ def sync_changed_products(*, since_minutes: int = 60, limit: int = 2000) -> dict
                 changed += 1
             meta_updated = _upsert_meta_rows(cur, prefix, meta_rows)
             terms_updated = 0
-            if ids:
+            # Stale-if-error: do not DELETE clone terms when live returned none.
+            if ids and not refuse_empty_term_overwrite(ids, term_rows):
                 id_ph = ",".join(["%s"] * len(ids))
                 cur.execute(
                     f"DELETE FROM `{prefix}term_relationships` WHERE object_id IN ({id_ph})",
                     ids,
                 )
-                if term_rows:
-                    cur.executemany(
-                        f"""
-                        INSERT INTO `{prefix}term_relationships`
-                          (object_id, term_taxonomy_id, term_order)
-                        VALUES (%s, %s, %s)
-                        ON DUPLICATE KEY UPDATE term_order=VALUES(term_order)
-                        """,
-                        [
-                            (
-                                int(r["object_id"]),
-                                int(r["term_taxonomy_id"]),
-                                int(r.get("term_order") or 0),
-                            )
-                            for r in term_rows
-                        ],
-                    )
-                    terms_updated = len(term_rows)
+                cur.executemany(
+                    f"""
+                    INSERT INTO `{prefix}term_relationships`
+                      (object_id, term_taxonomy_id, term_order)
+                    VALUES (%s, %s, %s)
+                    ON DUPLICATE KEY UPDATE term_order=VALUES(term_order)
+                    """,
+                    [
+                        (
+                            int(r["object_id"]),
+                            int(r["term_taxonomy_id"]),
+                            int(r.get("term_order") or 0),
+                        )
+                        for r in term_rows
+                    ],
+                )
+                terms_updated = len(term_rows)
         conn.commit()
 
-    return {
+    result = {
         "ok": True,
         "changed_posts": changed,
         "meta_rows": meta_updated,
         "term_rows": terms_updated,
         "ms": int((time.time() - started) * 1000),
     }
+    mark_sync_ok(result)
+    return result
 
 
 def sync_price_meta(
@@ -294,9 +318,22 @@ def sync_price_meta(
 
         try:
             live = connect_live(read_only=True)
+        except CircuitOpenError as exc:
+            return {
+                **mark_sync_skipped(str(exc)),
+                "products": products_seen,
+                "meta_rows": meta_updated,
+                "next_after_id": cursor_id,
+            }
         except Exception as exc:
             logger.warning("Live price sync connect failed: %s", exc)
-            return {"ok": False, "error": str(exc), "products": products_seen, "meta_rows": meta_updated}
+            return {
+                "ok": False,
+                "error": str(exc),
+                "products": products_seen,
+                "meta_rows": meta_updated,
+                "stale_if_error": True,
+            }
 
         try:
             with live.cursor() as cur:
@@ -339,6 +376,7 @@ def sync_price_meta(
                     "products": products_seen,
                     "meta_rows": meta_updated,
                     "next_after_id": cursor_id,
+                    "stale_if_error": True,
                 }
             time.sleep(2)
             continue
@@ -348,6 +386,7 @@ def sync_price_meta(
             except Exception:
                 pass
 
+        # Empty meta_rows → _replace_meta_for_products refuses wipe (stale-if-error).
         with catalog.connect() as conn:
             with conn.cursor() as cur:
                 meta_updated += _replace_meta_for_products(
@@ -441,7 +480,12 @@ def sync_orders(*, batch_size: int = 2000) -> dict[str, Any]:
         return {"ok": False, "error": "Catalog MySQL not configured"}
 
     prefix = _env("WP_TABLE_PREFIX", "wp_") or "wp_"
-    live = connect_live(read_only=True)
+    try:
+        live = connect_live(read_only=True)
+    except CircuitOpenError as exc:
+        return mark_sync_skipped(str(exc))
+    except Exception as exc:
+        return {"ok": False, "error": str(exc), "stale_if_error": True}
     counts: dict[str, int] = {}
     try:
         with live.cursor() as lcur, catalog.connect() as conn:
@@ -542,10 +586,21 @@ def sync_catalog_tick(
 ) -> dict[str, Any]:
     """Recent changes + rotating price catch-up (used by the API background loop)."""
     changed = sync_changed_products(since_minutes=since_minutes)
+    # Skip further live work this tick if circuit opened / sync skipped.
+    if changed.get("skipped") and "circuit" in str(changed.get("reason") or "").lower():
+        return {
+            "ok": False,
+            "skipped": True,
+            "reason": changed.get("reason"),
+            "changed": changed,
+            "prices": {"ok": False, "skipped": True, "reason": "deferred — circuit open"},
+            "pt_source": pt_source_status(),
+            "stale_if_error": True,
+        }
     prices = sync_price_meta_batch(batch_size=price_batch_size)
     public = None
     orders = None
-    if refresh_public_prices:
+    if refresh_public_prices and not prices.get("skipped"):
         try:
             from woocommerce_client import get_woo_db
 
@@ -555,16 +610,21 @@ def sync_catalog_tick(
         except Exception as exc:
             logger.warning("Public price band refresh failed: %s", exc)
             public = {"ok": False, "error": str(exc)}
-    if sync_orders_too:
+    if sync_orders_too and not changed.get("skipped"):
         orders = sync_orders()
     invalidation = _invalidate_website_caches_after_sync(changed, prices)
+    ok = bool(changed.get("ok") and prices.get("ok"))
+    if ok:
+        mark_sync_ok({"changed": changed, "prices": prices})
     return {
-        "ok": bool(changed.get("ok") and prices.get("ok")),
+        "ok": ok,
         "changed": changed,
         "prices": prices,
         "public_prices": public,
         "orders": orders,
         "cache_invalidation": invalidation,
+        "pt_source": pt_source_status(),
+        "stale_if_error": bool(changed.get("stale_if_error") or prices.get("stale_if_error")),
     }
 
 
