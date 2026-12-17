@@ -427,9 +427,26 @@ const ACCESSORY_MATCH_ORDER = [
 ];
 
 export function classifyModelProduct(p: WooProduct): { kind: ModelTypeKind; typeId: string } {
-  const h = p.name;
+  const h = p.name || "";
+
+  // Hard gates — never treat OEM spare panels as accessories (overrides stale accessory buckets).
+  if (/\bcamera\s*lens\b/i.test(h) && !/\b(3[\s-]*in[\s-]*1|lens\s*complete|camera\s*lens\s*complete)\b/i.test(h)) {
+    return { kind: "part", typeId: "cam-lens" };
+  }
+  if (
+    /\b(back\s*cover|rear\s*cover|battery\s*cover|tampa(\s*traseira)?)\b/i.test(h) &&
+    !/\b(jelly|soft jelly|silicone?|silicon soft|antishock|flip\s*(cover|case)|design\s*(cover|case)|magsafe\s*(cover|case)|tpu|wallet|bumper|capa|capinha|funda|\bcase\b)\b/i.test(
+      h,
+    )
+  ) {
+    if (/\b(frame|magnet|wireless\s*flash|\bflash\b|housing|chassis)\b/i.test(h)) {
+      return { kind: "part", typeId: "housing" };
+    }
+    return { kind: "part", typeId: "back-cover" };
+  }
+
   const cls = classifyCatalogProduct(p);
-  if (cls.category === "parts") {
+  if (cls.category === "parts" || isRepairPartProduct(p) || isModelRepairPart(h)) {
     for (const bucket of MODEL_PART_TYPES) {
       if (bucket.match(h)) return { kind: "part", typeId: bucket.id };
     }
@@ -438,11 +455,13 @@ export function classifyModelProduct(p: WooProduct): { kind: ModelTypeKind; type
     return { kind: "part", typeId: cls.typeId || "other-parts" };
   }
   for (const id of ACCESSORY_MATCH_ORDER) {
-    if (id === "phone") continue;
+    if (id === "phone" || id === "cam-lens") continue;
     const bucket = MODEL_ACCESSORY_TYPES.find((t) => t.id === id);
     if (bucket?.match(h)) return { kind: "accessory", typeId: id };
   }
   const fromApi = bucketFromApiLabel(catalogTypeLabel(p));
+  // Never honour a stale API/alias that maps plain camera lens into accessories.
+  if (fromApi?.typeId === "cam-lens") return { kind: "part", typeId: "cam-lens" };
   if (fromApi?.kind === "accessory") return fromApi;
   if (looksLikeFinishedDevice(h)) return { kind: "accessory", typeId: "phone" };
   return { kind: "accessory", typeId: cls.typeId || "other-accessories" };
