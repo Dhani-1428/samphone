@@ -80,6 +80,132 @@ _VIES_URL = "https://ec.europa.eu/taxation_customs/vies/services/checkVatService
 _MEM_LOCK = threading.Lock()
 _AUDIT_MEM: list[dict[str, Any]] = []
 _TEST_VIES_RESPONSES: dict[str, dict[str, Any]] = {}
+_VAT_CLAIM_LOCKS: dict[str, float] = {}
+_VAT_CLAIM_TTL_SEC = 20
+
+
+def vat_values_equal(a: str, b: str) -> bool:
+    """True when two VAT inputs normalize to the same country+number."""
+    return normalize_vat(a) == normalize_vat(b) and bool(normalize_vat(a))
+
+
+def acquire_vat_claim_lock(vat_normalized: str) -> None:
+    """Serialize concurrent registrations/profile updates claiming the same VAT."""
+    from fastapi import HTTPException
+
+    key = normalize_vat(vat_normalized)
+    if not key:
+        return
+    now = time.monotonic()
+    blocked = False
+    with _MEM_LOCK:
+        stale = [k for k, ts in _VAT_CLAIM_LOCKS.items() if now - ts > _VAT_CLAIM_TTL_SEC]
+        for k in stale:
+            _VAT_CLAIM_LOCKS.pop(k, None)
+        if key in _VAT_CLAIM_LOCKS:
+            blocked = True
+        else:
+            _VAT_CLAIM_LOCKS[key] = now
+    if blocked:
+        # Log outside the lock — log_vat_event also takes _MEM_LOCK (avoid deadlock).
+        log_vat_event(
+            vat_normalized=key,
+            event_type="concurrent_claim_blocked",
+            status=STATUS_DUPLICATE,
+            detail="vat_claim_lock_busy",
+            source="lock",
+        )
+        raise HTTPException(
+            status_code=409,
+            detail="VAT number is being registered by another request. Try again shortly.",
+        )
+    # Best-effort Redis lock (shared across workers).
+    try:
+        import redis_cache
+
+        client = redis_cache.sync_client()
+        if client is not None:
+            prefix = (os.environ.get("VAT_CLAIM_REDIS_PREFIX") or "samphone:vatclaim:").strip()
+            if not prefix.endswith(":"):
+                prefix += ":"
+            created = client.set(f"{prefix}{key}", "1", nx=True, ex=_VAT_CLAIM_TTL_SEC)
+            if not created:
+                with _MEM_LOCK:
+                    _VAT_CLAIM_LOCKS.pop(key, None)
+                log_vat_event(
+                    vat_normalized=key,
+                    event_type="concurrent_claim_blocked",
+                    status=STATUS_DUPLICATE,
+                    detail="vat_claim_redis_busy",
+                    source="lock",
+                )
+                raise HTTPException(
+                    status_code=409,
+                    detail="VAT number is being registered by another request. Try again shortly.",
+                )
+    except HTTPException:
+        raise
+    except Exception:
+        pass
+
+
+def release_vat_claim_lock(vat_normalized: str) -> None:
+    key = normalize_vat(vat_normalized)
+    if not key:
+        return
+    with _MEM_LOCK:
+        _VAT_CLAIM_LOCKS.pop(key, None)
+    try:
+        import redis_cache
+
+        client = redis_cache.sync_client()
+        if client is not None:
+            prefix = (os.environ.get("VAT_CLAIM_REDIS_PREFIX") or "samphone:vatclaim:").strip()
+            if not prefix.endswith(":"):
+                prefix += ":"
+            client.delete(f"{prefix}{key}")
+    except Exception:
+        pass
+
+
+def wholesale_must_repend_on_vat_change(user: dict, new_vat_raw: str) -> bool:
+    """Approved/suspended dealers changing VAT must lose wholesale until re-approved."""
+    prev = str(user.get("vatNumber") or user.get("vat_number") or "")
+    if vat_values_equal(prev, new_vat_raw):
+        return False
+    status = str(user.get("wholesaleStatus") or user.get("wholesale_status") or "").strip().lower()
+    if status in {"approved", "suspended"}:
+        return True
+    if bool(user.get("isWholesale") or user.get("is_wholesale")) and status != "rejected":
+        return True
+    return False
+
+
+def demote_wholesale_for_vat_change() -> dict[str, Any]:
+    """Fields to clear dealer pricing after a verified VAT identity change."""
+    return {
+        "isWholesale": False,
+        "wholesaleStatus": "pending",
+        "approvedAt": None,
+        "approvedBy": None,
+    }
+
+
+def audit_admin_vat_override(
+    *,
+    admin_id: str,
+    user_id: str,
+    vat_normalized: str,
+    previous_status: str,
+) -> dict[str, Any]:
+    return log_vat_event(
+        user_id=user_id,
+        vat_normalized=vat_normalized,
+        event_type="admin_override_approve",
+        status=STATUS_MANUAL_REVIEW,
+        detail=f"admin={admin_id[:36]} prev={previous_status[:40]}",
+        source="admin_override",
+    )
 
 
 def feature_enabled() -> bool:
@@ -112,6 +238,7 @@ def clear_test_state() -> None:
     with _MEM_LOCK:
         _AUDIT_MEM.clear()
         _TEST_VIES_RESPONSES.clear()
+        _VAT_CLAIM_LOCKS.clear()
 
 
 def set_test_vies_response(vat_normalized: str, payload: dict[str, Any]) -> None:
@@ -395,6 +522,8 @@ def _vies_soap_envelope(country: str, number: str) -> bytes:
 
 
 def _parse_vies_xml(xml_text: str) -> ViesResult:
+    if not (xml_text or "").strip():
+        return ViesResult(available=False, error="vies_empty_body")
     try:
         root = ET.fromstring(xml_text)
     except ET.ParseError as exc:
@@ -403,20 +532,33 @@ def _parse_vies_xml(xml_text: str) -> ViesResult:
     def find_text(*names: str) -> str:
         for el in root.iter():
             local = el.tag.split("}")[-1] if "}" in el.tag else el.tag
-            if local in names and el.text:
-                return el.text.strip()
+            if local in names and (el.text is not None):
+                return (el.text or "").strip()
         return ""
 
+    fault = find_text("faultstring", "FaultString", "faultcode")
+    # SOAP faults / MS_UNAVAILABLE style errors must never look like a positive match.
+    if fault and not find_text("valid"):
+        return ViesResult(available=False, error=fault[:180] or "vies_fault")
+
     valid_raw = find_text("valid").lower()
-    if valid_raw in {"true", "false"}:
+    if valid_raw in {"true", "1", "yes"}:
         return ViesResult(
             available=True,
-            valid=valid_raw == "true",
+            valid=True,
             name=find_text("name"),
             address=find_text("address"),
         )
-    fault = find_text("faultstring", "FaultString")
-    return ViesResult(available=False, error=fault or "vies_unexpected_response")
+    if valid_raw in {"false", "0", "no"}:
+        return ViesResult(
+            available=True,
+            valid=False,
+            name=find_text("name"),
+            address=find_text("address"),
+        )
+    if fault:
+        return ViesResult(available=False, error=fault[:180])
+    return ViesResult(available=False, error="vies_unexpected_response")
 
 
 def check_vies(country: str, number: str, *, normalized: str = "") -> ViesResult:

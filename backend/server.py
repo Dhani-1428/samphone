@@ -1483,33 +1483,45 @@ async def _run_vat_verification(
     user_id: str = "",
     call_vies: bool = True,
     source: str = "api",
+    claim_lock: bool = False,
 ) -> "object":
     """Format/checksum (+ VIES) and persist an audit event. Never grants wholesale."""
     import vat_verification as vv
 
     dups: list[str] = []
     parse = vv.parse_and_validate_format(vat_raw)
-    if parse.normalized:
-        others = await data_store.find_users_by_vat_normalized(
-            parse.normalized, exclude_user_id=user_id, mongo_db=db
-        )
-        dups = [str(u.get("id") or "") for u in others if u.get("id")]
-    result = vv.verify_vat(
-        vat_raw,
-        user_id=user_id,
-        duplicate_user_ids=dups,
-        call_vies=call_vies,
-        source=source,
-    )
+    locked = False
     try:
-        for ev in vv.peek_audit_events()[-3:]:
-            if ev.get("vat_normalized") == result.parse.normalized:
-                await data_store.insert_vat_verification_event(
-                    {**ev, "user_id": user_id or ev.get("user_id")}, mongo_db=db
-                )
-    except Exception as exc:
-        logger.warning("VAT audit persist skipped: %s", type(exc).__name__)
-    return result
+        if claim_lock and parse.normalized and parse.format_valid:
+            vv.acquire_vat_claim_lock(parse.normalized)
+            locked = True
+        if parse.normalized:
+            others = await data_store.find_users_by_vat_normalized(
+                parse.normalized, exclude_user_id=user_id, mongo_db=db
+            )
+            dups = [str(u.get("id") or "") for u in others if u.get("id")]
+        result = vv.verify_vat(
+            vat_raw,
+            user_id=user_id,
+            duplicate_user_ids=dups,
+            call_vies=call_vies,
+            source=source,
+        )
+        try:
+            for ev in vv.peek_audit_events()[-5:]:
+                if ev.get("vat_normalized") == result.parse.normalized or ev.get("event_type") in {
+                    "concurrent_claim_blocked",
+                    "admin_override_approve",
+                }:
+                    await data_store.insert_vat_verification_event(
+                        {**ev, "user_id": user_id or ev.get("user_id")}, mongo_db=db
+                    )
+        except Exception as exc:
+            logger.warning("VAT audit persist skipped: %s", type(exc).__name__)
+        return result
+    finally:
+        if locked and parse.normalized:
+            vv.release_vat_claim_lock(parse.normalized)
 
 
 def _build_user_from_register(body: UserCreate) -> dict:
@@ -1742,6 +1754,7 @@ async def register(body: UserCreate, request: Request, background_tasks: Backgro
             user_id=str(user.get("id") or ""),
             call_vies=True,
             source="register",
+            claim_lock=True,
         )
         user.update(vv.user_fields_from_result(vat_result))
         if not vv.is_vat_strong_enough_for_pending(vat_result):
@@ -1854,7 +1867,36 @@ async def login(body: UserLogin, request: Request, background_tasks: BackgroundT
                 if wp_profile.get("businessName") and not (user.get("businessName") or "").strip():
                     updates["businessName"] = wp_profile.get("businessName") or ""
                 if wp_profile.get("vatNumber") and not (user.get("vatNumber") or "").strip():
-                    updates["vatNumber"] = wp_profile.get("vatNumber") or ""
+                    # Stage 3A: never copy an unverified WP VAT onto a business account
+                    # without format/VIES checks; personal NIF may be stored normalized only.
+                    import vat_verification as vv
+
+                    wp_vat = str(wp_profile.get("vatNumber") or "").strip()
+                    if str(user.get("accountType") or "").lower() == "b2b" or bool(
+                        user.get("businessName") or wp_profile.get("businessName")
+                    ):
+                        vat_result = await _run_vat_verification(
+                            wp_vat,
+                            user_id=str(user.get("id") or ""),
+                            call_vies=True,
+                            source="wp_login",
+                            claim_lock=True,
+                        )
+                        if vv.is_vat_strong_enough_for_pending(vat_result):
+                            updates.update(vv.user_fields_from_result(vat_result))
+                        else:
+                            log_security_event(
+                                "wp_vat_rejected",
+                                user_id=user.get("id"),
+                                status=vat_result.status,
+                            )
+                    else:
+                        parse = vv.parse_and_validate_format(wp_vat)
+                        updates["vatNumber"] = parse.normalized or wp_vat
+                        updates["vatNormalized"] = parse.normalized
+                        updates["vatVerificationStatus"] = (
+                            vv.STATUS_FORMAT_VALID if parse.format_valid else vv.STATUS_FORMAT_INVALID
+                        )
                 if len(updates) > 1:
                     user = await data_store.update_user(email, updates, db) or {**user, **updates}
             else:
@@ -2230,32 +2272,48 @@ async def clerk_sync(body: ClerkSyncBody, request: Request, background_tasks: Ba
                     updates["isWholesale"] = False
                     updates["wholesaleStatus"] = "pending"
                     send_pending = status != "pending"
-                # Stage 3: verify VAT when supplied / changed (never auto-approve wholesale).
+                # Stage 3A: verify VAT when supplied / changed (normalized); never
+                # auto-approve wholesale. Approved dealers changing VAT are demoted.
                 vat_for_check = str(updates.get("vatNumber") or "").strip()
                 prev_vat = str(existing.get("vatNumber") or "").strip()
-                if vat_for_check and (
-                    vat_for_check != prev_vat
-                    or not (existing.get("vatVerificationStatus") or existing.get("vat_verification_status"))
-                ):
+                if vat_for_check:
                     import vat_verification as vv
 
-                    vat_result = await _run_vat_verification(
-                        vat_for_check,
-                        user_id=str(existing.get("id") or ""),
-                        call_vies=True,
-                        source="clerk_sync",
+                    vat_changed = not vv.vat_values_equal(prev_vat, vat_for_check)
+                    missing_status = not (
+                        existing.get("vatVerificationStatus") or existing.get("vat_verification_status")
                     )
-                    if not vv.is_vat_strong_enough_for_pending(vat_result):
-                        raise HTTPException(
-                            status_code=400,
-                            detail={
-                                "code": "vat_verification_failed",
-                                "message": vat_result.message or "Invalid VAT/NIF",
-                                "vat": vat_result.to_public(),
-                            },
+                    if vat_changed or missing_status:
+                        vat_result = await _run_vat_verification(
+                            vat_for_check,
+                            user_id=str(existing.get("id") or ""),
+                            call_vies=True,
+                            source="clerk_sync",
+                            claim_lock=vat_changed,
                         )
-                    updates.update(vv.user_fields_from_result(vat_result))
-                    updates["isWholesale"] = False
+                        if not vv.is_vat_strong_enough_for_pending(vat_result):
+                            raise HTTPException(
+                                status_code=400,
+                                detail={
+                                    "code": "vat_verification_failed",
+                                    "message": vat_result.message or "Invalid VAT/NIF",
+                                    "vat": vat_result.to_public(),
+                                },
+                            )
+                        updates.update(vv.user_fields_from_result(vat_result))
+                        if vat_changed and vv.wholesale_must_repend_on_vat_change(
+                            existing, vat_for_check
+                        ):
+                            updates.update(vv.demote_wholesale_for_vat_change())
+                            send_pending = True
+                            log_security_event(
+                                "vat_change_demoted_wholesale",
+                                user_id=existing.get("id"),
+                                source="clerk_sync",
+                            )
+                        elif status not in {"approved", "suspended"}:
+                            # Never invent wholesale from VAT verification alone.
+                            updates["isWholesale"] = False
             elif guest:
                 updates.update(cal.guest_updates_for_existing(existing, decision))
             elif is_business_account(existing):
@@ -2265,7 +2323,15 @@ async def clerk_sync(body: ClerkSyncBody, request: Request, background_tasks: Ba
                     updates["wholesaleStatus"] = "pending"
                     updates["isWholesale"] = False
             elif vat_number:
-                updates["vatNumber"] = vat_number
+                # Personal (non-business) path only — store normalized NIF, no wholesale.
+                import vat_verification as vv
+
+                parse = vv.parse_and_validate_format(vat_number)
+                updates["vatNumber"] = parse.normalized or vat_number
+                updates["vatNormalized"] = parse.normalized
+                updates["vatVerificationStatus"] = (
+                    vv.STATUS_FORMAT_VALID if parse.format_valid else vv.STATUS_FORMAT_INVALID
+                )
             elevated = _elevate_clerk_admin({**existing, **updates})
             if elevated.get("role") == "admin":
                 updates.update(
@@ -2302,6 +2368,7 @@ async def clerk_sync(body: ClerkSyncBody, request: Request, background_tasks: Ba
                     user_id=str(user.get("id") or ""),
                     call_vies=True,
                     source="clerk_sync",
+                    claim_lock=True,
                 )
                 if not vv.is_vat_strong_enough_for_pending(vat_result):
                     raise HTTPException(
@@ -2554,31 +2621,55 @@ async def update_profile(
             updates["isWholesale"] = False
             became_pending = True
 
-    # Stage 3: re-verify VAT when the number changes on a business account.
+    # Stage 3 / 3A: re-verify when VAT changes (normalized). Already-verified same
+    # number is a no-op; approved dealers changing VAT lose wholesale until re-approved.
     next_account = updates.get("accountType") or current.get("accountType") or "b2c"
-    if (
-        "vatNumber" in updates
-        and str(next_account).lower() == "b2b"
-        and str(next_vat).strip()
-    ):
+    if "vatNumber" in updates and str(next_vat).strip():
         import vat_verification as vv
 
-        vat_result = await _run_vat_verification(
-            str(next_vat),
-            user_id=str(current.get("id") or ""),
-            call_vies=True,
-            source="profile_update",
+        prev_vat = str(current.get("vatNumber") or "")
+        vat_changed = not vv.vat_values_equal(prev_vat, str(next_vat))
+        needs_business_check = str(next_account).lower() == "b2b" or vv.wholesale_must_repend_on_vat_change(
+            current, str(next_vat)
         )
-        if not vv.is_vat_strong_enough_for_pending(vat_result):
-            raise HTTPException(
-                status_code=400,
-                detail={
-                    "code": "vat_verification_failed",
-                    "message": vat_result.message or "Invalid VAT/NIF",
-                    "vat": vat_result.to_public(),
-                },
+        if needs_business_check and (vat_changed or not (
+            current.get("vatVerificationStatus") or current.get("vat_verification_status")
+        )):
+            vat_result = await _run_vat_verification(
+                str(next_vat),
+                user_id=str(current.get("id") or ""),
+                call_vies=True,
+                source="profile_update",
+                claim_lock=vat_changed,
             )
-        updates.update(vv.user_fields_from_result(vat_result))
+            if not vv.is_vat_strong_enough_for_pending(vat_result):
+                raise HTTPException(
+                    status_code=400,
+                    detail={
+                        "code": "vat_verification_failed",
+                        "message": vat_result.message or "Invalid VAT/NIF",
+                        "vat": vat_result.to_public(),
+                    },
+                )
+            updates.update(vv.user_fields_from_result(vat_result))
+            if vat_changed and vv.wholesale_must_repend_on_vat_change(current, str(next_vat)):
+                updates.update(vv.demote_wholesale_for_vat_change())
+                became_pending = True
+                log_security_event(
+                    "vat_change_demoted_wholesale",
+                    user_id=current.get("id"),
+                    prev_status=prev_status or "",
+                )
+        elif vat_changed and str(next_account).lower() != "b2b":
+            # Personal account NIF change — store normalized form, no VIES privilege path.
+            parse = vv.parse_and_validate_format(str(next_vat))
+            updates["vatNumber"] = parse.normalized or str(next_vat).strip()
+            updates["vatNormalized"] = parse.normalized
+            updates["vat_normalized"] = parse.normalized
+            updates["vatVerificationStatus"] = (
+                vv.STATUS_FORMAT_VALID if parse.format_valid else vv.STATUS_FORMAT_INVALID
+            )
+            updates["vat_verification_status"] = updates["vatVerificationStatus"]
 
     user = await data_store.update_user(email, updates, db)
     if not user:
@@ -4892,14 +4983,32 @@ async def admin_approve_wholesale(
                 },
             )
         if body.override_vat_check:
+            prev_vat_status = str(
+                existing.get("vatVerificationStatus")
+                or existing.get("vat_verification_status")
+                or ""
+            )
             log_security_event(
                 "vat_approval_override",
                 admin_id=admin.get("id"),
                 user_id=user_id,
-                status=existing.get("vatVerificationStatus")
-                or existing.get("vat_verification_status")
-                or "",
+                status=prev_vat_status,
             )
+            override_row = vv.audit_admin_vat_override(
+                admin_id=str(admin.get("id") or ""),
+                user_id=user_id,
+                vat_normalized=str(
+                    existing.get("vatNormalized")
+                    or existing.get("vat_normalized")
+                    or existing.get("vatNumber")
+                    or ""
+                ),
+                previous_status=prev_vat_status,
+            )
+            try:
+                await data_store.insert_vat_verification_event(override_row, mongo_db=db)
+            except Exception:
+                pass
         tier = normalize_dealer_tier(body.dealer_tier)
         row = await data_store.approve_wholesale(user_id, admin["id"], db, dealer_tier=tier)
         if not row:
