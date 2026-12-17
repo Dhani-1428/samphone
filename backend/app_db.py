@@ -328,11 +328,65 @@ class AppDB:
                     "ALTER TABLE users ADD COLUMN business_type VARCHAR(64) NOT NULL DEFAULT ''",
                     "ALTER TABLE users ADD COLUMN language VARCHAR(8) NOT NULL DEFAULT 'en'",
                     "ALTER TABLE users ADD COLUMN notification_prefs JSON NULL",
+                    # Stage 2 email ownership: NULL = legacy grandfather; 0 = unverified; 1 = verified.
+                    "ALTER TABLE users ADD COLUMN email_verified TINYINT(1) NULL",
+                    "ALTER TABLE users ADD COLUMN email_verified_at DATETIME NULL",
+                    # Stage 2B: permanent Clerk ↔ Samphone binding (additive; ignore if present).
+                    "ALTER TABLE users ADD COLUMN clerk_id VARCHAR(64) NULL",
+                    "ALTER TABLE users ADD UNIQUE INDEX uq_users_clerk_id (clerk_id)",
                     "ALTER TABLE users MODIFY wholesale_status ENUM('pending','approved','rejected','suspended') NULL",
                     "ALTER TABLE users MODIFY dealer_tier ENUM('bronze','standard','silver','gold','platinum') NOT NULL DEFAULT 'bronze'",
                     "ALTER TABLE orders ADD COLUMN language VARCHAR(8) NOT NULL DEFAULT 'en'",
                     "ALTER TABLE orders ADD COLUMN stripe_payment_intent_id VARCHAR(128) NULL",
                     "ALTER TABLE orders ADD INDEX idx_orders_stripe_pi (stripe_payment_intent_id)",
+                    # Phase 2 payment integrity (additive; ignore duplicate column).
+                    """CREATE TABLE IF NOT EXISTS processed_webhook_events (
+                      id BIGINT NOT NULL AUTO_INCREMENT PRIMARY KEY,
+                      provider VARCHAR(32) NOT NULL,
+                      event_key VARCHAR(191) NOT NULL,
+                      event_type VARCHAR(64) NOT NULL DEFAULT '',
+                      status VARCHAR(16) NOT NULL,
+                      order_ref VARCHAR(64) NULL,
+                      detail VARCHAR(255) NOT NULL DEFAULT '',
+                      created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                      updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+                      UNIQUE KEY uq_webhook_event (provider, event_key)
+                    )""",
+                    "ALTER TABLE processed_webhook_events ADD COLUMN canonical_object_id VARCHAR(128) NULL",
+                    "ALTER TABLE processed_webhook_events ADD COLUMN stripe_created INT NULL",
+                    "ALTER TABLE processed_webhook_events ADD COLUMN result_json JSON NULL",
+                    "ALTER TABLE processed_webhook_events ADD COLUMN attempt_count INT NOT NULL DEFAULT 1",
+                    "ALTER TABLE processed_webhook_events ADD COLUMN last_error VARCHAR(255) NOT NULL DEFAULT ''",
+                    "ALTER TABLE orders ADD COLUMN amount_total_cents INT NULL",
+                    "ALTER TABLE orders ADD COLUMN amount_refunded_cents INT NOT NULL DEFAULT 0",
+                    "ALTER TABLE orders ADD COLUMN payment_state VARCHAR(32) NULL",
+                    "ALTER TABLE orders ADD COLUMN payment_state_updated_at DATETIME NULL",
+                    "ALTER TABLE orders ADD COLUMN last_stripe_event_created INT NULL",
+                    # QR shop-counter payments (additive; never product orders / stock).
+                    """CREATE TABLE IF NOT EXISTS qr_shop_payments (
+                      id CHAR(36) NOT NULL PRIMARY KEY,
+                      stripe_payment_intent_id VARCHAR(128) NOT NULL,
+                      amount_cents INT NOT NULL,
+                      currency CHAR(3) NOT NULL DEFAULT 'eur',
+                      status VARCHAR(32) NOT NULL DEFAULT 'requires_payment_method',
+                      customer_name VARCHAR(120) NOT NULL DEFAULT '',
+                      customer_email VARCHAR(255) NOT NULL DEFAULT '',
+                      payment_reference VARCHAR(120) NOT NULL DEFAULT '',
+                      status_token VARCHAR(64) NOT NULL,
+                      purpose VARCHAR(64) NOT NULL DEFAULT 'qr_shop_payment',
+                      created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                      updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+                      UNIQUE KEY uq_qr_stripe_pi (stripe_payment_intent_id),
+                      KEY idx_qr_status_created (status, created_at),
+                      KEY idx_qr_created (created_at)
+                    )""",
+                    # Admin-curated New Arrivals (additive; matches production EU flags).
+                    """CREATE TABLE IF NOT EXISTS product_flags (
+                      product_id VARCHAR(64) PRIMARY KEY,
+                      new_arrival TINYINT(1) NOT NULL DEFAULT 0,
+                      updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+                      INDEX idx_product_flags_new_arrival (new_arrival, updated_at)
+                    )""",
                 ):
                     try:
                         cur.execute(statement)
@@ -409,10 +463,23 @@ class AppDB:
             "dealerTier": row.get("dealer_tier") or "bronze",
             "created_at": _dt_iso(row.get("created_at")),
             "notificationPrefs": _parse_json(row.get("notification_prefs")) or {},
+            "emailVerified": (
+                None
+                if row.get("email_verified") is None
+                else bool(row.get("email_verified"))
+            ),
+            "emailVerifiedAt": _dt_iso(row.get("email_verified_at")),
+            "clerkId": row.get("clerk_id") or None,
+            "clerk_id": row.get("clerk_id") or None,
         }
         return user
 
     def _user_to_columns(self, user: dict) -> dict[str, Any]:
+        ev = user.get("emailVerified", user.get("email_verified", None))
+        if ev is None:
+            email_verified_col = None
+        else:
+            email_verified_col = 1 if ev else 0
         return {
             "id": user["id"],
             "email": user["email"].lower(),
@@ -435,6 +502,9 @@ class AppDB:
             "approved_at": _dt_mysql(user.get("approvedAt")),
             "approved_by": user.get("approvedBy"),
             "dealer_tier": user.get("dealerTier") or "bronze",
+            "email_verified": email_verified_col,
+            "email_verified_at": _dt_mysql(user.get("emailVerifiedAt") or user.get("email_verified_at")),
+            "clerk_id": (user.get("clerkId") or user.get("clerk_id") or None) or None,
         }
 
     def find_user(self, email: str) -> Optional[dict]:
@@ -457,22 +527,45 @@ class AppDB:
         self.ensure_schema()
         for key, val in default_wholesale_user_fields().items():
             user.setdefault(key, val)
+        if "emailVerified" not in user and "email_verified" not in user:
+            # New app registrations default to unverified (Stage 2). Legacy importers may set NULL.
+            if str(user.get("role") or "").lower() == "admin":
+                user["emailVerified"] = True
+            else:
+                user["emailVerified"] = False
         cols = self._user_to_columns(user)
         sql = """
             INSERT INTO users (
               id, email, name, hashed_password, role, phone, address, city, postal_code,
               is_wholesale, wholesale_status, account_type, business_name, vat_number, company_address,
-              business_type, language, rejection_reason, approved_at, approved_by, dealer_tier
+              business_type, language, rejection_reason, approved_at, approved_by, dealer_tier,
+              email_verified, email_verified_at, clerk_id
             ) VALUES (
               %(id)s, %(email)s, %(name)s, %(hashed_password)s, %(role)s, %(phone)s, %(address)s,
               %(city)s, %(postal_code)s, %(is_wholesale)s, %(wholesale_status)s, %(account_type)s, %(business_name)s,
               %(vat_number)s, %(company_address)s, %(business_type)s, %(language)s, %(rejection_reason)s, %(approved_at)s,
-              %(approved_by)s, %(dealer_tier)s
+              %(approved_by)s, %(dealer_tier)s, %(email_verified)s, %(email_verified_at)s, %(clerk_id)s
             )
         """
         with self._conn() as conn:
             with conn.cursor() as cur:
-                cur.execute(sql, cols)
+                try:
+                    cur.execute(sql, cols)
+                except Exception:
+                    # Older schemas without Stage 2/2B columns — fall back.
+                    sql_legacy = """
+                        INSERT INTO users (
+                          id, email, name, hashed_password, role, phone, address, city, postal_code,
+                          is_wholesale, wholesale_status, account_type, business_name, vat_number, company_address,
+                          business_type, language, rejection_reason, approved_at, approved_by, dealer_tier
+                        ) VALUES (
+                          %(id)s, %(email)s, %(name)s, %(hashed_password)s, %(role)s, %(phone)s, %(address)s,
+                          %(city)s, %(postal_code)s, %(is_wholesale)s, %(wholesale_status)s, %(account_type)s, %(business_name)s,
+                          %(vat_number)s, %(company_address)s, %(business_type)s, %(language)s, %(rejection_reason)s, %(approved_at)s,
+                          %(approved_by)s, %(dealer_tier)s
+                        )
+                    """
+                    cur.execute(sql_legacy, cols)
         if user.get("businessName") or user.get("vatNumber") or user.get("accountType") == "b2b":
             who = (user.get("businessName") or user.get("name") or user.get("email") or "Someone").strip()
             self.add_admin_notification(
@@ -513,6 +606,10 @@ class AppDB:
             "hashed_password": "hashed_password",
             "notificationPrefs": "notification_prefs",
             "email": "email",
+            "emailVerified": "email_verified",
+            "emailVerifiedAt": "email_verified_at",
+            "clerkId": "clerk_id",
+            "clerk_id": "clerk_id",
         }
         sets: list[str] = []
         params: list[Any] = []
@@ -522,7 +619,12 @@ class AppDB:
             value = updates[key]
             if key == "isWholesale":
                 value = 1 if value else 0
-            if key == "approvedAt":
+            if key == "emailVerified":
+                if value is None:
+                    value = None
+                else:
+                    value = 1 if value else 0
+            if key in {"approvedAt", "emailVerifiedAt"}:
                 value = _dt_mysql(value)
             if key == "notificationPrefs":
                 value = json.dumps(value or {})
@@ -666,6 +768,14 @@ class AppDB:
             "carrier": row.get("carrier"),
             "stripe_payment_intent_id": row.get("stripe_payment_intent_id") or None,
             "stripe_checkout_session_id": row.get("stripe_checkout_session_id") or None,
+            "amount_total_cents": int(row["amount_total_cents"])
+            if row.get("amount_total_cents") is not None
+            else None,
+            "amount_refunded_cents": int(row.get("amount_refunded_cents") or 0),
+            "payment_state": row.get("payment_state") or None,
+            "last_stripe_event_created": int(row["last_stripe_event_created"])
+            if row.get("last_stripe_event_created") is not None
+            else None,
             "created_at": _dt_iso(row.get("created_at")),
         }
 
@@ -816,11 +926,12 @@ class AppDB:
     def mark_stripe_payment_claim(
         self, payment_id: str, status: str, order_id: Optional[str] = None
     ) -> None:
+        from payment_state import CLAIM_STATUSES
+
         raw = (payment_id or "").strip()
         if not raw:
             raise ValueError("payment_id is required")
-        allowed = {"order_created", "inventory_failed", "order_insert_failed"}
-        if status not in allowed:
+        if status not in CLAIM_STATUSES:
             raise ValueError("invalid Stripe payment claim status")
         self.ensure_schema()
         with self._conn() as conn:
@@ -836,7 +947,61 @@ class AppDB:
                 if cur.rowcount != 1:
                     raise RuntimeError("Stripe payment claim was not found")
 
-    def claim_webhook_event(self, *, provider: str, event_key: str, event_type: str, order_ref: str = "") -> str:
+    def apply_payment_state(
+        self,
+        order_id: str,
+        *,
+        payment_state: str,
+        amount_refunded_cents: Optional[int] = None,
+        last_stripe_event_created: Optional[int] = None,
+        legacy_status: Optional[str] = None,
+    ) -> Optional[dict]:
+        """Phase 2: update payment_state + refunded cents; optionally sync legacy status."""
+        oid = (order_id or "").strip()
+        state = (payment_state or "").strip().lower()
+        if not oid or not state:
+            raise ValueError("order_id and payment_state are required")
+        self.ensure_schema()
+        with self._conn() as conn:
+            with conn.cursor() as cur:
+                sets = ["payment_state=%s", "payment_state_updated_at=UTC_TIMESTAMP()"]
+                args: list = [state]
+                if amount_refunded_cents is not None:
+                    sets.append("amount_refunded_cents=%s")
+                    args.append(int(amount_refunded_cents))
+                if last_stripe_event_created is not None:
+                    sets.append("last_stripe_event_created=%s")
+                    args.append(int(last_stripe_event_created))
+                if legacy_status:
+                    sets.append("status=%s")
+                    args.append(str(legacy_status).strip().lower())
+                args.append(oid)
+                try:
+                    cur.execute(
+                        f"UPDATE orders SET {', '.join(sets)} WHERE id=%s",
+                        tuple(args),
+                    )
+                except Exception as exc:
+                    msg = str(exc).lower()
+                    if "unknown column" in msg and legacy_status:
+                        cur.execute(
+                            "UPDATE orders SET status=%s WHERE id=%s",
+                            (str(legacy_status).strip().lower(), oid),
+                        )
+                    else:
+                        raise
+        return self.get_order_by_id(oid) if hasattr(self, "get_order_by_id") else None
+
+    def claim_webhook_event(
+        self,
+        *,
+        provider: str,
+        event_key: str,
+        event_type: str,
+        order_ref: str = "",
+        canonical_object_id: str = "",
+        stripe_created: Optional[int] = None,
+    ) -> str:
         from payment_integrity import claim_webhook_event_row
 
         self.ensure_schema()
@@ -847,9 +1012,21 @@ class AppDB:
                 event_key=event_key,
                 event_type=event_type,
                 order_ref=order_ref,
+                canonical_object_id=canonical_object_id,
+                stripe_created=stripe_created,
             )
 
-    def mark_webhook_event(self, *, provider: str, event_key: str, status: str, order_ref: str = "") -> None:
+    def mark_webhook_event(
+        self,
+        *,
+        provider: str,
+        event_key: str,
+        status: str,
+        order_ref: str = "",
+        detail: str = "",
+        result_json: Optional[dict] = None,
+        last_error: str = "",
+    ) -> None:
         from payment_integrity import mark_webhook_event_row
 
         with self._conn() as conn:
@@ -859,7 +1036,160 @@ class AppDB:
                 event_key=event_key,
                 status=status,
                 order_ref=order_ref,
+                detail=detail,
+                result_json=result_json,
+                last_error=last_error,
             )
+
+    @staticmethod
+    def _row_to_qr_payment(row: Optional[dict]) -> Optional[dict]:
+        if not row:
+            return None
+        out = dict(row)
+        for key in ("created_at", "updated_at"):
+            val = out.get(key)
+            if hasattr(val, "isoformat"):
+                out[key] = val.isoformat()
+        return out
+
+    def insert_qr_shop_payment(self, data: dict) -> dict:
+        """Persist a QR shop PaymentIntent row. Not an order; never touches stock."""
+        self.ensure_schema()
+        pid = str(data.get("id") or "").strip()
+        pi = str(data.get("stripe_payment_intent_id") or "").strip()
+        token = str(data.get("status_token") or "").strip()
+        if not pid or not pi.startswith("pi_") or not token:
+            raise ValueError("id, stripe_payment_intent_id, and status_token are required")
+        amount_cents = int(data.get("amount_cents") or 0)
+        if amount_cents <= 0:
+            raise ValueError("amount_cents must be positive")
+        with self._conn() as conn:
+            with conn.cursor() as cur:
+                cur.execute(
+                    """
+                    INSERT INTO qr_shop_payments (
+                      id, stripe_payment_intent_id, amount_cents, currency, status,
+                      customer_name, customer_email, payment_reference, status_token, purpose
+                    ) VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)
+                    """,
+                    (
+                        pid,
+                        pi,
+                        amount_cents,
+                        str(data.get("currency") or "eur")[:3].lower(),
+                        str(data.get("status") or "requires_payment_method")[:32],
+                        str(data.get("customer_name") or "")[:120],
+                        str(data.get("customer_email") or "")[:255],
+                        str(data.get("payment_reference") or "")[:120],
+                        token[:64],
+                        str(data.get("purpose") or "qr_shop_payment")[:64],
+                    ),
+                )
+        row = self.get_qr_shop_payment(pid)
+        if not row:
+            raise RuntimeError("QR payment insert failed")
+        return row
+
+    def get_qr_shop_payment(self, payment_id: str) -> Optional[dict]:
+        pid = (payment_id or "").strip()
+        if not pid:
+            return None
+        self.ensure_schema()
+        try:
+            with self._conn() as conn:
+                with conn.cursor() as cur:
+                    cur.execute("SELECT * FROM qr_shop_payments WHERE id = %s LIMIT 1", (pid,))
+                    return self._row_to_qr_payment(cur.fetchone())
+        except Exception as exc:
+            from payment_integrity import _is_missing_schema
+
+            if _is_missing_schema(exc):
+                return None
+            raise
+
+    def find_qr_shop_payment_by_pi(self, payment_intent_id: str) -> Optional[dict]:
+        pi = (payment_intent_id or "").strip()
+        if not pi.startswith("pi_"):
+            return None
+        self.ensure_schema()
+        try:
+            with self._conn() as conn:
+                with conn.cursor() as cur:
+                    cur.execute(
+                        "SELECT * FROM qr_shop_payments WHERE stripe_payment_intent_id = %s LIMIT 1",
+                        (pi,),
+                    )
+                    return self._row_to_qr_payment(cur.fetchone())
+        except Exception as exc:
+            from payment_integrity import _is_missing_schema
+
+            if _is_missing_schema(exc):
+                return None
+            raise
+
+    def get_qr_shop_payment_for_status(
+        self, payment_id: str, status_token: str
+    ) -> Optional[dict]:
+        """Return the row only when the opaque status token matches (constant-time)."""
+        import hmac
+
+        row = self.get_qr_shop_payment(payment_id)
+        if not row:
+            return None
+        expected = str(row.get("status_token") or "")
+        provided = str(status_token or "")
+        if not expected or not hmac.compare_digest(expected, provided):
+            return None
+        return row
+
+    def update_qr_shop_payment_status(
+        self, payment_id: str, status: str
+    ) -> Optional[dict]:
+        pid = (payment_id or "").strip()
+        st = (status or "").strip().lower()[:32]
+        if not pid or not st:
+            raise ValueError("payment_id and status are required")
+        self.ensure_schema()
+        with self._conn() as conn:
+            with conn.cursor() as cur:
+                cur.execute(
+                    """
+                    UPDATE qr_shop_payments
+                    SET status = %s, updated_at = CURRENT_TIMESTAMP
+                    WHERE id = %s
+                    """,
+                    (st, pid),
+                )
+                if cur.rowcount == 0:
+                    return None
+        return self.get_qr_shop_payment(pid)
+
+    def list_qr_shop_payments(self, *, limit: int = 100, offset: int = 0) -> list[dict]:
+        self.ensure_schema()
+        lim = max(1, min(int(limit or 100), 500))
+        off = max(0, int(offset or 0))
+        try:
+            with self._conn() as conn:
+                with conn.cursor() as cur:
+                    cur.execute(
+                        """
+                        SELECT id, stripe_payment_intent_id, amount_cents, currency, status,
+                               customer_name, customer_email, payment_reference, purpose,
+                               created_at, updated_at
+                        FROM qr_shop_payments
+                        ORDER BY created_at DESC
+                        LIMIT %s OFFSET %s
+                        """,
+                        (lim, off),
+                    )
+                    rows = cur.fetchall() or []
+            return [self._row_to_qr_payment(r) for r in rows if r]
+        except Exception as exc:
+            from payment_integrity import _is_missing_schema
+
+            if _is_missing_schema(exc):
+                return []
+            raise
 
     def update_order_status_by_id(self, order_id: str, status: str) -> Optional[dict]:
         self.ensure_schema()
@@ -1610,6 +1940,88 @@ class AppDB:
                     f"UPDATE orders SET {', '.join(fields)} WHERE id = %s",
                     tuple(values),
                 )
+
+    def list_new_arrival_product_ids(self, *, limit: int = 500) -> list[str]:
+        """Product ids (cloud uuid / catalog id) marked New by admin."""
+        self.ensure_schema()
+        lim = max(1, min(int(limit or 500), 2000))
+        with self._conn() as conn:
+            with conn.cursor() as cur:
+                cur.execute(
+                    """
+                    SELECT product_id FROM product_flags
+                    WHERE new_arrival = 1
+                    ORDER BY updated_at DESC
+                    LIMIT %s
+                    """,
+                    (lim,),
+                )
+                rows = cur.fetchall() or []
+        out: list[str] = []
+        for row in rows:
+            pid = str((row or {}).get("product_id") or "").strip()
+            if pid:
+                out.append(pid)
+        return out
+
+    def new_arrival_flags_for_ids(self, product_ids: list[str]) -> dict[str, bool]:
+        """Map product_id → new_arrival for a batch of ids."""
+        ids = [str(x).strip() for x in product_ids if str(x or "").strip()]
+        if not ids:
+            return {}
+        self.ensure_schema()
+        flags: dict[str, bool] = {pid: False for pid in ids}
+        chunk = 400
+        with self._conn() as conn:
+            with conn.cursor() as cur:
+                for i in range(0, len(ids), chunk):
+                    part = ids[i : i + chunk]
+                    placeholders = ",".join(["%s"] * len(part))
+                    cur.execute(
+                        f"""
+                        SELECT product_id, new_arrival FROM product_flags
+                        WHERE product_id IN ({placeholders})
+                        """,
+                        tuple(part),
+                    )
+                    for row in cur.fetchall() or []:
+                        pid = str((row or {}).get("product_id") or "").strip()
+                        if pid:
+                            flags[pid] = bool((row or {}).get("new_arrival"))
+        return flags
+
+    def set_product_new_arrival(self, product_id: str, new_arrival: bool) -> bool:
+        """Toggle admin New Arrival flag. Returns the stored value."""
+        pid = str(product_id or "").strip()
+        if not pid:
+            raise ValueError("product_id required")
+        self.ensure_schema()
+        flag = 1 if new_arrival else 0
+        with self._conn() as conn:
+            with conn.cursor() as cur:
+                if flag:
+                    cur.execute(
+                        """
+                        INSERT INTO product_flags (product_id, new_arrival)
+                        VALUES (%s, 1)
+                        ON DUPLICATE KEY UPDATE
+                          new_arrival = 1,
+                          updated_at = CURRENT_TIMESTAMP
+                        """,
+                        (pid,),
+                    )
+                else:
+                    cur.execute(
+                        """
+                        INSERT INTO product_flags (product_id, new_arrival)
+                        VALUES (%s, 0)
+                        ON DUPLICATE KEY UPDATE
+                          new_arrival = 0,
+                          updated_at = CURRENT_TIMESTAMP
+                        """,
+                        (pid,),
+                    )
+        return bool(flag)
 
 
 _app_db: AppDB | None = None

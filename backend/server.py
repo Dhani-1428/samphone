@@ -68,7 +68,6 @@ from security_hardening import (
     clear_admin_lockout,
     clear_login_lockout,
     client_ip,
-    guest_allowlist_match,
     normalize_login_identity,
     cors_origins,
     login_lockout,
@@ -769,19 +768,11 @@ def _clerk_delete_users_by_email(email: str) -> int:
     return deleted
 
 
-def _clerk_email_from_user(clerk_user: dict) -> str:
-    emails = clerk_user.get("email_addresses") or []
-    primary_id = clerk_user.get("primary_email_address_id")
-    email = ""
-    for row in emails:
-        if not isinstance(row, dict):
-            continue
-        addr = (row.get("email_address") or "").strip().lower()
-        if row.get("id") == primary_id or not email:
-            email = addr
-            if row.get("id") == primary_id:
-                break
-    return email
+def _clerk_email_from_user(clerk_user: dict) -> tuple[str, bool]:
+    """Return (primary_email, email_ownership_verified) from Clerk user payload."""
+    import email_verification as ev
+
+    return ev.parse_clerk_email_ownership(clerk_user)
 
 
 def _clerk_phone_from_user(clerk_user: dict) -> str:
@@ -800,7 +791,7 @@ def _clerk_phone_from_user(clerk_user: dict) -> str:
 
 
 def _clerk_admin_row(clerk_user: dict) -> Optional[dict]:
-    email = _clerk_email_from_user(clerk_user)
+    email, _verified = _clerk_email_from_user(clerk_user)
     phone = _clerk_phone_from_user(clerk_user)
     if not email:
         digits = "".join(ch for ch in phone if ch.isdigit())
@@ -832,8 +823,7 @@ def _clerk_admin_row(clerk_user: dict) -> Optional[dict]:
         business_name = ""
         vat_number = ""
         meta_status = ""
-        if guest.get("email"):
-            email = str(guest["email"]).strip().lower()
+        # Stage 2B: never remap admin-list identity onto a different inbox.
         if guest.get("name") and not (first or last):
             name = str(guest["name"])
     elif account not in {"b2b", "b2c"}:
@@ -1093,26 +1083,24 @@ def _verify_clerk_session_token(token: str) -> dict:
     except Exception as exc:
         raise safe_http_error(401, "Invalid session", exc, log_msg="Clerk user lookup") from exc
 
-    emails = clerk_user.get("email_addresses") or []
-    primary_id = clerk_user.get("primary_email_address_id")
-    email = ""
-    for row in emails:
-        if row.get("id") == primary_id or not email:
-            email = (row.get("email_address") or "").strip().lower()
-            if row.get("id") == primary_id:
-                break
+    email, email_verified = _clerk_email_from_user(clerk_user)
     phones = clerk_user.get("phone_numbers") or []
     primary_phone_id = clerk_user.get("primary_phone_number_id")
     phone = ""
     for row in phones:
+        if not isinstance(row, dict):
+            continue
         if row.get("id") == primary_phone_id or not phone:
             phone = (row.get("phone_number") or "").strip()
             if row.get("id") == primary_phone_id:
                 break
+    synthetic_phone_email = False
     if not email or "@" not in email:
         digits = "".join(ch for ch in phone if ch.isdigit())
         if digits:
             email = f"{digits}@phone.users.samphone.cloud"
+            synthetic_phone_email = True
+            email_verified = False
         else:
             raise HTTPException(status_code=400, detail="Clerk user has no email")
 
@@ -1124,6 +1112,8 @@ def _verify_clerk_session_token(token: str) -> dict:
         unsafe = {}
     return {
         "email": email,
+        "email_verified": bool(email_verified) and not synthetic_phone_email,
+        "synthetic_phone_email": synthetic_phone_email,
         "name": full_name,
         "clerk_id": user_id,
         "sid": (claims.get("sid") or "").strip(),
@@ -1501,6 +1491,9 @@ def _build_user_from_register(body: UserCreate) -> dict:
         "country": (body.country or "").strip(),
         "language": normalize_language(body.language),
         "source": "samphone.eu",
+        # Stage 2: new registrations must prove inbox ownership before JWT.
+        "emailVerified": False,
+        "emailVerifiedAt": None,
     }
     if has_business:
         user["accountType"] = "b2b"
@@ -1510,7 +1503,37 @@ def _build_user_from_register(body: UserCreate) -> dict:
         user["accountType"] = "b2c"
         user["wholesaleStatus"] = None
         user["isWholesale"] = False
-    return _elevate_clerk_admin(user)
+    elevated = _elevate_clerk_admin(user)
+    if elevated.get("role") == "admin":
+        elevated["emailVerified"] = True
+        elevated["emailVerifiedAt"] = datetime.now(timezone.utc).isoformat()
+    return elevated
+
+
+def _issue_app_token_or_verification(
+    user: dict, background_tasks: Optional[BackgroundTasks] = None
+) -> dict:
+    """Issue JWT only when email ownership is established; otherwise start OTP challenge."""
+    import email_verification as ev
+
+    if ev.is_email_verified(user):
+        return {"access_token": create_token(user["email"]), "user": user_public(user)}
+    if background_tasks is not None:
+        try:
+            ev.issue_challenge(user["email"], background_tasks, force=True)
+        except HTTPException as exc:
+            if exc.status_code != 429:
+                raise
+    return ev.verification_pending_payload(user["email"], user_public(user))
+
+
+async def _mark_email_verified(email: str) -> Optional[dict]:
+    now = datetime.now(timezone.utc).isoformat()
+    return await data_store.update_user(
+        email,
+        {"emailVerified": True, "emailVerifiedAt": now},
+        db,
+    )
 
 
 def _queue_signup_emails(background_tasks: BackgroundTasks, user: dict, *, pending_notice: bool) -> None:
@@ -1671,9 +1694,19 @@ async def register(body: UserCreate, request: Request, background_tasks: Backgro
     pending_notice = user.get("role") != "admin" and (
         user.get("accountType") == "b2b" or user.get("wholesaleStatus") == "pending"
     )
-    _queue_signup_emails(background_tasks, user, pending_notice=pending_notice)
-    token = create_token(user["email"])
-    return {"access_token": token, "user": user_public(user)}
+    # Welcome / wholesale-pending mail after ownership is proven (verify-email).
+    # Stage 2: never issue JWT until email ownership OTP succeeds (admins exempt).
+    if user.get("role") == "admin":
+        _queue_signup_emails(background_tasks, user, pending_notice=pending_notice)
+        return {"access_token": create_token(user["email"]), "user": user_public(user)}
+    import email_verification as ev
+
+    try:
+        ev.issue_challenge(user["email"], background_tasks, force=True)
+    except HTTPException as exc:
+        if exc.status_code != 429:
+            raise
+    return ev.verification_pending_payload(user["email"], user_public(user))
 
 
 @api_router.post("/auth/login")
@@ -1721,9 +1754,8 @@ async def login(body: UserLogin, request: Request, background_tasks: BackgroundT
         user = {**user, "role": "admin", "email": email}
         raise_if_pending_blocks_login(user)
         background_tasks.add_task(_send_login_email_task, dict(user))
-        token = create_token(email)
         public = _cache_admin_user(user_public(user))
-        return {"access_token": token, "user": public}
+        return {"access_token": create_token(email), "user": public}
 
     user = await data_store.find_user(email, db)
     authenticated = bool(user and verify_password(password, user["hashed_password"]))
@@ -1885,8 +1917,63 @@ async def login(body: UserLogin, request: Request, background_tasks: BackgroundT
 
     if mfa_mod.login_mfa_required(user):
         return mfa_mod.issue_challenge(user["email"], background_tasks)
-    token = create_token(user["email"])
-    return {"access_token": token, "user": user_public(user)}
+    return _issue_app_token_or_verification(user, background_tasks)
+
+
+class EmailVerifyBody(BaseModel):
+    email: str
+    code: str
+
+
+class EmailResendBody(BaseModel):
+    email: str
+
+
+@api_router.post("/auth/verify-email")
+async def verify_email(body: EmailVerifyBody, request: Request, background_tasks: BackgroundTasks):
+    """Consume one-time email OTP and issue application JWT. Never grants wholesale."""
+    import email_verification as ev
+
+    email = normalize_login_identity(body.email)
+    auth_attempt_limit(request, email, bucket="auth_verify_email", per_account=10, per_ip=40)
+    verified_email = ev.verify_code(email, body.code)
+    user = await data_store.find_user(verified_email, db)
+    if not user:
+        # Enumeration-safe: treat as invalid code outcome.
+        raise HTTPException(status_code=400, detail="Invalid verification code")
+    user = await _mark_email_verified(verified_email) or {
+        **user,
+        "emailVerified": True,
+        "emailVerifiedAt": datetime.now(timezone.utc).isoformat(),
+    }
+    pending_notice = user.get("role") != "admin" and (
+        user.get("accountType") == "b2b" or user.get("wholesaleStatus") == "pending"
+    )
+    if user.get("role") != "admin":
+        _queue_signup_emails(background_tasks, user, pending_notice=pending_notice)
+    # Wholesale remains gated by wholesaleStatus — email verify does not change it.
+    return {"access_token": create_token(verified_email), "user": user_public(user)}
+
+
+@api_router.post("/auth/resend-verification")
+async def resend_email_verification(
+    body: EmailResendBody, request: Request, background_tasks: BackgroundTasks
+):
+    """Enumeration-safe resend: always ok=true; only sends for known unverified accounts."""
+    import email_verification as ev
+
+    email = normalize_login_identity(body.email)
+    auth_attempt_limit(request, email, bucket="auth_resend_verify", per_account=5, per_ip=20)
+    user = await data_store.find_user(email, db)
+    if user and not ev.is_email_verified(user):
+        try:
+            ev.issue_challenge(email, background_tasks, force=False)
+        except HTTPException as exc:
+            if exc.status_code == 429:
+                raise
+            # Swallow other errors for enumeration safety.
+            logger.debug("resend verification deferred: %s", exc)
+    return {"ok": True}
 
 
 @api_router.post("/auth/admin-login")
@@ -1931,213 +2018,236 @@ async def clerk_sync(body: ClerkSyncBody, request: Request, background_tasks: Ba
     Verify Clerk session JWT and issue an app JWT so product APIs apply business pricing.
     Creates / upgrades the app user as B2B when Clerk metadata (or body) says business.
     Allowlisted ADMIN_EMAIL becomes a full admin session (Google / Clerk password OK).
+
+    Stage 2B: guest allowlist never remaps Clerk email onto another Samphone inbox.
     """
     global ADMIN_EMAIL, ADMIN_PASSWORD, ADMIN_EMAILS
     rate_limit(request, "auth_clerk_sync", limit=120, window_sec=60)
     clerk = _verify_clerk_session_token(body.clerk_token.strip())
-    email = clerk["email"]
-    ADMIN_EMAIL, ADMIN_PASSWORD, ADMIN_EMAILS = _reload_admin_credentials()
+    import email_verification as ev
+    import clerk_account_linking as cal
 
-    # Allowlisted admin inbox — Clerk already verified the email (incl. Google OAuth).
-    if is_admin_email(email):
-        from session_security import (
-            AUTH_DB_UNAVAILABLE_DETAIL,
-            raise_if_pending_blocks_login,
-        )
-
-        pwd_hash = hash_password(ADMIN_PASSWORD or secrets.token_urlsafe(24))
-        try:
-            user = await data_store.seed_admin_user(email, pwd_hash, db)
-        except Exception as exc:
-            logger.warning("Admin seed via clerk-sync deferred for %s: %s", email, exc)
-            raise HTTPException(status_code=503, detail=AUTH_DB_UNAVAILABLE_DETAIL) from exc
-        if not user:
-            raise HTTPException(status_code=503, detail=AUTH_DB_UNAVAILABLE_DETAIL)
-        user = {
-            **user,
-            "role": "admin",
-            "email": email,
-            "accountType": "b2b",
-            "isWholesale": True,
-            "wholesaleStatus": "approved",
-            "name": (clerk.get("name") or user.get("name") or "Admin"),
-        }
-        try:
-            user = await data_store.update_user(
-                email,
-                {
-                    "role": "admin",
-                    "accountType": "b2b",
-                    "isWholesale": True,
-                    "wholesaleStatus": "approved",
-                    "name": user.get("name"),
-                },
-                db,
-            ) or user
-        except Exception:
-            pass
-        raise_if_pending_blocks_login(user)
-        token = create_token(email)
-        public = _cache_admin_user(user_public(user))
-        return {"access_token": token, "user": public}
-
-    meta = clerk.get("unsafe_metadata") or {}
-    if not isinstance(meta, dict):
-        meta = {}
-    verified_phone = str(clerk.get("phone") or "").strip()
-    phone = (body.phone or verified_phone or meta.get("phone") or "").strip()
-    from wholesale import is_business_account, preserve_business_account_type
-
-    guest = guest_allowlist_match(
-        verified_email=email,
-        verified_phone=verified_phone,
+    decision = cal.resolve_link_identity(
+        clerk,
+        body_email=body.email or "",
         body_phone=str(body.phone or ""),
     )
-    existing = await data_store.find_user(email, db)
-    if guest:
-        if guest.get("email"):
-            email = str(guest["email"]).strip().lower()
-            existing = await data_store.find_user(email, db) or existing
-        if guest.get("phone"):
-            phone = str(guest["phone"])
-        account_type = "b2c"
-        business_name = ""
-        vat_number = ""
-        business_type = ""
-        has_business = False
-        display_name = (
-            (body.name or "").strip()
-            or str(guest.get("name") or "").strip()
-            or clerk.get("name")
-            or email.split("@")[0]
-        )
-    else:
-        raw_type = (
-            body.account_type
-            or meta.get("accountType")
-            or meta.get("account_type")
-            or ""
-        )
-        account_type = str(raw_type).strip().lower()
-        if account_type not in {"b2b", "b2c"}:
-            account_type = ""
-        business_name = (body.business_name or meta.get("businessName") or "").strip()
-        vat_number = (body.vat_number or meta.get("vatNumber") or "").strip()
-        business_type = (body.business_type or meta.get("businessType") or "").strip()
-        display_name = (
-            (body.name or "").strip()
-            or str(meta.get("displayName") or "").strip()
-            or clerk.get("name")
-            or email.split("@")[0]
-        )
-        # Existing B2B / pending dealers must never be rewritten as personal B2C.
-        if existing and is_business_account(existing):
-            account_type = "b2b"
-        elif account_type != "b2c" and (
-            account_type == "b2b" or business_name or vat_number
-        ):
-            account_type = "b2b"
-        elif not account_type:
+    email = decision.account_email
+    ADMIN_EMAIL, ADMIN_PASSWORD, ADMIN_EMAILS = _reload_admin_credentials()
+
+    cal.acquire_link_lock(decision.clerk_id, email)
+    try:
+        # Allowlisted admin inbox — Clerk already verified the email (incl. Google OAuth).
+        if is_admin_email(email):
+            from session_security import (
+                AUTH_DB_UNAVAILABLE_DETAIL,
+                raise_if_pending_blocks_login,
+            )
+
+            pwd_hash = hash_password(ADMIN_PASSWORD or secrets.token_urlsafe(24))
+            try:
+                user = await data_store.seed_admin_user(email, pwd_hash, db)
+            except Exception as exc:
+                logger.warning("Admin seed via clerk-sync deferred for %s: %s", email, exc)
+                raise HTTPException(status_code=503, detail=AUTH_DB_UNAVAILABLE_DETAIL) from exc
+            if not user:
+                raise HTTPException(status_code=503, detail=AUTH_DB_UNAVAILABLE_DETAIL)
+            user = {
+                **user,
+                "role": "admin",
+                "email": email,
+                "accountType": "b2b",
+                "isWholesale": True,
+                "wholesaleStatus": "approved",
+                "name": (clerk.get("name") or user.get("name") or "Admin"),
+            }
+            try:
+                user = await data_store.update_user(
+                    email,
+                    {
+                        "role": "admin",
+                        "accountType": "b2b",
+                        "isWholesale": True,
+                        "wholesaleStatus": "approved",
+                        "name": user.get("name"),
+                        **cal.clerk_id_user_update(decision),
+                    },
+                    db,
+                ) or user
+            except Exception:
+                pass
+            cal.assert_bindings_allow(decision, user)
+            cal.bind_clerk_identity(decision)
+            raise_if_pending_blocks_login(user)
+            token = create_token(email)
+            public = _cache_admin_user(user_public(user))
+            return {"access_token": token, "user": public}
+
+        meta = clerk.get("unsafe_metadata") or {}
+        if not isinstance(meta, dict):
+            meta = {}
+        verified_phone = str(clerk.get("phone") or "").strip()
+        phone = (decision.guest_phone or body.phone or verified_phone or meta.get("phone") or "").strip()
+        from wholesale import is_business_account, preserve_business_account_type
+
+        guest = decision.guest_b2c
+        existing = await data_store.find_user(email, db)
+        cal.assert_bindings_allow(decision, existing)
+
+        if guest:
             account_type = "b2c"
-        has_business = account_type == "b2b" or bool(business_name or (vat_number and account_type != "b2c"))
-
-    send_pending = False
-    is_new_signup = False
-    if existing:
-        updates: dict = {
-            "name": display_name or existing.get("name") or email.split("@")[0],
-            "phone": phone or existing.get("phone") or "",
-        }
-        if (body.address or "").strip():
-            updates["address"] = body.address.strip()
-        if (body.city or "").strip():
-            updates["city"] = body.city.strip()
-        if (body.postal_code or "").strip():
-            updates["postal_code"] = body.postal_code.strip()
-        if (body.country or "").strip():
-            updates["country"] = body.country.strip()
-        if has_business:
-            status = (existing.get("wholesaleStatus") or "").strip().lower()
-            updates["accountType"] = "b2b"
-            updates["businessName"] = business_name or existing.get("businessName") or ""
-            updates["vatNumber"] = vat_number or existing.get("vatNumber") or ""
-            updates["businessType"] = business_type or existing.get("businessType") or ""
-            updates["companyAddress"] = (body.company_address or "").strip() or existing.get("companyAddress") or ""
-            if status not in {"approved", "suspended"}:
-                updates["isWholesale"] = False
-                updates["wholesaleStatus"] = "pending"
-                send_pending = status != "pending"
-        elif guest:
-            updates.update(
-                {
-                    "accountType": "b2c",
-                    "isWholesale": False,
-                    "wholesaleStatus": None,
-                    "businessName": "",
-                    "vatNumber": "",
-                    "businessType": "",
-                }
+            business_name = ""
+            vat_number = ""
+            business_type = ""
+            has_business = False
+            display_name = (
+                (body.name or "").strip()
+                or decision.guest_display_name
+                or clerk.get("name")
+                or email.split("@")[0]
             )
-        elif is_business_account(existing):
-            # Repair wrongly stored B2C rows that still sit in the wholesale queue.
-            updates["accountType"] = preserve_business_account_type(existing, "b2b")
-            if not (existing.get("wholesaleStatus") or "").strip():
-                updates["wholesaleStatus"] = "pending"
-                updates["isWholesale"] = False
-        elif vat_number:
-            updates["vatNumber"] = vat_number
-        elevated = _elevate_clerk_admin({**existing, **updates})
-        if elevated.get("role") == "admin":
-            updates.update(
-                {
-                    "role": "admin",
-                    "accountType": elevated.get("accountType"),
-                    "isWholesale": elevated.get("isWholesale"),
-                    "wholesaleStatus": elevated.get("wholesaleStatus"),
-                    "businessName": elevated.get("businessName"),
-                }
+        else:
+            raw_type = (
+                body.account_type
+                or meta.get("accountType")
+                or meta.get("account_type")
+                or ""
             )
-            send_pending = False
-        user = await data_store.update_user(email, updates, db) or {**existing, **updates}
-    else:
-        fake_body = UserCreate(
-            email=email,
-            password=secrets.token_urlsafe(24),
-            name=display_name,
-            account_type="b2b" if has_business else "b2c",
-            business_name=business_name,
-            vat_number=vat_number,
-            company_address=(body.company_address or "").strip(),
-            business_type=business_type,
-            phone=phone,
-            country=(body.country or "").strip(),
-        )
-        user = _build_user_from_register(fake_body)
-        reserve_account_create(client_ip(request))
-        await data_store.insert_user(user, db)
-        is_new_signup = True
-        send_pending = user.get("role") != "admin" and (
-            user.get("accountType") == "b2b" or user.get("wholesaleStatus") == "pending"
-        )
+            account_type = str(raw_type).strip().lower()
+            if account_type not in {"b2b", "b2c"}:
+                account_type = ""
+            business_name = (body.business_name or meta.get("businessName") or "").strip()
+            vat_number = (body.vat_number or meta.get("vatNumber") or "").strip()
+            business_type = (body.business_type or meta.get("businessType") or "").strip()
+            display_name = (
+                (body.name or "").strip()
+                or str(meta.get("displayName") or "").strip()
+                or clerk.get("name")
+                or email.split("@")[0]
+            )
+            # Existing B2B / pending dealers must never be rewritten as personal B2C.
+            if existing and is_business_account(existing):
+                account_type = "b2b"
+            elif account_type != "b2c" and (
+                account_type == "b2b" or business_name or vat_number
+            ):
+                account_type = "b2b"
+            elif not account_type:
+                account_type = "b2c"
+            has_business = account_type == "b2b" or bool(business_name or (vat_number and account_type != "b2c"))
 
-    if send_pending:
-        _queue_signup_emails(background_tasks, user, pending_notice=True)
-        # insert_user already notifies for brand-new B2B rows; only alert on upgrades.
+        send_pending = False
+        is_new_signup = False
         if existing:
-            _notify_admin_wholesale_pending(user)
-    elif is_new_signup:
-        # New personal (B2C) account via Clerk — welcome user + notify admin inbox.
-        _queue_signup_emails(background_tasks, user, pending_notice=False)
-    elif body.notify_login is not False and user.get("role") != "admin":
-        # Returning user after logout / new Clerk session — security sign-in notice.
-        if _clerk_login_email_due(clerk.get("sid") or "", email):
-            background_tasks.add_task(_send_login_email_task, dict(user))
+            updates: dict = {
+                "name": display_name or existing.get("name") or email.split("@")[0],
+                "phone": phone or existing.get("phone") or "",
+                **cal.clerk_id_user_update(decision),
+            }
+            if (body.address or "").strip():
+                updates["address"] = body.address.strip()
+            if (body.city or "").strip():
+                updates["city"] = body.city.strip()
+            if (body.postal_code or "").strip():
+                updates["postal_code"] = body.postal_code.strip()
+            if (body.country or "").strip():
+                updates["country"] = body.country.strip()
+            if has_business:
+                status = (existing.get("wholesaleStatus") or "").strip().lower()
+                updates["accountType"] = "b2b"
+                updates["businessName"] = business_name or existing.get("businessName") or ""
+                updates["vatNumber"] = vat_number or existing.get("vatNumber") or ""
+                updates["businessType"] = business_type or existing.get("businessType") or ""
+                updates["companyAddress"] = (body.company_address or "").strip() or existing.get("companyAddress") or ""
+                if status not in {"approved", "suspended"}:
+                    updates["isWholesale"] = False
+                    updates["wholesaleStatus"] = "pending"
+                    send_pending = status != "pending"
+            elif guest:
+                updates.update(cal.guest_updates_for_existing(existing, decision))
+            elif is_business_account(existing):
+                # Repair wrongly stored B2C rows that still sit in the wholesale queue.
+                updates["accountType"] = preserve_business_account_type(existing, "b2b")
+                if not (existing.get("wholesaleStatus") or "").strip():
+                    updates["wholesaleStatus"] = "pending"
+                    updates["isWholesale"] = False
+            elif vat_number:
+                updates["vatNumber"] = vat_number
+            elevated = _elevate_clerk_admin({**existing, **updates})
+            if elevated.get("role") == "admin":
+                updates.update(
+                    {
+                        "role": "admin",
+                        "accountType": elevated.get("accountType"),
+                        "isWholesale": elevated.get("isWholesale"),
+                        "wholesaleStatus": elevated.get("wholesaleStatus"),
+                        "businessName": elevated.get("businessName"),
+                    }
+                )
+                send_pending = False
+            user = await data_store.update_user(email, updates, db) or {**existing, **updates}
+        else:
+            fake_body = UserCreate(
+                email=email,
+                password=secrets.token_urlsafe(24),
+                name=display_name,
+                account_type="b2b" if has_business else "b2c",
+                business_name=business_name,
+                vat_number=vat_number,
+                company_address=(body.company_address or "").strip(),
+                business_type=business_type,
+                phone=phone,
+                country=(body.country or "").strip(),
+            )
+            user = _build_user_from_register(fake_body)
+            user.update(cal.clerk_id_user_update(decision))
+            reserve_account_create(client_ip(request))
+            await data_store.insert_user(user, db)
+            is_new_signup = True
+            send_pending = user.get("role") != "admin" and (
+                user.get("accountType") == "b2b" or user.get("wholesaleStatus") == "pending"
+            )
 
-    from session_security import raise_if_pending_blocks_login
+        cal.bind_clerk_identity(decision)
 
-    raise_if_pending_blocks_login(user)
-    token = create_token(user["email"])
-    return {"access_token": token, "user": user_public(user)}
+        if send_pending:
+            _queue_signup_emails(background_tasks, user, pending_notice=True)
+            # insert_user already notifies for brand-new B2B rows; only alert on upgrades.
+            if existing:
+                _notify_admin_wholesale_pending(user)
+        elif is_new_signup:
+            # New personal (B2C) account via Clerk — welcome user + notify admin inbox.
+            _queue_signup_emails(background_tasks, user, pending_notice=False)
+        elif body.notify_login is not False and user.get("role") != "admin":
+            # Returning user after logout / new Clerk session — security sign-in notice.
+            if _clerk_login_email_due(clerk.get("sid") or "", email):
+                background_tasks.add_task(_send_login_email_task, dict(user))
+
+        from session_security import raise_if_pending_blocks_login
+
+        raise_if_pending_blocks_login(user)
+
+        ownership = cal.assert_session_email_ownership(decision, user)
+        if ownership.get("force_otp"):
+            # Remapped / synthetic — never trust prior emailVerified for JWT.
+            try:
+                ev.issue_challenge(user["email"], background_tasks, force=True)
+            except HTTPException as exc:
+                if exc.status_code != 429:
+                    raise
+            return ev.verification_pending_payload(user["email"], user_public(user))
+        if ownership.get("allow_auto_verify"):
+            if not ev.is_email_verified(user):
+                user = await _mark_email_verified(user["email"]) or {
+                    **user,
+                    "emailVerified": True,
+                    "emailVerifiedAt": datetime.now(timezone.utc).isoformat(),
+                }
+            return {"access_token": create_token(user["email"]), "user": user_public(user)}
+        # Authenticated Clerk session without a verified primary email → OTP gate (no JWT).
+        return _issue_app_token_or_verification(user, background_tasks)
+    finally:
+        cal.release_link_lock(decision.clerk_id, email)
 
 
 @api_router.get("/auth/clerk-email-status")
