@@ -605,6 +605,14 @@ class CatalogService:
             brand = model_ids[model_wc_id]["brand"]
         if brand == "Other":
             brand = phone_brand(" ".join(cat_names))
+        # Product-line tokens (Ipad/Iphone) must not replace the taxonomy brand.
+        _line_brands = {"ipad", "iphone", "ipod", "iwatch", "watch", "galaxy", "redmi", "poco", "pixel"}
+        if model_wc_id and model_wc_id in model_ids:
+            model_brand = str(model_ids[model_wc_id].get("brand") or "").strip()
+            if model_brand and (
+                brand == "Other" or (brand or "").strip().lower() in _line_brands
+            ):
+                brand = model_brand
 
         # B2B: samphone_b2c_pricing.business_price, then Woo wholesale / _price
         stored_biz = _parse_float(row.get("stored_business_price"))

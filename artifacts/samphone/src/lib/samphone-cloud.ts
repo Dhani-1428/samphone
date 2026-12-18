@@ -1417,7 +1417,8 @@ export async function fetchCloudProductsForModel(
       if (first.items.length > 0) {
         remember(first.items, first.total || first.items.length);
         if (first.hasMore) {
-          void fetchCloudAllProducts(modelQuery, CLOUD_LIST_MAX_PAGES, remember).catch(() => null);
+          const all = await fetchCloudAllProducts(modelQuery, CLOUD_LIST_MAX_PAGES, remember);
+          remember(all, Math.max(first.total || 0, all.length));
         }
         return peekModelCatalogMemory(brand, modelSlug, names, aud);
       }

@@ -8,7 +8,8 @@ from typing import Optional
 from seed_data import MODELS
 
 _FAMILIES = (
-    frozenset({"apple", "iphone"}),
+    # iPad / Watch titles often omit "Apple" / "iPhone" — keep them in-family.
+    frozenset({"apple", "iphone", "ipad", "ipod", "iwatch"}),
     frozenset({"xiaomi", "redmi", "poco"}),
     frozenset({"samsung", "galaxy"}),
     frozenset({"honor"}),
@@ -373,12 +374,6 @@ def product_matches_model(
     # placed in the Woo model category (or stamped with that model_wc_id).
     if model_name and title_has_note_line(title) != model_has_note_line(model_name):
         return False
-    prod_brand = product.get("brand") or ""
-    if brand and prod_brand and not brands_compatible(brand, prod_brand):
-        family = _family_for(brand)
-        padded = f" {(title or '').lower()} "
-        if not any(f" {w} " in padded for w in family):
-            return False
 
     prod_wc = product.get("model_wc_id")
     try:
@@ -390,12 +385,21 @@ def product_matches_model(
     except (TypeError, ValueError):
         want_wc = None
 
-    # Exact WC model category match — authoritative after brand/Note guards above.
+    # Exact WC model category match is authoritative (PT taxonomy membership).
+    # Do this before brand-token heuristics so iPad/Watch SKUs tagged "Ipad"
+    # still appear under Apple model pages.
     if want_wc is not None and prod_wc_int == want_wc:
         return True
     # Tagged to a different model category → never show under this model.
     if want_wc is not None and prod_wc_int is not None and prod_wc_int != want_wc:
         return False
+
+    prod_brand = product.get("brand") or ""
+    if brand and prod_brand and not brands_compatible(brand, prod_brand):
+        family = _family_for(brand)
+        padded = f" {(title or '').lower()} "
+        if not any(f" {w} " in padded for w in family):
+            return False
 
     prod_model = (product.get("model") or "").strip()
     want_model = (model_name or "").strip()

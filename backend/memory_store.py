@@ -130,7 +130,10 @@ def filter_products(
     from catalog_sort import sort_products
     from wholesale import sanitize_products
 
-    if not (user and str(user.get("role") or "").lower() == "admin"):
+    # Model pages keep full category membership (incl. Woo placeholders).
+    # Browse/search still hide placeholder-only SKUs for non-admins.
+    model_query = model_wc_id is not None or bool(model)
+    if not model_query and not (user and str(user.get("role") or "").lower() == "admin"):
         out = [p for p in out if product_has_real_image(p)]
 
     out = sort_products(

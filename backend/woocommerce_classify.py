@@ -326,6 +326,9 @@ def _classify_raw(name: str, categories: list[str]) -> dict[str, Any]:
     part_kw = [
         "GALAXY",
         "IPHONE",
+        "IPAD",
+        "IWATCH",
+        "APPLE WATCH",
         " G ",
         " MINI",
         " PRO",
@@ -351,6 +354,12 @@ def _classify_raw(name: str, categories: list[str]) -> dict[str, Any]:
         "FULL GLUE GLASS",
         "CURVED",
         "LENS COMPLETE",
+        " TOUCH",
+        " HOUSING",
+        " BATTERY",
+        " CHARGING FLEX",
+        " BACK COVER",
+        " BACK GLASS",
     ]
     if any(k in catup for k in part_kw) or any(
         k in up
@@ -385,19 +394,32 @@ def _classify_raw(name: str, categories: list[str]) -> dict[str, Any]:
             "leaf_category": pt,
         }
 
+    def _best_brand() -> str:
+        b = phone_brand(name)
+        if b == "Other":
+            b = phone_brand(catup)
+        if b == "Other":
+            b = firstword(name)
+        return b
+
     if any(k in catup for k in ["SPEAKER", "HEADSET", "EARPHONE", "HEADPHONE", "MICROPHONE", "AUDIO CABLE", "NECK EARPHONE"]):
-        return {"category": "Accessories", "brand": firstword(name), "subcategory": "Audio", "leaf_category": "AUDIO"}
+        return {"category": "Accessories", "brand": _best_brand(), "subcategory": "Audio", "leaf_category": "AUDIO"}
     if "POWER BANK" in catup or "POWER BANK" in up:
-        return {"category": "Accessories", "brand": firstword(name), "subcategory": "Power Banks", "leaf_category": "POWER BANKS"}
+        return {"category": "Accessories", "brand": _best_brand(), "subcategory": "Power Banks", "leaf_category": "POWER BANKS"}
     if any(k in catup for k in ["CAR SUPPORT", "MOBILE CAR", "CAR CHARGER"]) or " CAR " in up:
-        return {"category": "Accessories", "brand": firstword(name), "subcategory": "Car Accessories", "leaf_category": "CAR ACCESSORIES"}
+        return {"category": "Accessories", "brand": _best_brand(), "subcategory": "Car Accessories", "leaf_category": "CAR ACCESSORIES"}
     if any(k in catup for k in ["CABLE", "CHARGER", "ADAPTER"]):
-        return {"category": "Accessories", "brand": firstword(name), "subcategory": "Charging", "leaf_category": "CHARGING"}
+        return {"category": "Accessories", "brand": _best_brand(), "subcategory": "Charging", "leaf_category": "CHARGING"}
     if any(k in catup for k in ["GLASS", "SCREEN"]):
-        return {"category": "Accessories", "brand": firstword(name), "subcategory": "Screen Protection", "leaf_category": "SCREEN PROTECTION"}
+        return {"category": "Accessories", "brand": _best_brand(), "subcategory": "Screen Protection", "leaf_category": "SCREEN PROTECTION"}
     if "COVER" in catup or "CASE" in catup:
-        return {"category": "Accessories", "brand": firstword(name), "subcategory": "Cases", "leaf_category": "CASES"}
-    return {"category": "Multi-Brand", "brand": firstword(name), "subcategory": "Multi-Brand", "leaf_category": "MULTI-BRAND"}
+        return {"category": "Accessories", "brand": _best_brand(), "subcategory": "Cases", "leaf_category": "CASES"}
+    return {
+        "category": "Multi-Brand",
+        "brand": _best_brand(),
+        "subcategory": "Multi-Brand",
+        "leaf_category": "MULTI-BRAND",
+    }
 
 
 def clean_description(html: str) -> str:

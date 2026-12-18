@@ -30,8 +30,9 @@ const EXTENDERS = ["pro max", "pro plus", "plus", "ultra", "mini", "air", "lite"
 
 /** Tokens that identify a phone brand in a title. Shared generations (17 Pro Max) must not cross these. */
 const BRAND_FAMILIES: Record<string, string[]> = {
-  iphone: ["iphone", "apple"],
-  apple: ["iphone", "apple"],
+  iphone: ["iphone", "apple", "ipad", "ipod", "iwatch"],
+  apple: ["iphone", "apple", "ipad", "ipod", "iwatch"],
+  ipad: ["iphone", "apple", "ipad", "ipod", "iwatch"],
   xiaomi: ["xiaomi", "redmi", "poco"],
   samsung: ["samsung", "galaxy"],
   honor: ["honor"],

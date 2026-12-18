@@ -1160,6 +1160,9 @@ class WooCommerceAPI:
                 leaf_category=leaf_category,
                 in_stock=in_stock,
                 skip_q=bool(q),
+                # Model membership must match PT category membership even when
+                # the SKU only has a WooCommerce placeholder image.
+                require_image=not (model_wc_id is not None or bool(model)),
             )
             matched.extend(batch)
             if len(matched) >= lim:
@@ -1309,6 +1312,7 @@ class WooCommerceAPI:
                     leaf_category=leaf_category,
                     category_group=category_group,
                     in_stock=in_stock,
+                    require_image=not (model_wc_id is not None or bool(model)),
                 )
             )
             if state.wc_page >= self._wc_page_cap(state.total_pages):
@@ -1735,6 +1739,8 @@ class WooCommerceAPI:
             leaf_category=leaf_category,
             category_group=category_group,
             in_stock=in_stock,
+            # Keep model-page membership complete (placeholders OK); browse still filters.
+            require_image=not (model_wc_id is not None or bool(model)),
         )
         if best_seller is not None:
             out = [p for p in out if bool(p.get("best_seller")) == best_seller]
