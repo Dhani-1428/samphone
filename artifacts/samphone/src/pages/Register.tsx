@@ -7,14 +7,12 @@ import {
   PHONE_COUNTRIES,
   PhoneField,
   RegisterShell,
-  RegisterSocialButtons,
   RegisterTermsCheckbox,
   toE164,
 } from "@/components/RegisterAuthExtras";
 import { useAuth } from "@/contexts/AuthContext";
 import { useLang } from "@/contexts/LanguageContext";
-import { authContinueHref, nextPathFromSearch } from "@/lib/safeRedirect";
-import { isClerkEnabled } from "@/lib/clerk-runtime";
+import { nextPathFromSearch } from "@/lib/safeRedirect";
 import { registerWithSharedIdentity } from "@/lib/shared-identity-auth";
 import { patchCloudProfile } from "@/lib/samphone-cloud";
 import { Input } from "@/components/ui/input";
@@ -156,20 +154,6 @@ export default function Register() {
 
   return (
     <RegisterShell title={t("reg_b2c_title")} accountType="personal">
-      {isClerkEnabled() ? (
-        <div className="mb-6 space-y-3">
-          <p className="text-center text-sm text-muted-foreground">{t("auth_or_social") || "Continue with"}</p>
-          <RegisterSocialButtons
-            accountType="b2c"
-            redirectPath={authContinueHref(next, "b2c")}
-            onMobileOtp={() => undefined}
-          />
-          <div className="relative py-2 text-center text-xs uppercase tracking-wide text-muted-foreground">
-            <span className="bg-white px-2 relative z-10">or</span>
-            <span className="absolute inset-x-0 top-1/2 border-t border-black/10" aria-hidden />
-          </div>
-        </div>
-      ) : null}
       <form onSubmit={handleSubmit} className="space-y-4">
         <div className="space-y-1.5">
           <Label htmlFor="reg-name" className="typo-form-label text-[#111111]">

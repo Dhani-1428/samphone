@@ -116,8 +116,6 @@ function isPublicAuthPath(path: string): boolean {
     p === "/auth/login" ||
     p === "/auth/register" ||
     p === "/auth/admin-login" ||
-    p === "/auth/clerk-sync" ||
-    p === "/auth/clerk-bootstrap" ||
     p === "/auth/mfa/setup" ||
     p === "/auth/mfa/verify" ||
     p === "/auth/verify-email" ||
@@ -801,21 +799,6 @@ function parseAuthPayload(data: Record<string, unknown>, fallbackEmail: string, 
 
 export type CloudAuthSession = ReturnType<typeof parseAuthPayload>;
 
-export type ClerkSyncFields = {
-  name?: string;
-  email?: string;
-  account_type?: string;
-  phone?: string;
-  business_name?: string;
-  vat_number?: string;
-  business_type?: string;
-  company_address?: string;
-  address?: string;
-  city?: string;
-  postal_code?: string;
-  country?: string;
-};
-
 export class CloudMfaRequiredError extends Error {
   readonly mfaToken: string;
   readonly email: string;
@@ -828,7 +811,7 @@ export class CloudMfaRequiredError extends Error {
   }
 }
 
-/** Register/login/clerk-sync finished without an app JWT because the inbox is unverified. */
+/** Register/login finished without an app JWT because the inbox is unverified. */
 export class CloudEmailVerificationRequiredError extends Error {
   readonly email: string;
 
@@ -881,7 +864,7 @@ function emailFromVerificationError(error: unknown, fallbackEmail: string): stri
 }
 
 export async function cloudAuth(
-  path: "/auth/login" | "/auth/register" | "/auth/clerk-sync" | "/auth/admin-login",
+  path: "/auth/login" | "/auth/register" | "/auth/admin-login",
   body: Record<string, string | boolean | number | undefined>,
 ): Promise<CloudAuthSession> {
   const cleaned = Object.fromEntries(Object.entries(body).filter(([, v]) => v !== undefined && v !== ""));
@@ -920,43 +903,6 @@ export async function cloudAuth(
   }
   setStoredApiJwt(parsed.token);
   return parsed;
-}
-
-export async function clerkSync(clerkToken: string, extra?: ClerkSyncFields): Promise<CloudAuthSession> {
-  return cloudAuth("/auth/clerk-sync", {
-    clerk_token: clerkToken,
-    name: extra?.name,
-    email: extra?.email,
-    account_type: extra?.account_type,
-    phone: extra?.phone,
-    business_name: extra?.business_name,
-    vat_number: extra?.vat_number,
-    business_type: extra?.business_type,
-    company_address: extra?.company_address,
-    address: extra?.address,
-    city: extra?.city,
-    postal_code: extra?.postal_code,
-    country: extra?.country,
-  });
-}
-
-/** Backend API creates a Clerk user when client SignUp is stuck (email reserved, no User). */
-export async function clerkBootstrap(opts: {
-  email: string;
-  password: string;
-  name?: string;
-  unsafe_metadata?: Record<string, string>;
-}): Promise<{ created: boolean; exists: boolean; email: string }> {
-  return cloudFetchJson("/auth/clerk-bootstrap", {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({
-      email: opts.email.trim().toLowerCase(),
-      password: opts.password,
-      name: opts.name,
-      unsafe_metadata: opts.unsafe_metadata,
-    }),
-  });
 }
 
 export async function cloudMfaVerify(opts: {
@@ -1023,28 +969,20 @@ export type ServerLogoutResult = {
  * Revoke the current FastAPI JWT via POST /auth/logout **before** clearing storage.
  * Does not clear local state — callers must clear after this returns.
  * Never reports serverRevoked=true unless the API succeeded or no token existed.
- * When a Clerk session token is available, send it so the API can revoke the sid
- * even if the Redis email→sid map was never populated.
+ * Website auth is JWT-only (Clerk is mobile-app only).
  */
-export async function revokeApiSession(opts?: { clerkToken?: string | null }): Promise<ServerLogoutResult> {
+export async function revokeApiSession(): Promise<ServerLogoutResult> {
   const jwt = getStoredApiJwt();
-  let clerkToken = typeof opts?.clerkToken === "string" ? opts.clerkToken.trim() : "";
-  if (!clerkToken) {
-    try {
-      const { getRegisteredClerkSessionToken } = await import("@/lib/session-signout");
-      clerkToken = (await getRegisteredClerkSessionToken()) || "";
-    } catch {
-      clerkToken = "";
-    }
-  }
-  if (!jwt && !clerkToken) return { serverRevoked: true };
+  if (!jwt) return { serverRevoked: true };
   try {
-    const headers: Record<string, string> = { "Content-Type": "application/json" };
-    if (jwt) headers.Authorization = `Bearer ${jwt}`;
+    const headers: Record<string, string> = {
+      "Content-Type": "application/json",
+      Authorization: `Bearer ${jwt}`,
+    };
     await cloudFetchJson("/auth/logout", {
       method: "POST",
       headers,
-      body: JSON.stringify(clerkToken ? { clerk_token: clerkToken } : {}),
+      body: JSON.stringify({}),
     });
     return { serverRevoked: true };
   } catch (e) {

@@ -354,7 +354,7 @@ function AccountInner() {
     try {
       await deleteCloudAccount();
       clearCart();
-      // Account delete already revoked server sessions; still clear local + Clerk.
+      // Account delete already revoked server sessions; still clear local JWT session.
       void logout();
       setLocation("/");
     } catch (e) {

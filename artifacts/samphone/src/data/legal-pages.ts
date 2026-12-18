@@ -515,7 +515,7 @@ export const LEGAL_PAGES: LegalDoc[] = [
           "samphone-cart-items-v1 — shopping cart.",
           "samphone-orders — local order tracking fallback.",
           "samphone-api-jwt (session/local storage) — API session after login.",
-          "Clerk authentication cookies/storage — sign-in session (clerk.samphone.cloud) when Clerk is enabled.",
+          "Website authentication uses Samphone session storage for the FastAPI JWT. Google/Apple/Clerk sign-in applies only in the Samphone mobile app.",
           "Stripe — payment fields and checkout are processed by Stripe; card numbers are not stored on this website.",
         ],
       },

@@ -2,8 +2,8 @@ import { Link } from "wouter";
 import { useAuth } from "@/contexts/AuthContext";
 import { loginHref, registerHref } from "@/lib/safeRedirect";
 
-/** Compact login / account controls for the header. */
-export function ClerkNavAuth({ onNavigate }: { onNavigate?: () => void }) {
+/** Compact login / account controls for the header (JWT session). */
+export function SiteNavAuth({ onNavigate }: { onNavigate?: () => void }) {
   const { user, logout } = useAuth();
   const go = () => onNavigate?.();
 
@@ -39,4 +39,4 @@ export function ClerkNavAuth({ onNavigate }: { onNavigate?: () => void }) {
   );
 }
 
-export default ClerkNavAuth;
+export default SiteNavAuth;

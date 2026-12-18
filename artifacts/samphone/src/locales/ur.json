@@ -264,7 +264,7 @@
   "register_type_reseller": "باز فروش",
   "register_type_distributor": "تقسیم کرنے والا",
   "register_type_other": "دیگر",
-  "auth_clerk_same": "وہی کلرک لاگ ان استعمال کریں جیسا کہ Samphone ایپ (clerk.samphone.cloud)۔",
+  "auth_clerk_same": "Google، Apple اور فون سائن ان Samphone موبائل ایپ میں دستیاب ہیں۔",
   "auth_or_email": "یا ای میل کے ساتھ جاری رکھیں",
   "auth_email_login": "اسی سامفون ای میل اور پاس ورڈ کے ساتھ سائن ان کریں جیسا کہ ایپ ہے۔",
   "auth_mfa_title": "تصدیق کریں کہ یہ آپ ہیں۔",
@@ -663,5 +663,6 @@
   "home_rail_cables": "کیبلز",
   "home_rail_phone_covers": "فون کور",
   "home_rail_screen_protectors": "اسکرین پروٹیکٹر",
-  "home_rail_chargers": "چارجرز"
+  "home_rail_chargers": "چارجرز",
+  "auth_app_social_hint": "Google، Apple اور فون سائن ان Samphone موبائل ایپ میں دستیاب ہیں۔"
 }

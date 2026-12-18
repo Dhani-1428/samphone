@@ -15,7 +15,7 @@ import { useAuth } from "@/contexts/AuthContext";
 import { isAdminUser, ADMIN_HOME } from "@/lib/admin-access";
 import { hideStoreCart } from "@/lib/storefront-preview";
 import { loginHref, registerHref } from "@/lib/safeRedirect";
-import { ClerkNavAuth } from "@/components/ClerkNavAuth";
+import { SiteNavAuth } from "@/components/SiteNavAuth";
 import { useWishlist } from "@/contexts/WishlistContext";
 import SmartSearch from "@/components/SmartSearch";
 import BrandLogo from "@/components/BrandLogo";
@@ -633,7 +633,7 @@ export default function Navbar() {
                 <span className="typo-header-action hidden dark:text-white sm:inline">Admin</span>
               </Link>
             ) : null}
-            <ClerkNavAuth onNavigate={closeMenu} />
+            <SiteNavAuth onNavigate={closeMenu} />
           </div>
         </div>
 

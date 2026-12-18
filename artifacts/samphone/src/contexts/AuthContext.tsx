@@ -19,7 +19,6 @@ import {
 } from "@/lib/samphone-cloud";
 import type { PersonalPricingRule } from "@/lib/customer-price";
 import { setLiveAuthUser, STORE_ADMIN_EMAIL } from "@/lib/admin-access";
-import { signOutClerkSession } from "@/lib/session-signout";
 import { WooCommerceFetchError } from "@/lib/woocommerce";
 
 const STORAGE_KEY = "samphone-auth-user";
@@ -61,16 +60,13 @@ interface AuthContextValue {
   user: AuthUser | null;
   login: (user: AuthUser) => void;
   /**
-   * Revoke server JWT (best-effort), clear local session, then Clerk sign-out.
+   * Revoke server JWT (best-effort) and clear local session.
    * `serverRevoked` is true only when the API confirmed logout or no JWT existed.
    */
   logout: () => Promise<ServerLogoutResult>;
-  /** Drop app JWT/local user without signing out Clerk (session handoff). */
+  /** Drop app JWT/local user without calling the logout API. */
   clearAppSession: () => void;
-  /**
-   * Revoke server JWT then clear local app session (no Clerk sign-out).
-   * Used when Clerk already signed out.
-   */
+  /** Revoke server JWT then clear local app session. */
   revokeAndClearAppSession: () => Promise<ServerLogoutResult>;
   isAuthenticated: boolean;
   /** True after the first /auth/me refresh attempt (or immediately when logged out). */
@@ -205,9 +201,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }, [clearAppSession]);
 
   const logout = useCallback(async (): Promise<ServerLogoutResult> => {
-    const result = await revokeAndClearAppSession();
-    void signOutClerkSession();
-    return result;
+    return revokeAndClearAppSession();
   }, [revokeAndClearAppSession]);
 
   const refreshProfile = useCallback(async () => {

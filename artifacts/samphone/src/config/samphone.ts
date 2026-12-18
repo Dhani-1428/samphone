@@ -29,24 +29,6 @@ function resolveSamphoneApiBase(): string {
 /** Same-origin `/cloud-api` on samphone.eu (website backend), or absolute `https://samphone.eu/api`. */
 export const SAMPHONE_API_BASE = resolveSamphoneApiBase();
 
-export const CLERK_JS_URL =
-  import.meta.env.VITE_CLERK_JS_URL ??
-  undefined;
-
-export const CLERK_PUBLISHABLE_KEY =
-  import.meta.env.VITE_CLERK_PUBLISHABLE_KEY ??
-  import.meta.env.NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY ??
-  "pk_live_Y2xlcmsuc2FtcGhvbmUuZXUk";
-
-export const CLERK_FRONTEND_API =
-  import.meta.env.VITE_CLERK_FRONTEND_API ?? "https://clerk.samphone.eu";
-
-/** @deprecated Satellite mode removed — samphone.eu is the primary Clerk app. */
-export const CLERK_IS_SATELLITE = false;
-
-export const CLERK_SIGN_IN_URL = "/login";
-export const CLERK_SIGN_UP_URL = "/register";
-
 export const STRIPE_PUBLISHABLE_KEY =
   import.meta.env.VITE_STRIPE_PUBLISHABLE_KEY ??
   "pk_live_51TsRh0IFNHslwSxObrZX8Fx7eneUwyjSeSj0QmbJJKB39lmLDrwNzGOjfk646Y4hacs0jyT9bJSPpGuk4hlojYTy00Ir71HQaq";
@@ -105,7 +87,10 @@ function decodeJwtPayload(token: string): Record<string, unknown> | null {
   }
 }
 
-/** Clerk session JWTs cannot call FastAPI /admin — they 401 and empty the lists. */
+/**
+ * Reject Clerk session JWTs if they ever land in website storage.
+ * Website auth is FastAPI JWT only; Clerk remains mobile-app only.
+ */
 export function isClerkSessionJwt(token: string): boolean {
   const payload = decodeJwtPayload(token);
   if (!payload) return false;

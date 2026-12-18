@@ -7,20 +7,17 @@ import {
   PhoneField,
   RegisterOtpStep,
   RegisterShell,
-  RegisterSocialButtons,
   RegisterTermsCheckbox,
   toE164,
 } from "@/components/RegisterAuthExtras";
 import { useAuth } from "@/contexts/AuthContext";
 import { useLang } from "@/contexts/LanguageContext";
 import { nextPathFromSearch } from "@/lib/safeRedirect";
-import { isClerkEnabled } from "@/lib/clerk-runtime";
 import { registerWithSharedIdentity } from "@/lib/shared-identity-auth";
 import { patchCloudProfile, type CloudAuthSession } from "@/lib/samphone-cloud";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { cn } from "@/lib/utils";
-import { useAuth as useClerkAuth, useSignUp } from "@clerk/clerk-react";
 
 function PasswordField({
   id,
@@ -73,14 +70,7 @@ type PendingAuth = {
   email: string;
 };
 
-type ClerkRegisterHelpers = {
-  isLoaded: boolean;
-  signUp: ReturnType<typeof useSignUp>["signUp"];
-  setActive: ReturnType<typeof useSignUp>["setActive"];
-  getToken: () => Promise<string | null>;
-};
-
-function RegisterBusinessPage({ clerk }: { clerk?: ClerkRegisterHelpers }) {
+function RegisterBusinessPage() {
   const { t } = useLang();
   const { login } = useAuth();
   const [, setLocation] = useLocation();
@@ -172,28 +162,6 @@ function RegisterBusinessPage({ clerk }: { clerk?: ClerkRegisterHelpers }) {
           vat,
           business_type: businessType,
           company_address: companyAddress,
-        },
-        clerk: clerk
-          ? {
-              isLoaded: clerk.isLoaded,
-              signUp: clerk.signUp,
-              setActive: clerk.setActive ?? undefined,
-              getToken: clerk.getToken,
-            }
-          : undefined,
-        syncFields: {
-          account_type: "b2b",
-          phone,
-          name: company,
-          email: em,
-          business_name: company,
-          vat_number: vat,
-          business_type: businessType,
-          company_address: companyAddress,
-          address: street.trim(),
-          city: city.trim(),
-          postal_code: postal.trim(),
-          country: country.code,
         },
       });
       await patchCloudProfile({
@@ -423,33 +391,11 @@ function RegisterBusinessPage({ clerk }: { clerk?: ClerkRegisterHelpers }) {
         </button>
       </form>
 
-      <p className="text-center text-xs font-semibold uppercase tracking-wide text-muted-foreground">
-        {t("auth_or_social")}
-      </p>
-      <RegisterSocialButtons
-        accountType="b2b"
-        redirectPath={`/register/business${search || ""}`}
-        onMobileOtp={() => setMobileFocus(true)}
-      />
+      <p className="text-center text-[12px] leading-5 text-muted-foreground">{t("auth_app_social_hint")}</p>
     </RegisterShell>
   );
 }
 
-function RegisterBusinessWithClerk() {
-  const { isLoaded, signUp, setActive } = useSignUp();
-  const { getToken } = useClerkAuth();
-  return (
-    <RegisterBusinessPage
-      clerk={{
-        isLoaded,
-        signUp,
-        setActive,
-        getToken,
-      }}
-    />
-  );
-}
-
 export default function RegisterBusiness() {
-  return isClerkEnabled() ? <RegisterBusinessWithClerk /> : <RegisterBusinessPage />;
+  return <RegisterBusinessPage />;
 }

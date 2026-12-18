@@ -264,7 +264,7 @@
   "register_type_reseller": "ਮੁੜ-ਵਿਕਰੇਤਾ",
   "register_type_distributor": "ਡਿਸਟ੍ਰੀਬਿਊਟਰ",
   "register_type_other": "کوئی ہور",
-  "auth_clerk_same": "ਸੈਮਫੋਨ ਐਪ (clerk.samphone.cloud) ਵਾਂਗ ਹੀ ਕਲਰਕ ਲੌਗਇਨ ਦੀ ਵਰਤੋਂ ਕਰੋ ।",
+  "auth_clerk_same": "Google, Apple ਅਤੇ ਫ਼ੋਨ ਸਾਈਨ-ਇਨ Samphone ਮੋਬਾਈਲ ਐਪ ਵਿੱਚ ਉਪਲਬਧ ਹਨ।",
   "auth_or_email": "ਜਾਂ ਈਮੇਲ ਨਾਲ ਜਾਰੀ ਰੱਖੋ",
   "auth_email_login": "ਐਪ ਦੇ ਸਮਾਨ ਸੈਮਫੋਨ ਈਮੇਲ ਅਤੇ ਪਾਸਵਰਡ ਨਾਲ ਸਾਈਨ ਇਨ ਕਰੋ।",
   "auth_mfa_title": "ਤਸਦੀਕ ਕਰੋ ਕਿ ਇਹ ਤੁਸੀਂ ਹੋ",
@@ -659,5 +659,6 @@
   "home_rail_cables": "ਕੇਬਲ",
   "home_rail_phone_covers": "ਫੋਨ ਕਵਰ",
   "home_rail_screen_protectors": "ਸਕ੍ਰੀਨ ਪ੍ਰੋਟੈਕਟਰ",
-  "home_rail_chargers": "ਚਾਰਜਰ"
+  "home_rail_chargers": "ਚਾਰਜਰ",
+  "auth_app_social_hint": "Google, Apple ਅਤੇ ਫ਼ੋਨ ਸਾਈਨ-ਇਨ Samphone ਮੋਬਾਈਲ ਐਪ ਵਿੱਚ ਉਪਲਬਧ ਹਨ।"
 }

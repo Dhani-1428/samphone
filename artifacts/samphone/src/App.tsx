@@ -15,8 +15,6 @@ import { ProductCatalogProvider } from "@/contexts/ProductCatalogContext";
 import { CustomerPricingProvider } from "@/contexts/CustomerPricingContext";
 import Home from "@/pages/Home";
 import AdminGate from "@/components/AdminGate";
-import ClerkCloudBridge from "@/components/ClerkCloudBridge";
-import ClerkGate from "@/components/ClerkGate";
 import ProfileLanguageSync from "@/components/ProfileLanguageSync";
 import NotFound from "@/pages/not-found";
 import Layout from "@/components/Layout";
@@ -332,12 +330,11 @@ function Router() {
   );
 }
 
-function AppShell({ clerk }: { clerk: boolean }) {
+function AppShell() {
   return (
     <ThemeProvider>
       <LanguageProvider>
         <AuthProvider>
-          {clerk ? <ClerkCloudBridge /> : null}
           <ProfileLanguageSync />
           <RecentlyViewedProvider>
             <BrowseBehaviorProvider>
@@ -371,7 +368,7 @@ function AppShell({ clerk }: { clerk: boolean }) {
 function App() {
   return (
     <SiteLockGate>
-      <ClerkGate withClerk={<AppShell clerk />} withoutClerk={<AppShell clerk={false} />} />
+      <AppShell />
     </SiteLockGate>
   );
 }

@@ -264,7 +264,7 @@
   "register_type_reseller": "Revendeur",
   "register_type_distributor": "Distributeur",
   "register_type_other": "Autre",
-  "auth_clerk_same": "Utilisez le même identifiant Clerk que l'application Samphone (clerk.samphone.cloud).",
+  "auth_clerk_same": "La connexion Google, Apple et téléphone est disponible dans l’application Samphone.",
   "auth_or_email": "Ou continuez par e-mail",
   "auth_email_login": "Connectez-vous avec le même e-mail et le même mot de passe Samphone que l'application.",
   "auth_mfa_title": "Vérifiez que c'est bien vous",
@@ -659,5 +659,6 @@
   "home_rail_cables": "Câbles",
   "home_rail_phone_covers": "Coques téléphone",
   "home_rail_screen_protectors": "Protections d'écran",
-  "home_rail_chargers": "Chargeurs"
+  "home_rail_chargers": "Chargeurs",
+  "auth_app_social_hint": "La connexion Google, Apple et téléphone est disponible dans l’application Samphone."
 }

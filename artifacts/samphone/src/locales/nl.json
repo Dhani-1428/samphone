@@ -264,7 +264,7 @@
   "register_type_reseller": "Wederverkoper",
   "register_type_distributor": "Distributeur",
   "register_type_other": "Ander",
-  "auth_clerk_same": "Gebruik dezelfde Clerk-login als de Samphone-app (clerk.samphone.cloud).",
+  "auth_clerk_same": "Inloggen met Google, Apple of telefoon kan in de Samphone-app.",
   "auth_or_email": "Of ga verder met e-mail",
   "auth_email_login": "Log in met hetzelfde Samphone-e-mailadres en wachtwoord als de app.",
   "auth_mfa_title": "Controleer of jij het bent",
@@ -659,5 +659,6 @@
   "home_rail_cables": "Kabels",
   "home_rail_phone_covers": "Telefoonhoesjes",
   "home_rail_screen_protectors": "Screenprotectors",
-  "home_rail_chargers": "Opladers"
+  "home_rail_chargers": "Opladers",
+  "auth_app_social_hint": "Inloggen met Google, Apple of telefoon kan in de Samphone-app."
 }

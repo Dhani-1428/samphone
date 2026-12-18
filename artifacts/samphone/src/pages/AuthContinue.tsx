@@ -4,7 +4,7 @@ import { useAuth } from "@/contexts/AuthContext";
 import { postLoginPath } from "@/lib/admin-access";
 import { nextPathFromSearch } from "@/lib/safeRedirect";
 
-/** Clerk widget lands here so admins are sent to the panel after session sync. */
+/** Post-login landing so admins are sent to the panel after JWT session is ready. */
 export default function AuthContinue() {
   const { user, isAuthenticated } = useAuth();
   const search = useSearch();

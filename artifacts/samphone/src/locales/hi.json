@@ -264,7 +264,7 @@
   "register_type_reseller": "पुनर्विक्रेता",
   "register_type_distributor": "वितरक",
   "register_type_other": "अन्य",
-  "auth_clerk_same": "Samphone ऐप (clerk.samphone.cloud) के समान क्लर्क लॉगिन का उपयोग करें।",
+  "auth_clerk_same": "Google, Apple और फ़ोन साइन-इन Samphone मोबाइल ऐप में उपलब्ध हैं।",
   "auth_or_email": "\"ईमेल के साथ जारी रखें\";\t\t\t\t\t\t\t\t\t\t\t",
   "auth_email_login": "ऐप के समान सैमफ़ोन ईमेल और पासवर्ड के साथ साइन इन करें।",
   "auth_mfa_title": "साबित करें कि यह आप है",
@@ -659,5 +659,6 @@
   "home_rail_cables": "केबल्स",
   "home_rail_phone_covers": "फोन कवर",
   "home_rail_screen_protectors": "स्क्रीन प्रोटेक्टर",
-  "home_rail_chargers": "चार्जर"
+  "home_rail_chargers": "चार्जर",
+  "auth_app_social_hint": "Google, Apple और फ़ोन साइन-इन Samphone मोबाइल ऐप में उपलब्ध हैं।"
 }
