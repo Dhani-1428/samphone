@@ -257,8 +257,23 @@ export function isDealerOnlyHidden(product: WooProduct, user: PriceUser): boolea
   return Boolean(product.dealerOnly) && !seesWholesalePrices(user);
 }
 
-export function filterCatalogForCustomer(products: WooProduct[], user: PriceUser): WooProduct[] {
-  return products.filter((p) => !isDealerOnlyHidden(p, user) && catalogHasRealImage(p));
+export type CatalogCustomerFilterOptions = {
+  /**
+   * Browse/search hide Woo placeholder / missing images.
+   * Model pages must keep full PT category membership — pass false there.
+   */
+  requireImage?: boolean;
+};
+
+export function filterCatalogForCustomer(
+  products: WooProduct[],
+  user: PriceUser,
+  options?: CatalogCustomerFilterOptions,
+): WooProduct[] {
+  const requireImage = options?.requireImage !== false;
+  return products.filter(
+    (p) => !isDealerOnlyHidden(p, user) && (!requireImage || catalogHasRealImage(p)),
+  );
 }
 
 export function minOrderQty(product: WooProduct | null | undefined): number {

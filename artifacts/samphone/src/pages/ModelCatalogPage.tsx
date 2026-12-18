@@ -265,7 +265,8 @@ export default function ModelCatalogPage() {
           productBelongsToModel(p, `${brandLabel} ${familyLabel}`, brand),
       );
     })();
-    return filterCatalogForCustomer(raw, user);
+    // Keep placeholder-only SKUs — backend model membership already includes them.
+    return filterCatalogForCustomer(raw, user, { requireImage: false });
   }, [model, remote, products, brand, family, user]);
 
   const { parts, accessories } = useMemo(() => splitModelCatalog(modelProducts), [modelProducts]);
