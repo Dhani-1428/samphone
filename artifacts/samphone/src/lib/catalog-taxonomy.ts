@@ -87,7 +87,7 @@ function hay(p: TaxonomyProduct): string {
 }
 
 const ACCESSORY_RE =
-  /\b(jelly|silicone?|magsafe|tempered|full glue|privacy glass|screen protect|protector|wallet|flip cover|antishock|popsocket|holder|earphones?|headset|earbuds|tws|charger|carregador|adaptador|wall charg|power bank|usb-c cable|lightning cable|data cable|capa|capas|capinha|funda|covers?|cases?|design cover|soft jelly|pel[ií]cula|3[\s-]*in[\s-]*1|lens complete|camera\s*lens)\b/i;
+  /\b(jelly|silicone?|magsafe|tempered|full glue|privacy glass|screen protect|protector|wallet|flip cover|antishock|popsocket|holder|earphones?|headset|earbuds|tws|charger|carregador|adaptador|wall charg|power bank|usb-c cable|lightning cable|data cable|capa|capas|capinha|funda|covers?|cases?|design cover|soft jelly|pel[ií]cula|3[\s-]*in[\s-]*1|lens complete|(?:camera|c[aâ]mara|c[aâ]mera)\s*lens)\b/i;
 
 /** Soft protective cases worn on the outside of the phone — always accessories. */
 const OUTER_CASE_RE =
@@ -104,7 +104,7 @@ function isReplacementBackCoverName(n: string): boolean {
  *  ``CAMERA LENS PACK`` is a Part. Individual ``CAMERA LENS`` / colour variants are Accessories.
  */
 const PART_RE =
-  /\b(touch\s*\+|lcd|oled|incell|tft|digitizer|service pack|display assembly|replacement screen|\bscreen\b|battery(?!\s*cover)|front camera|rear camera|back camera|camera module|camera\s*lens\s*pack|charging (flex|port|board)|charge flex|usb flex|dock flex|sim tray|sim reader|housing|chassis|middle frame|sub[\s-]?board|charging coil|power button|volume button|home button|face id|buzzer|ringer|vibrat(?:or|er|ion)|taptic|earpiece|ear[\s-]?speaker|loud[\s-]?speaker|\bspeaker\b|flashlight|flash[\s-]?light|flash (?:flex|lamp)|motherboard|logic board|mainboard|back glass|rear glass|(?:main|volume|power|antenna|fingerprint|finger)\s*flex|\bflex\b|proximity|\bmic\b|microphone|peças?)\b/i;
+  /\b(touch\s*\+|lcd|oled|incell|tft|digitizer|service pack|display assembly|replacement screen|\bscreen\b|battery(?!\s*cover)|front camera|rear camera|back camera|camera module|(?:camera|c[aâ]mara|c[aâ]mera)\s*lens\s*pack|charging (flex|port|board)|charge flex|usb flex|dock flex|sim tray|sim reader|housing|chassis|middle frame|sub[\s-]?board|charging coil|power button|volume button|home button|face id|buzzer|ringer|vibrat(?:or|er|ion)|taptic|earpiece|ear[\s-]?speaker|loud[\s-]?speaker|\bspeaker\b|flashlight|flash[\s-]?light|flash (?:flex|lamp)|motherboard|logic board|mainboard|back glass|rear glass|(?:main|volume|power|antenna|fingerprint|finger)\s*flex|\bflex\b|proximity|\bmic\b|microphone|peças?)\b/i;
 
 const AUDIO_ACCESSORY_RE =
   /\b(bluetooth\s*speaker|bt\s*speaker|portable\s*speaker|soundbar|earphones?|headset|earbuds|\btws\b|handsfree|neck earphone)\b/i;
@@ -142,10 +142,13 @@ function isInternalJackPart(n: string): boolean {
   return true;
 }
 
+/** Match ``camera`` / Portuguese ``câmara`` / ``câmera`` before ``lens``. */
+const CAMERA_WORD = String.raw`(?:camera|c[aâ]mara|c[aâ]mera)`;
+
 /** Spare-part camera lens pack (Parts). Individual coloured ``CAMERA LENS`` titles are Accessories. */
 export function isCameraLensPackPart(n: string): boolean {
   if (/\b(front\s*camera|rear\s*camera|back\s*camera|camera\s*module)\b/i.test(n)) return false;
-  return /\bcamera\s*lens\s*pack\b/i.test(n);
+  return new RegExp(String.raw`\b${CAMERA_WORD}\s*lens\s*pack\b`, "i").test(n);
 }
 
 /**
@@ -155,10 +158,11 @@ export function isCameraLensPackPart(n: string): boolean {
 export function isExternalCameraLensProtector(n: string): boolean {
   if (/\b(front\s*camera|rear\s*camera|back\s*camera|camera\s*module)\b/i.test(n)) return false;
   if (isCameraLensPackPart(n)) return false;
+  const lensToken = String.raw`(?:${CAMERA_WORD}\s*lens|lente\s*c[aâ]mara|lens\s*ring|camera\s*glass|lens\s*glass)`;
   if (/\b(3[\s-]*in[\s-]*1|lens\s*complete|camera\s*lens\s*complete|lens\s*protect|protector)\b/i.test(n)) {
-    return /\b(camera\s*lens|lente\s*c[aâ]mara|lens\s*ring|camera\s*glass|lens\s*glass)\b/i.test(n);
+    return new RegExp(String.raw`\b${lensToken}\b`, "i").test(n);
   }
-  return /\b(camera\s*lens|lente\s*c[aâ]mara|lens\s*ring|camera\s*glass|lens\s*glass)\b/i.test(n);
+  return new RegExp(String.raw`\b${lensToken}\b`, "i").test(n);
 }
 
 /** @deprecated Use isCameraLensPackPart — only lens packs are Parts now. */
@@ -191,7 +195,7 @@ function isPartName(n: string): boolean {
  */
 /** Accessory / glass / lens titles that include a phone model name are not finished devices. */
 const FINISHED_DEVICE_BLOCK_RE =
-  /\b(cover|case|jelly|capa|capinha|funda|tempered|protector|full glue|privacy glass|charger|carregador|cable|cabo|earphone|headset|earbuds|tws|power bank|camera lens|lens complete|lens 3|3[\s-]*in[\s-]*1|cam(?:era)?\s*lens|back glass|rear glass|housing|digitizer|incell|oled|lcd)\b/i;
+  /\b(cover|case|jelly|capa|capinha|funda|tempered|protector|full glue|privacy glass|charger|carregador|cable|cabo|earphone|headset|earbuds|tws|power bank|camera lens|lens complete|lens 3|3[\s-]*in[\s-]*1|(?:cam(?:era)?|c[aâ]mara|c[aâ]mera)\s*lens|back glass|rear glass|housing|digitizer|incell|oled|lcd)\b/i;
 
 export function looksLikeFinishedDevice(name: string, extraHay = ""): boolean {
   const h = `${name} ${extraHay}`.toLowerCase();
@@ -224,11 +228,12 @@ function isAccessoryName(n: string): boolean {
 }
 
 function accessorySub(h: string): AccessoriesSubcategory {
-  if (looksLikeFinishedDevice(h)) return "device";
-  if (/\b(tempered|privacy glass|full glue|screen protect|normal glass|curved glass|pel[ií]cula|vidro templado)\b/i.test(h) && !/\b(lcd|oled|digitizer)\b/i.test(h)) {
+  // Lens colour rings / protectors before finished-device heuristic (titles still contain iPhone/Samsung).
+  if (isExternalCameraLensProtector(h)) {
     return "screen-protector";
   }
-  if (isExternalCameraLensProtector(h)) {
+  if (looksLikeFinishedDevice(h)) return "device";
+  if (/\b(tempered|privacy glass|full glue|screen protect|normal glass|curved glass|pel[ií]cula|vidro templado)\b/i.test(h) && !/\b(lcd|oled|digitizer)\b/i.test(h)) {
     return "screen-protector";
   }
   if (OUTER_CASE_RE.test(h)) {

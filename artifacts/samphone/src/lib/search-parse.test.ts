@@ -61,8 +61,12 @@ describe("catalog taxonomy", () => {
       "IPHONE 16 PRO MAX CAMERA LENS - Black Titanium",
       "IPHONE 16 PRO MAX CAMERA LENS - Desert Natural Brown",
       "IPHONE 16 PRO MAX CAMERA LENS - Natural Gray",
+      "IPHONE 17 PRO MAX CAMERA LENS - DEEP BLUE",
+      "IPHONE 17 PRO MAX CAMERA LENS - SILVER",
+      "IPHONE 17 PRO MAX CAMERA LENS - TITANIUM SILVER",
       "XIAOMI MI 10 LITE 5G CAMERA LENS BLACK",
       "SAMSUNG A04S/A047 CAMERA LENS BLACK",
+      "IPHONE 17 PRO MAX câmara LENS - Deep Blue",
     ]) {
       for (const catalogGroup of ["Accessories", "Original Accessories", "Phone Parts", ""]) {
         const p = { name, catalogGroup, taxonomyTop: "parts" as const };
@@ -74,11 +78,18 @@ describe("catalog taxonomy", () => {
     }
     const lens = classifyCatalogProduct({ name: "IPHONE 16 PRO MAX CAMERA LENS" });
     assert.equal(lens.typeId, "camera-lens-protector");
-    const pack = classifyCatalogProduct({ name: "IPHONE 16 PRO MAX CAMERA LENS PACK" });
-    assert.equal(pack.category, "parts");
-    assert.equal(pack.typeId, "camera-lens");
-    assert.equal(isRepairPartProduct({ name: "IPHONE 16 PRO MAX CAMERA LENS PACK" }), true);
-    assert.equal(isCustomerAccessoryProduct({ name: "IPHONE 16 PRO MAX CAMERA LENS PACK" }), false);
+    for (const packName of [
+      "IPHONE 16 PRO MAX CAMERA LENS PACK",
+      "IPHONE 17 PRO MAX CAMERA LENS PACK",
+      "IPHONE 17 PRO MAX câmara LENS PACK",
+      "SAMSUNG A04S CAMERA LENS PACK",
+    ]) {
+      const pack = classifyCatalogProduct({ name: packName, catalogGroup: "Accessories" });
+      assert.equal(pack.category, "parts", packName);
+      assert.equal(pack.typeId, "camera-lens", packName);
+      assert.equal(isRepairPartProduct({ name: packName }), true, packName);
+      assert.equal(isCustomerAccessoryProduct({ name: packName }), false, packName);
+    }
     for (const name of [
       "XIAOMI MI 10 LITE 5G BACK COVER DREAM WHITE",
       "XIAOMI MI 10 LITE 5G BACK COVER COSMIC GRAY",

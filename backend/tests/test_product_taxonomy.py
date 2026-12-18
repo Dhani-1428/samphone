@@ -72,12 +72,25 @@ def test_cable_vs_port():
     assert port["top"] == "parts" and port["sub"] == "charging-ports"
 
 
-def test_oem_camera_lens_are_parts_packaged_protectors_are_accessories():
+def test_camera_lens_colours_are_accessories_pack_is_parts():
     for title in (
+        "IPHONE 17 PRO MAX CAMERA LENS - DEEP BLUE",
+        "IPHONE 17 PRO MAX CAMERA LENS - SILVER",
+        "IPHONE 17 PRO MAX CAMERA LENS - TITANIUM SILVER",
         "IPHONE 18 PRO MAX CAMERA LENS",
+        "IPHONE 16 PRO MAX CAMERA LENS - Black Titanium",
         "XIAOMI MI 10 LITE 5G CAMERA LENS BLACK",
         "Xiaomi Mi 10 Lite 5g Camera Lens Black",
         "SAMSUNG A04S/A047 CAMERA LENS BLACK",
+    ):
+        asg = assign_taxonomy(title=title, category="Phone Parts")
+        assert asg["top"] == "accessories", title
+        assert asg["sub"] == "screen-protectors", title
+    for title in (
+        "IPHONE 17 PRO MAX CAMERA LENS PACK",
+        "IPHONE 16 PRO MAX CAMERA LENS PACK",
+        "IPHONE 15 CAMERA LENS PACK",
+        "SAMSUNG A04S CAMERA LENS PACK",
     ):
         asg = assign_taxonomy(title=title, category="Accessories")
         assert asg["top"] == "parts", title
@@ -94,8 +107,8 @@ def test_oem_camera_lens_are_parts_packaged_protectors_are_accessories():
     # Internal camera modules remain Parts.
     rear = assign_taxonomy(title="iPhone 15 Pro Max Rear Camera")
     assert rear["top"] == "parts" and rear["sub"] == "cameras"
-    # Packaged retail kits stay Accessories.
+    # Packaged retail kits / protector packs stay Accessories.
     kit = assign_taxonomy(title="Xiaomi Mi 10 Lite 5G Camera Lens 3-IN-1", category="Phone Parts")
     assert kit["top"] == "accessories"
-    pack = assign_taxonomy(title="iPhone 15 Camera Lens Protector Pack")
-    assert pack["top"] == "accessories"
+    protector = assign_taxonomy(title="iPhone 15 Camera Lens Protector Pack")
+    assert protector["top"] == "accessories"

@@ -486,7 +486,7 @@ export function classifyModelProduct(p: WooProduct): { kind: ModelTypeKind; type
   const fromApi = bucketFromApiLabel(catalogTypeLabel(p));
   // Stale API "cam-lens" / "camera-lens" labels: packs → Parts, others → Accessories.
   if (fromApi?.typeId === "cam-lens" || fromApi?.typeId === "camera-lens") {
-    if (/\bcamera\s*lens\s*pack\b/i.test(h)) return { kind: "part", typeId: "camera-lens" };
+    if (isOemCameraLensPart(h)) return { kind: "part", typeId: "camera-lens" };
     return { kind: "accessory", typeId: "camera-lens-protector" };
   }
   if (fromApi?.kind === "accessory") return fromApi;
