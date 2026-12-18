@@ -1394,6 +1394,80 @@ function modelQueryLabel(names: string[], modelSlug?: string): string {
   return (modelSlug || "").trim().replace(/[-_]+/g, " ").replace(/\s+/g, " ").trim();
 }
 
+/** Colours used in Woo slugs for BACK COVER+FRAME SKUs (e.g. iphone-17e-back-coverframe-black). */
+const MODEL_COVER_FRAME_SLUG_COLORS = [
+  "black",
+  "white",
+  "gold",
+  "silver",
+  "blue",
+  "red",
+  "green",
+  "pink",
+  "soft-pink",
+  "deep-blue",
+  "space-black",
+  "space-grey",
+  "space-gray",
+  "natural-titanium",
+  "desert-titanium",
+  "black-titanium",
+  "white-titanium",
+  "cosmic-orange",
+  "alpine-green",
+  "sky-blue",
+  "light-gold",
+  "cloud-white",
+] as const;
+
+/** Common accessory slug suffixes that live model lists sometimes omit (incl. Woo __trashed). */
+const MODEL_ACCESSORY_SLUG_SUFFIXES = [
+  "touch-display-hd-plus",
+  "touch-display-hd-plus__trashed",
+  "touch-lcd-hd-plus",
+  "touch-lcd-hd-plus__trashed",
+  "display-hd-plus",
+  "display-hd-plus__trashed",
+] as const;
+
+async function fetchWooProductBySlug(slug: string): Promise<WooProduct | null> {
+  const s = slug.trim().toLowerCase();
+  if (!s) return null;
+  try {
+    const data = await cloudFetchJson<CloudProduct>(`/woo/products/slug/${encodeURIComponent(s)}`, {
+      cache: "no-store",
+    });
+    return mapCloudProduct(data);
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Production model lists sometimes omit published PT members (placeholders / odd
+ * titles / __trashed slugs). Pull common COVER+FRAME + display SKUs by Woo slug
+ * and merge them into the model catalogue client-side.
+ */
+async function supplementModelCoverFrameSkus(
+  modelSlug: string | undefined,
+  existing: WooProduct[],
+): Promise<WooProduct[]> {
+  const base = (modelSlug || "").trim().toLowerCase().replace(/^\/+|\/+$/g, "");
+  if (!base || base.length < 4) return existing;
+  const have = new Set(existing.map((p) => p.id));
+  const slugs = [
+    ...MODEL_COVER_FRAME_SLUG_COLORS.flatMap((color) => [
+      `${base}-back-coverframe-${color}`,
+      `${base}-back-cover-frame-${color}`,
+    ]),
+    ...MODEL_ACCESSORY_SLUG_SUFFIXES.map((suffix) => `${base}-${suffix}`),
+  ];
+  const found = await Promise.all(slugs.map((slug) => fetchWooProductBySlug(slug)));
+  const extras = found.filter((p): p is WooProduct => Boolean(p && !have.has(p.id)));
+  if (!extras.length) return existing;
+  return mergeWooProducts([existing, extras]);
+}
+
 export async function fetchCloudProductsForModel(
   names: string[],
   brand?: string,
@@ -1421,6 +1495,12 @@ export async function fetchCloudProductsForModel(
     onProgress?.(items, total);
   };
 
+  const finish = async (items: WooProduct[]) => {
+    const merged = await supplementModelCoverFrameSkus(modelSlug, items);
+    if (merged.length) remember(merged, merged.length);
+    return peekModelCatalogMemory(brand, modelSlug, names, aud);
+  };
+
   if (modelQuery.model) {
     try {
       // The API returns category products and title-matched accessories together.
@@ -1433,11 +1513,12 @@ export async function fetchCloudProductsForModel(
       );
       if (first.items.length > 0) {
         remember(first.items, first.total || first.items.length);
+        let all = first.items;
         if (first.hasMore) {
-          const all = await fetchCloudAllProducts(modelQuery, CLOUD_LIST_MAX_PAGES, remember);
+          all = await fetchCloudAllProducts(modelQuery, CLOUD_LIST_MAX_PAGES, remember);
           remember(all, Math.max(first.total || 0, all.length));
         }
-        return peekModelCatalogMemory(brand, modelSlug, names, aud);
+        return finish(all);
       }
     } catch {
       /* fall back to title search */
@@ -1465,7 +1546,9 @@ export async function fetchCloudProductsForModel(
     if (n.length >= 5 && n.length <= 48) unique.push(n);
   }
   const queries = unique.slice(0, 2);
-  if (queries.length === 0) return cached ?? [];
+  if (queries.length === 0) {
+    return finish(cached.length ? cached : []);
+  }
 
   // Cap fallback to 2 pages per query so empty-slug recovery still feels instant.
   const bags = await Promise.all(
@@ -1478,9 +1561,7 @@ export async function fetchCloudProductsForModel(
     }),
   );
   const merged = mergeWooProducts(bags);
-  if (merged.length) rememberModelCatalog(cacheKey, merged);
-  if (merged.length) onProgress?.(merged, merged.length);
-  return merged.length ? merged : cached ?? [];
+  return finish(merged.length ? merged : cached.length ? cached : []);
 }
 
 export async function fetchCloudRelated(productId: string): Promise<WooProduct[]> {
