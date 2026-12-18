@@ -49,7 +49,12 @@ class ProductRepository:
     def _sql_exclude_orphan_variations(self, alias: str = "p") -> str:
         """
         Hide WooCommerce posts wrongly tagged product_type=variation,
-        and Soft Jelly / MagSafe titles published as \"PARENT - Color\" SKUs.
+        and legacy Soft Jelly / MagSafe titles published as \"PARENT - Color\" SKUs
+        (dash required between product family and colour).
+
+        Current commerce titles use \"… SOFT JELLY PINK\" (no dash) and are NOT
+        matched by these regexes — they remain visible. Colour collapse on browse
+        is handled separately in product_variants.
         """
         posts_alias = alias
         return f"""

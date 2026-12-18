@@ -64,9 +64,397 @@ CHANGED_META_KEYS = PRICE_META_KEYS + (
 # Rotating cursor for background price catch-up.
 _price_sync_after_id = 0
 
+# Attachment posts referenced by product thumbnail / gallery meta.
+ATTACHMENT_META_KEYS = (
+    "_wp_attached_file",
+    "_wp_attachment_metadata",
+    "_wp_attachment_image_alt",
+)
+
 
 def _env(name: str, default: str = "") -> str:
     return os.environ.get(name, default).strip()
+
+
+def _collect_attachment_ids_from_meta(meta_rows: Iterable[dict]) -> list[int]:
+    """Parse _thumbnail_id and _product_image_gallery values into unique attachment IDs."""
+    ids: set[int] = set()
+    for m in meta_rows:
+        key = str(m.get("meta_key") or "")
+        val = "" if m.get("meta_value") is None else str(m.get("meta_value"))
+        if key == "_thumbnail_id" and val.isdigit():
+            ids.add(int(val))
+        elif key == "_product_image_gallery" and val.strip():
+            for part in val.split(","):
+                part = part.strip()
+                if part.isdigit():
+                    ids.add(int(part))
+    return sorted(ids)
+
+
+def sync_names_and_titles(*, since_minutes: int = 180, limit: int = 2000) -> dict[str, Any]:
+    """
+    Sync product post_title / post_name / content excerpt from live → clone.
+
+    Used by the optional SYNC_TITLES background loop in server.py. Safe no-op
+    when LIVE_MYSQL_* is unset. Idempotent UPSERT of product posts only
+    (never writes to live).
+    """
+    if not live_configured():
+        return {"ok": False, "skipped": True, "reason": "LIVE_MYSQL_* not configured (read-only sync source)"}
+
+    catalog = get_catalog_db()
+    if not catalog.configured():
+        return {"ok": False, "error": "Catalog MySQL not configured"}
+
+    try:
+        live = connect_live(read_only=True)
+    except CircuitOpenError as exc:
+        return mark_sync_skipped(str(exc))
+    except Exception as exc:
+        logger.warning("Title sync connect failed: %s", exc)
+        return {"ok": False, "error": str(exc), "stale_if_error": True}
+
+    prefix = _env("WP_TABLE_PREFIX", "wp_")
+    started = time.time()
+    posts: list[dict] = []
+    try:
+        with live.cursor() as cur:
+            cur.execute(
+                f"""
+                SELECT ID, post_title, post_name, post_content, post_excerpt, post_status, post_type,
+                       post_date, post_modified
+                FROM `{prefix}posts`
+                WHERE post_type='product'
+                  AND post_modified >= (NOW() - INTERVAL %s MINUTE)
+                ORDER BY post_modified DESC
+                LIMIT %s
+                """,
+                (int(since_minutes), int(limit)),
+            )
+            posts = list(cur.fetchall() or [])
+    except Exception as exc:
+        logger.warning("Title sync read failed: %s", exc)
+        return {"ok": False, "error": str(exc), "stale_if_error": True}
+    finally:
+        try:
+            live.close()
+        except Exception:
+            pass
+
+    changed = 0
+    with catalog.connect() as conn:
+        with conn.cursor() as cur:
+            for p in posts:
+                cur.execute(
+                    f"""
+                    INSERT INTO `{prefix}posts`
+                      (ID, post_author, post_date, post_date_gmt, post_content, post_title, post_excerpt,
+                       post_status, comment_status, ping_status, post_password, post_name, to_ping, pinged,
+                       post_modified, post_modified_gmt, post_content_filtered, post_parent, guid, menu_order,
+                       post_type, post_mime_type, comment_count)
+                    VALUES
+                      (%s, 1, %s, %s, %s, %s, %s,
+                       %s, 'closed', 'closed', '', %s, '', '',
+                       %s, %s, '', 0, '', 0,
+                       %s, '', 0)
+                    ON DUPLICATE KEY UPDATE
+                      post_title=VALUES(post_title),
+                      post_name=VALUES(post_name),
+                      post_content=VALUES(post_content),
+                      post_excerpt=VALUES(post_excerpt),
+                      post_status=VALUES(post_status),
+                      post_modified=VALUES(post_modified),
+                      post_modified_gmt=VALUES(post_modified_gmt)
+                    """,
+                    (
+                        int(p["ID"]),
+                        p["post_date"],
+                        p["post_date"],
+                        p.get("post_content") or "",
+                        p.get("post_title") or "",
+                        p.get("post_excerpt") or "",
+                        p.get("post_status") or "publish",
+                        p.get("post_name") or "",
+                        p["post_modified"],
+                        p["post_modified"],
+                        p.get("post_type") or "product",
+                    ),
+                )
+                changed += 1
+        conn.commit()
+
+    result = {
+        "ok": True,
+        "changed_posts": changed,
+        "ms": int((time.time() - started) * 1000),
+    }
+    mark_sync_ok(result)
+    return result
+
+
+def sync_term_names(*, limit: int = 5000) -> dict[str, Any]:
+    """
+    Sync product_cat / product_brand term names+slugs from live → clone.
+
+    Idempotent UPSERT on terms table only. Does not delete clone terms.
+    """
+    if not live_configured():
+        return {"ok": False, "skipped": True, "reason": "LIVE_MYSQL_* not configured (read-only sync source)"}
+
+    catalog = get_catalog_db()
+    if not catalog.configured():
+        return {"ok": False, "error": "Catalog MySQL not configured"}
+
+    try:
+        live = connect_live(read_only=True)
+    except CircuitOpenError as exc:
+        return mark_sync_skipped(str(exc))
+    except Exception as exc:
+        logger.warning("Term name sync connect failed: %s", exc)
+        return {"ok": False, "error": str(exc), "stale_if_error": True}
+
+    prefix = _env("WP_TABLE_PREFIX", "wp_")
+    started = time.time()
+    terms: list[dict] = []
+    try:
+        with live.cursor() as cur:
+            cur.execute(
+                f"""
+                SELECT t.term_id, t.name, t.slug, t.term_group
+                FROM `{prefix}terms` t
+                INNER JOIN `{prefix}term_taxonomy` tt ON tt.term_id = t.term_id
+                WHERE tt.taxonomy IN ('product_cat', 'product_brand', 'pa_brand', 'product_tag')
+                ORDER BY t.term_id ASC
+                LIMIT %s
+                """,
+                (int(limit),),
+            )
+            terms = list(cur.fetchall() or [])
+    except Exception as exc:
+        logger.warning("Term name sync read failed: %s", exc)
+        return {"ok": False, "error": str(exc), "stale_if_error": True}
+    finally:
+        try:
+            live.close()
+        except Exception:
+            pass
+
+    updated = 0
+    with catalog.connect() as conn:
+        with conn.cursor() as cur:
+            for t in terms:
+                cur.execute(
+                    f"""
+                    INSERT INTO `{prefix}terms` (term_id, name, slug, term_group)
+                    VALUES (%s, %s, %s, %s)
+                    ON DUPLICATE KEY UPDATE
+                      name=VALUES(name),
+                      slug=VALUES(slug),
+                      term_group=VALUES(term_group)
+                    """,
+                    (
+                        int(t["term_id"]),
+                        t.get("name") or "",
+                        t.get("slug") or "",
+                        int(t.get("term_group") or 0),
+                    ),
+                )
+                updated += 1
+        conn.commit()
+
+    result = {
+        "ok": True,
+        "term_rows": updated,
+        "ms": int((time.time() - started) * 1000),
+    }
+    mark_sync_ok(result)
+    return result
+
+
+def sync_attachment_posts(
+    *,
+    since_minutes: int = 180,
+    product_limit: int = 2000,
+    attachment_limit: int = 5000,
+) -> dict[str, Any]:
+    """
+    Copy attachment posts + _wp_attached_file meta for product thumbnails/galleries.
+
+    Root cause of broken clone images: product meta syncs `_thumbnail_id` but the
+    referenced `post_type=attachment` rows (and `_wp_attached_file`) were never
+    copied. This is idempotent (UPSERT by ID) and never writes to live.
+
+    Soft Jelly / MagSafe colour SKUs are included whenever their product posts
+    appear in the recent-change window — no product-type skip.
+    """
+    if not live_configured():
+        return {"ok": False, "skipped": True, "reason": "LIVE_MYSQL_* not configured (read-only sync source)"}
+
+    catalog = get_catalog_db()
+    if not catalog.configured():
+        return {"ok": False, "error": "Catalog MySQL not configured"}
+
+    try:
+        live = connect_live(read_only=True)
+    except CircuitOpenError as exc:
+        return mark_sync_skipped(str(exc))
+    except Exception as exc:
+        logger.warning("Attachment sync connect failed: %s", exc)
+        return {"ok": False, "error": str(exc), "stale_if_error": True}
+
+    prefix = _env("WP_TABLE_PREFIX", "wp_")
+    started = time.time()
+    product_ids: list[int] = []
+    attachment_ids: list[int] = []
+    attachment_posts: list[dict] = []
+    attachment_meta: list[dict] = []
+    try:
+        with live.cursor() as cur:
+            cur.execute(
+                f"""
+                SELECT ID
+                FROM `{prefix}posts`
+                WHERE post_type='product'
+                  AND post_modified >= (NOW() - INTERVAL %s MINUTE)
+                ORDER BY post_modified DESC
+                LIMIT %s
+                """,
+                (int(since_minutes), int(product_limit)),
+            )
+            product_ids = [int(r["ID"]) for r in (cur.fetchall() or [])]
+            if not product_ids:
+                return {
+                    "ok": True,
+                    "product_ids": 0,
+                    "attachment_posts": 0,
+                    "meta_rows": 0,
+                    "ms": int((time.time() - started) * 1000),
+                }
+
+            ph = ",".join(["%s"] * len(product_ids))
+            cur.execute(
+                f"""
+                SELECT post_id, meta_key, meta_value
+                FROM `{prefix}postmeta`
+                WHERE post_id IN ({ph})
+                  AND meta_key IN ('_thumbnail_id', '_product_image_gallery')
+                """,
+                product_ids,
+            )
+            thumb_meta = list(cur.fetchall() or [])
+            attachment_ids = _collect_attachment_ids_from_meta(thumb_meta)[: int(attachment_limit)]
+            if not attachment_ids:
+                return {
+                    "ok": True,
+                    "product_ids": len(product_ids),
+                    "attachment_posts": 0,
+                    "meta_rows": 0,
+                    "ms": int((time.time() - started) * 1000),
+                }
+
+            aph = ",".join(["%s"] * len(attachment_ids))
+            cur.execute(
+                f"""
+                SELECT ID, post_author, post_date, post_date_gmt, post_content, post_title, post_excerpt,
+                       post_status, comment_status, ping_status, post_password, post_name, to_ping, pinged,
+                       post_modified, post_modified_gmt, post_content_filtered, post_parent, guid, menu_order,
+                       post_type, post_mime_type, comment_count
+                FROM `{prefix}posts`
+                WHERE ID IN ({aph}) AND post_type='attachment'
+                """,
+                attachment_ids,
+            )
+            attachment_posts = list(cur.fetchall() or [])
+            key_ph = ",".join(["%s"] * len(ATTACHMENT_META_KEYS))
+            cur.execute(
+                f"""
+                SELECT post_id, meta_key, meta_value
+                FROM `{prefix}postmeta`
+                WHERE post_id IN ({aph})
+                  AND meta_key IN ({key_ph})
+                """,
+                attachment_ids + list(ATTACHMENT_META_KEYS),
+            )
+            attachment_meta = list(cur.fetchall() or [])
+    except Exception as exc:
+        logger.warning("Attachment sync read failed: %s", exc)
+        return {"ok": False, "error": str(exc), "stale_if_error": True}
+    finally:
+        try:
+            live.close()
+        except Exception:
+            pass
+
+    posts_upserted = 0
+    meta_updated = 0
+    with catalog.connect() as conn:
+        with conn.cursor() as cur:
+            for p in attachment_posts:
+                cur.execute(
+                    f"""
+                    INSERT INTO `{prefix}posts`
+                      (ID, post_author, post_date, post_date_gmt, post_content, post_title, post_excerpt,
+                       post_status, comment_status, ping_status, post_password, post_name, to_ping, pinged,
+                       post_modified, post_modified_gmt, post_content_filtered, post_parent, guid, menu_order,
+                       post_type, post_mime_type, comment_count)
+                    VALUES
+                      (%s, %s, %s, %s, %s, %s, %s,
+                       %s, %s, %s, %s, %s, %s, %s,
+                       %s, %s, %s, %s, %s, %s,
+                       %s, %s, %s)
+                    ON DUPLICATE KEY UPDATE
+                      post_title=VALUES(post_title),
+                      post_name=VALUES(post_name),
+                      post_content=VALUES(post_content),
+                      post_excerpt=VALUES(post_excerpt),
+                      post_status=VALUES(post_status),
+                      post_mime_type=VALUES(post_mime_type),
+                      guid=VALUES(guid),
+                      post_parent=VALUES(post_parent),
+                      post_modified=VALUES(post_modified),
+                      post_modified_gmt=VALUES(post_modified_gmt)
+                    """,
+                    (
+                        int(p["ID"]),
+                        int(p.get("post_author") or 1),
+                        p.get("post_date"),
+                        p.get("post_date_gmt") or p.get("post_date"),
+                        p.get("post_content") or "",
+                        p.get("post_title") or "",
+                        p.get("post_excerpt") or "",
+                        p.get("post_status") or "inherit",
+                        p.get("comment_status") or "closed",
+                        p.get("ping_status") or "closed",
+                        p.get("post_password") or "",
+                        p.get("post_name") or "",
+                        p.get("to_ping") or "",
+                        p.get("pinged") or "",
+                        p.get("post_modified"),
+                        p.get("post_modified_gmt") or p.get("post_modified"),
+                        p.get("post_content_filtered") or "",
+                        int(p.get("post_parent") or 0),
+                        p.get("guid") or "",
+                        int(p.get("menu_order") or 0),
+                        p.get("post_type") or "attachment",
+                        p.get("post_mime_type") or "",
+                        int(p.get("comment_count") or 0),
+                    ),
+                )
+                posts_upserted += 1
+            meta_updated = _upsert_meta_rows(cur, prefix, attachment_meta)
+        conn.commit()
+
+    result = {
+        "ok": True,
+        "product_ids": len(product_ids),
+        "attachment_ids_requested": len(attachment_ids),
+        "attachment_posts": posts_upserted,
+        "meta_rows": meta_updated,
+        "ms": int((time.time() - started) * 1000),
+    }
+    mark_sync_ok(result)
+    return result
 
 
 def _upsert_meta_rows(cur, prefix: str, meta_rows: Iterable[dict]) -> int:
@@ -599,6 +987,14 @@ def sync_catalog_tick(
             "pt_source": pt_source_status(),
             "stale_if_error": True,
         }
+    # Keep attachment posts in lockstep with thumbnail/gallery meta (idempotent).
+    attachments: dict[str, Any] = {"ok": False, "skipped": True, "reason": "deferred"}
+    if changed.get("ok"):
+        try:
+            attachments = sync_attachment_posts(since_minutes=since_minutes)
+        except Exception as exc:
+            logger.warning("Attachment sync tick failed: %s", exc)
+            attachments = {"ok": False, "error": str(exc), "stale_if_error": True}
     prices = sync_price_meta_batch(batch_size=price_batch_size)
     public = None
     orders = None
@@ -617,16 +1013,21 @@ def sync_catalog_tick(
     invalidation = _invalidate_website_caches_after_sync(changed, prices)
     ok = bool(changed.get("ok") and prices.get("ok"))
     if ok:
-        mark_sync_ok({"changed": changed, "prices": prices})
+        mark_sync_ok({"changed": changed, "prices": prices, "attachments": attachments})
     return {
         "ok": ok,
         "changed": changed,
+        "attachments": attachments,
         "prices": prices,
         "public_prices": public,
         "orders": orders,
         "cache_invalidation": invalidation,
         "pt_source": pt_source_status(),
-        "stale_if_error": bool(changed.get("stale_if_error") or prices.get("stale_if_error")),
+        "stale_if_error": bool(
+            changed.get("stale_if_error")
+            or prices.get("stale_if_error")
+            or attachments.get("stale_if_error")
+        ),
     }
 
 
@@ -647,5 +1048,11 @@ if __name__ == "__main__":
         print(sync_orders())
     elif "--prices" in sys.argv:
         print(sync_price_meta(batch_size=500, after_id=0, max_products=None))
+    elif "--attachments" in sys.argv:
+        print(sync_attachment_posts(since_minutes=24 * 60, product_limit=5000, attachment_limit=10000))
+    elif "--titles" in sys.argv:
+        print(sync_names_and_titles())
+    elif "--terms" in sys.argv:
+        print(sync_term_names())
     else:
         print(sync_catalog_tick())
