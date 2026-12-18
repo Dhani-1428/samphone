@@ -38,6 +38,14 @@
 
 **Fix:** `CatalogImage` maps empty/placeholder URLs to neutral SVG fallback (cards already had a similar fallback).
 
+### E. Frontend undid backend membership (follow-up)
+
+**Symptom:** Even after API returned placeholders, model pages still hid them.
+
+**Cause:** `filterCatalogForCustomer` always required `catalogHasRealImage`.
+
+**Fix:** Optional `{ requireImage: false }` — used by `ModelCatalogPage` and BrandPage model view; browse/search keep the default image gate.
+
 ## Sync layer
 
 Reviewed `jobs/sync_catalog.py`:
