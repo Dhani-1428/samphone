@@ -100,6 +100,10 @@ function Router() {
       <Route path="/multi-brand">
         <Layout><MultiBrand /></Layout>
       </Route>
+      {/* Nested brand/model must be registered before /brand/:slug */}
+      <Route path="/brand/:brand/:model">
+        {(params) => <Redirect to={`/model/${params.brand}/${params.model}`} />}
+      </Route>
       <Route path="/brand/:slug">
         <Layout><BrandPage /></Layout>
       </Route>

@@ -180,14 +180,18 @@ function SectionHeading({
 export default function ModelCatalogPage() {
   const params = useParams<{ brand: string; family?: string; model: string }>();
   const brand = params.brand ?? "iphone";
+  // /model/:brand/:model → second segment is the model (fetch products).
+  // /model/:brand/:family/:model → three-segment nav links.
+  // Previous logic treated two-segment URLs as family-only and skipped the API
+  // fetch, which emptied live model pages like /model/apple/iphone-17-pro-max.
   const family = params.family ?? params.model ?? "iphones";
-  const model = params.family ? params.model : undefined;
+  const model = params.model;
   const { t } = useLang();
   const { user } = useAuth();
   const audience = pricingAudience(user);
   const { products, loading: catalogLoading, error: catalogError } = useProductCatalog();
   const [remote, setRemote] = useState<WooProduct[] | null>(null);
-  const [modelFetching, setModelFetching] = useState(() => Boolean(params.family && params.model));
+  const [modelFetching, setModelFetching] = useState(() => Boolean(params.model));
   const [partType, setPartType] = useState<string | null>(null);
   const [accType, setAccType] = useState<string | null>(null);
 
