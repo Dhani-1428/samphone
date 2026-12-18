@@ -13,7 +13,7 @@
     "serve": "vite preview --config vite.config.ts --host 0.0.0.0",
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "test:search": "node --experimental-strip-types --test src/lib/search-parse.test.ts src/lib/model-aliases.test.ts",
-    "test:frontend": "node --experimental-strip-types --test src/lib/search-parse.test.ts src/lib/model-aliases.test.ts src/lib/nav-model-menu.test.ts src/lib/catalog-image.test.ts src/lib/model-route-params.test.ts src/lib/account-safe.test.ts",
+    "test:frontend": "node --experimental-strip-types --test src/lib/search-parse.test.ts src/lib/model-aliases.test.ts src/lib/nav-model-menu.test.ts src/lib/catalog-image.test.ts src/lib/model-route-params.test.ts src/lib/account-safe.test.ts src/lib/placeholder-image-borrow.test.ts",
     "test:perf-bundle": "node ./scripts/measure-bundle.mjs",
     "audit:taxonomy": "node --experimental-strip-types scripts/audit-catalog-taxonomy.mjs"
   },

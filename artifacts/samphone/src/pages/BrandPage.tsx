@@ -31,6 +31,7 @@ import { compareModelSerial } from "@/lib/model-sort";
 import { fetchCloudAllModels } from "@/lib/samphone-cloud";
 import { assignNavFamily, canonicalMenuLabel, isCatalogDeviceModel, menuBrandsForModel, menuLabelKey } from "@/lib/nav-model-menu";
 import { filterCatalogForCustomer, pricingAudience, type PriceUser } from "@/lib/customer-price";
+import { borrowPlaceholderImages } from "@/lib/placeholder-image-borrow";
 import {
   familiesForBrandSlug,
   familySearchQuery,
@@ -526,7 +527,8 @@ export default function BrandPage() {
   const brandProducts = useMemo(() => {
     const merged = mergeProducts(remoteBrand, remoteModel ?? [], catalogBrandProducts);
     // Model membership must keep Woo placeholders; brand browse still hides them.
-    return filterCatalogForCustomer(merged, user, { requireImage: !selectedModel });
+    const filtered = filterCatalogForCustomer(merged, user, { requireImage: !selectedModel });
+    return selectedModel ? borrowPlaceholderImages(filtered) : filtered;
   }, [catalogBrandProducts, remoteBrand, remoteModel, user, selectedModel]);
 
   const models = useMemo(() => {

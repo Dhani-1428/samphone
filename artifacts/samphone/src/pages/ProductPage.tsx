@@ -13,6 +13,7 @@ import { toDisplayedCatalogPrice, vatShelfNoteKey } from "@/lib/vat-display";
 import { buildProductGallery } from "@/data/product-media";
 import { fetchProductById, fetchRelatedProducts, swatchesWithOwnPhoto, wooCartKey, colorCartSlug, catalogInStock, catalogMaxQty, type WooProduct } from "@/lib/woocommerce";
 import { normalizeCatalogImageUrl } from "@/config/samphone";
+import { borrowPlaceholderImages } from "@/lib/placeholder-image-borrow";
 import {
   catalogCompareAtPrice,
   formatEuroTight,
@@ -274,7 +275,7 @@ function specLabel(
 
 function WooProductView({
   cartKey,
-  wooProduct,
+  wooProduct: wooProductRaw,
   related,
   catalog,
   colorIdx,
@@ -287,6 +288,11 @@ function WooProductView({
   colorIdx: number;
   setColorIdx: (n: number) => void;
 }) {
+  const wooProduct = useMemo(() => {
+    const pool = [wooProductRaw, ...related, ...catalog];
+    return borrowPlaceholderImages(pool)[0] ?? wooProductRaw;
+  }, [wooProductRaw, related, catalog]);
+
   const { t, lang } = useLang();
   const { user } = useAuth();
   const { displayFormatted, displayCents } = useCustomerProductPrice(wooProduct);

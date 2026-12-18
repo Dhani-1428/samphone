@@ -88,7 +88,14 @@ export default function WooProductCard({ product, priceUnavailableLabel, compact
           <CatalogImage
             key={imageUrl || "placeholder"}
             src={imgOk && imageUrl ? imageUrl : PLACEHOLDER}
-            alt={product.images?.[0]?.alt || product.name}
+            alt={
+              imageUrl
+                ? (() => {
+                    const alt = product.images?.[0]?.alt?.trim() || "";
+                    return alt && !/placeholder|awaiting product image/i.test(alt) ? alt : title;
+                  })()
+                : title
+            }
             className="h-full w-full object-contain object-center"
             loading="lazy"
             decoding="async"

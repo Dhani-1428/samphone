@@ -37,6 +37,7 @@ import { useProductCatalog } from "@/contexts/ProductCatalogContext";
 import { useAuth } from "@/contexts/AuthContext";
 import { filterCatalogForCustomer, pricingAudience } from "@/lib/customer-price";
 import { resolveModelCatalogParams } from "@/lib/model-route-params";
+import { borrowPlaceholderImages } from "@/lib/placeholder-image-borrow";
 
 function parseModelName(slug: string): string {
   if (slug === "iphones") return "iPhones";
@@ -269,7 +270,8 @@ export default function ModelCatalogPage() {
       );
     })();
     // Keep placeholder-only SKUs — backend model membership already includes them.
-    return filterCatalogForCustomer(raw, user, { requireImage: false });
+    // Borrow same-model/same-colour sibling photos when Woo only has placeholder.
+    return borrowPlaceholderImages(filterCatalogForCustomer(raw, user, { requireImage: false }));
   }, [model, remote, products, brand, family, user]);
 
   const { parts, accessories } = useMemo(() => splitModelCatalog(modelProducts), [modelProducts]);
