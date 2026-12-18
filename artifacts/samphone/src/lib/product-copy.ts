@@ -210,3 +210,21 @@ export function buildProductCopy(
     html,
   };
 }
+
+
+/** True when brand should be shown as “For …” (device family) rather than part brand. */
+export function productBrandIsDeviceFamily(
+  product: Pick<WooProduct, "brand" | "name" | "categories" | "partType" | "specs">,
+): boolean {
+  const brand = (product.brand || product.specs?.Brand || product.specs?.For || "").trim();
+  if (!brand) return false;
+  const title = `${product.name || ""} ${product.partType || ""} ${(product.categories || []).map((c) => c.name).join(" ")}`;
+  const hay = `${brand} ${title}`.toLowerCase();
+  if (/\b(iphone|ipad|galaxy|samsung|xiaomi|redmi|poco|pixel|huawei|honor|oppo|realme|vivo|motorola|oneplus)\b/.test(hay)) {
+    // Accessory/part titles still use device brand as “For”.
+    if (/\b(cover|case|jelly|glass|lcd|oled|battery|flex|frame|charger|cable|tool)\b/i.test(product.name || "")) {
+      return true;
+    }
+  }
+  return Boolean(product.specs?.For);
+}
