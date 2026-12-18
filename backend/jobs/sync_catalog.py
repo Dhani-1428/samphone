@@ -57,6 +57,8 @@ CHANGED_META_KEYS = PRICE_META_KEYS + (
     "_wc_average_rating",
     "_wc_review_count",
     "_product_image_gallery",
+    # Required for PDP attributes / colour options (was omitted → empty attributes[]).
+    "_product_attributes",
 )
 
 # Rotating cursor for background price catch-up.

@@ -8,6 +8,7 @@ import { normalizeCatalogImageUrl } from "@/config/samphone";
 export interface WooProductAttribute {
   id: number;
   name: string;
+  slug?: string;
   position?: number;
   visible?: boolean;
   variation?: boolean;

@@ -408,6 +408,18 @@ def clean_description(html: str) -> str:
     return re.sub(r"\s+", " ", text).strip()
 
 
+def is_title_only_description(description: str, title: str) -> bool:
+    """True when catalog text is empty or only repeats the product title (not manufacturer copy)."""
+    desc = re.sub(r"[^a-z0-9]+", "", (description or "").lower())
+    tit = re.sub(r"[^a-z0-9]+", "", (title or "").lower())
+    if not desc:
+        return True
+    if tit and desc == tit:
+        return True
+    # Extremely short leftover after cleaning is not usable product copy.
+    return len(desc) < 24
+
+
 # WooCommerce category names that are accessories/parts groups, not phone models.
 GENERIC_MODEL_CATS = {
     "full glue glass",

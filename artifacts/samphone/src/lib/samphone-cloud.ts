@@ -361,6 +361,7 @@ export function mapCloudProduct(p: CloudProduct): WooProduct | null {
     stock_status: p.in_stock === false ? "outofstock" : "instock",
     stock_quantity: typeof p.stock_quantity === "number" && Number.isFinite(p.stock_quantity) ? p.stock_quantity : undefined,
     specs: p.specs && typeof p.specs === "object" ? p.specs : undefined,
+    attributes: mapCloudAttributes(p.attributes),
     colorVariants: colorNames(p.color_variants),
     colorSwatches: fillColorSwatchImages(parseColorSwatches(p.color_variants), imageList(p)),
     brand: p.brand,
@@ -374,6 +375,38 @@ export function mapCloudProduct(p: CloudProduct): WooProduct | null {
     modelLabel: rawModel ? capitalizeGalaxyJ(rawModel) : undefined,
     newArrival: Boolean(p.new_arrival),
   });
+}
+
+function mapCloudAttributes(raw: unknown): WooProduct["attributes"] {
+  if (!Array.isArray(raw) || raw.length === 0) return undefined;
+  const out: NonNullable<WooProduct["attributes"]> = [];
+  for (const row of raw) {
+    if (!row || typeof row !== "object") continue;
+    const o = row as {
+      id?: number | string;
+      name?: string;
+      slug?: string;
+      options?: unknown;
+      visible?: boolean;
+      variation?: boolean;
+      position?: number;
+    };
+    const name = typeof o.name === "string" ? o.name.trim() : "";
+    const options = Array.isArray(o.options)
+      ? o.options.map((x) => String(x).trim()).filter(Boolean)
+      : [];
+    if (!name && options.length === 0) continue;
+    out.push({
+      id: typeof o.id === "number" && Number.isFinite(o.id) ? o.id : 0,
+      name: name || o.slug || "Attribute",
+      slug: typeof o.slug === "string" ? o.slug : undefined,
+      options,
+      visible: o.visible,
+      variation: o.variation,
+      position: typeof o.position === "number" ? o.position : undefined,
+    });
+  }
+  return out.length ? out : undefined;
 }
 
 function parseColorSwatches(raw: unknown): WooProduct["colorSwatches"] {

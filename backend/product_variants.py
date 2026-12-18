@@ -100,18 +100,47 @@ def _is_color_attribute(name: str, slug: str = "") -> bool:
     return any(token in compact for token in ("color", "colour", "cor", "cores"))
 
 
+def _decode_woo_attr_label(raw: str) -> str:
+    text = (raw or "").replace("&amp;", "&").replace("&#038;", "&")
+    return _normalize_label(text)
+
+
 def parse_product_attributes_meta(raw: str | None) -> list[dict[str, Any]]:
     """Parse WooCommerce `_product_attributes` PHP-serialized meta into REST-like attrs."""
     text = raw or ""
-    if not text:
+    if not text or text.strip() in {"a:0:{}", "N;"}:
         return []
     names = re.findall(r's:4:"name";s:\d+:"([^"]+)"', text)
     values = re.findall(r's:5:"value";s:\d+:"([^"]*)"', text)
+    visibles = re.findall(r's:10:"is_visible";i:(\d+)', text)
+    variations = re.findall(r's:12:"is_variation";i:(\d+)', text)
     out: list[dict[str, Any]] = []
-    for name, value in zip(names, values):
-        options = [_normalize_label(part) for part in str(value).split("|") if _normalize_label(part)]
-        slug = re.sub(r"[^a-z0-9]+", "-", (name or "").lower()).strip("-")
-        out.append({"name": name, "slug": slug, "options": options})
+    for idx, (name, value) in enumerate(zip(names, values)):
+        options = [
+            _decode_woo_attr_label(part)
+            for part in str(value).split("|")
+            if _decode_woo_attr_label(part)
+        ]
+        label = _decode_woo_attr_label(name) or (name or "").strip()
+        if not label and not options:
+            continue
+        slug = re.sub(r"[^a-z0-9]+", "-", (label or name or "").lower()).strip("-")
+        visible = True
+        if idx < len(visibles):
+            visible = visibles[idx] == "1"
+        is_variation = False
+        if idx < len(variations):
+            is_variation = variations[idx] == "1"
+        out.append(
+            {
+                "id": 0,
+                "name": label or name,
+                "slug": slug,
+                "options": options,
+                "visible": visible,
+                "variation": is_variation,
+            }
+        )
     return out
 
 

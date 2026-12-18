@@ -20,7 +20,7 @@ from wholesale import (
     sanitize_products,
 )
 from catalog_images import is_placeholder_image, product_has_real_image, real_image_urls
-from woocommerce_classify import classify, clean_description, nice, phone_brand
+from woocommerce_classify import classify, clean_description, is_title_only_description, nice, phone_brand
 
 logger = logging.getLogger(__name__)
 
@@ -671,10 +671,21 @@ class CatalogService:
         )
         meta_cls["taxonomy_top"] = asg["top"]
         meta_cls["taxonomy_sub"] = asg["sub"]
+        attributes = row.get("attributes") or []
         description = ""
+        has_catalog_description = False
         if include_description:
-            content = row.get("description") or row.get("short_description") or ""
-            description = clean_description(content) or f"{title} — available at Samphone, Lisboa."
+            raw_content = (row.get("description") or "").strip()
+            raw_excerpt = (row.get("short_description") or "").strip()
+            content = raw_content or raw_excerpt
+            cleaned = clean_description(content)
+            # Never invent manufacturer copy when Woo only has a title (or empty body).
+            if cleaned and not is_title_only_description(cleaned, title_raw):
+                description = cleaned
+                has_catalog_description = True
+            else:
+                description = ""
+                has_catalog_description = False
 
         compare_at = None
         raw_compare = row.get("override_compare_at")
@@ -685,6 +696,37 @@ class CatalogService:
                     compare_at = round(ca, 2)
             except (TypeError, ValueError):
                 compare_at = None
+
+        # Base identity specs + real WooCommerce attribute options (no invented fields).
+        specs: dict[str, str] = {
+            "Condition": "New",
+            "Brand": brand,
+        }
+        if model_name:
+            specs["Model"] = model_name
+        if row.get("sku"):
+            specs["SKU"] = str(row.get("sku"))
+        leaf_or_part = meta_cls.get("leaf_category") or meta_cls.get("part_type")
+        if leaf_or_part:
+            specs["Type"] = str(leaf_or_part)
+        reserved = {k.lower() for k in specs}
+        for attr in attributes:
+            if not isinstance(attr, dict):
+                continue
+            # Prefer visible attributes for the specs table; still include variation
+            # attrs that carry real option values (colour, storage, RAM, …).
+            visible = attr.get("visible")
+            options = attr.get("options") or []
+            if visible is False and not options:
+                continue
+            name = str(attr.get("name") or "").strip()
+            if not name or name.lower() in reserved:
+                continue
+            values = [str(o).strip() for o in options if str(o).strip()]
+            if not values:
+                continue
+            specs[name] = ", ".join(values)
+            reserved.add(name.lower())
 
         doc = {
             "id": _stable_id(wc_id),
@@ -730,6 +772,7 @@ class CatalogService:
             "rating": round(_parse_float(row.get("wc_average_rating")), 1),
             "reviews": _parse_int(row.get("wc_review_count")),
             "description": description,
+            "has_catalog_description": has_catalog_description if include_description else False,
             "permalink": f"{self.repo.site_url()}/product/{row.get('slug') or wc_id}/",
             "product_type": row.get("product_type") or "simple",
             "manage_stock": manage,
@@ -737,18 +780,11 @@ class CatalogService:
             "stock_quantity": qty,
             "in_stock": in_stock,
             "categories": categories,
-            "attributes": row.get("attributes") or [],
+            "attributes": attributes,
             "color_variants": color_variants,
             "variants": variant_labels,
             # Never include Country of Origin on public product pages.
-            "specs": {
-                "Condition": "New",
-                "Brand": brand,
-                **({"Model": model_name} if model_name else {}),
-                **({"SKU": row.get("sku")} if row.get("sku") else {}),
-                **({"Type": meta_cls.get("leaf_category") or meta_cls.get("part_type")}
-                   if (meta_cls.get("leaf_category") or meta_cls.get("part_type")) else {}),
-            },
+            "specs": specs,
         }
         return normalize_stock(doc)
 
