@@ -17,3 +17,6 @@ mkdirSync(publicDir, { recursive: true });
 cpSync(distPublicDir, publicDir, { recursive: true });
 
 console.log(`[sync-public-output] Synced ${distPublicDir} -> ${publicDir}`);
+console.log(
+  "[sync-public-output] Note: run clean-public-build-artifacts before the next build to avoid stale hashed chunks.",
+);

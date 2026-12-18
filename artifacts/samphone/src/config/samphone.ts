@@ -186,9 +186,12 @@ export function isPlaceholderImage(src: string): boolean {
   return /woocommerce-placeholder|display-banner-samphone/i.test(src);
 }
 
-export function preferOriginalUpload(src: string): string {
-  return src.replace(/-\d+x\d+(?=\.(?:png|jpe?g|webp|gif))/i, "");
-}
+export type { CatalogImageSize } from "@/lib/catalog-image-url";
+export { preferOriginalUpload, preferSizedUpload } from "@/lib/catalog-image-url";
+import {
+  preferSizedUpload as preferSizedUploadImpl,
+  type CatalogImageSize,
+} from "@/lib/catalog-image-url";
 
 /** Shared hero slides — same paths for website + app (`GET /banners`). */
 export const SITE_HOME_LOCAL_BANNERS = [
@@ -252,18 +255,22 @@ export const SITE_HOME_REPLACED_BANNER_URLS = [
 /** Absolute URLs — same payload the Android app receives from `/banners`. */
 export const SITE_HOME_BANNERS = SITE_HOME_LOCAL_BANNERS.map((b) => siteHomeBannerUrl(b.file));
 
-export function normalizeCatalogImageUrl(src: string | null | undefined): string | null {
+export function normalizeCatalogImageUrl(
+  src: string | null | undefined,
+  opts?: { size?: CatalogImageSize },
+): string | null {
   const raw = typeof src === "string" ? src.trim() : "";
   if (!raw || isPlaceholderImage(raw)) return null;
   // Keep curated hero paths as-is (website + app share /banners/*).
   if (raw.startsWith("/banners/")) return `${SITE_PUBLIC_ORIGIN}${raw}`;
+  const size = opts?.size ?? "original";
   try {
     const u = new URL(raw, SITE_PUBLIC_ORIGIN);
     if (u.hostname === "samphone.pt") u.hostname = "www.samphone.pt";
     if (u.hostname === "www.samphone.eu") u.hostname = "samphone.eu";
-    return preferOriginalUpload(u.toString());
+    return preferSizedUploadImpl(u.toString(), size);
   } catch {
-    const cleaned = preferOriginalUpload(raw);
+    const cleaned = preferSizedUploadImpl(raw, size);
     return cleaned.startsWith("http") ? cleaned : null;
   }
 }

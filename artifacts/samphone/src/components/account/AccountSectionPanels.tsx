@@ -150,13 +150,14 @@ export default function AccountSectionPanels({
   }
 
   if (section === "payment") {
+    const methods = Array.isArray(data.paymentMethods) ? data.paymentMethods : [];
     return (
       <Panel title={t("account_nav_payment")}>
-        {data.paymentMethods.length === 0 ? (
+        {methods.length === 0 ? (
           <p className="text-sm text-muted-foreground mb-4">{t("account_payment_empty")}</p>
         ) : (
           <ul className="space-y-2 mb-4">
-            {data.paymentMethods.map((pm) => (
+            {methods.map((pm) => (
               <li key={pm.id} className="rounded-lg border border-border px-4 py-3 text-sm flex justify-between">
                 <span>{pm.label}</span>
                 {pm.last4 ? <span className="text-muted-foreground">•••• {pm.last4}</span> : null}
@@ -171,7 +172,7 @@ export default function AccountSectionPanels({
             onDataChange({
               ...data,
               paymentMethods: [
-                ...data.paymentMethods,
+                ...methods,
                 { id: `pm-${Date.now()}`, label: "Business card", last4: "4242" },
               ],
             })
@@ -268,13 +269,14 @@ export default function AccountSectionPanels({
   }
 
   if (section === "restock") {
+    const alerts = Array.isArray(data.restockAlerts) ? data.restockAlerts : [];
     return (
       <Panel title={t("account_nav_restock")}>
-        {data.restockAlerts.length === 0 ? (
+        {alerts.length === 0 ? (
           <p className="text-sm text-muted-foreground mb-4">{t("account_restock_empty")}</p>
         ) : (
           <ul className="space-y-2 mb-4">
-            {data.restockAlerts.map((a) => (
+            {alerts.map((a) => (
               <li key={a.productId} className="rounded-lg border border-border px-4 py-2 text-sm flex justify-between gap-3 items-center">
                 <span>{a.title}</span>
                 <Button
@@ -294,13 +296,14 @@ export default function AccountSectionPanels({
   }
 
   if (section === "warranty") {
+    const returns = Array.isArray(data.warrantyReturns) ? data.warrantyReturns : [];
     return (
       <Panel title={t("account_nav_warranty")}>
-        {data.warrantyReturns.length === 0 ? (
+        {returns.length === 0 ? (
           <p className="text-sm text-muted-foreground mb-4">{t("account_warranty_empty")}</p>
         ) : (
           <ul className="space-y-2 mb-4">
-            {data.warrantyReturns.map((w) => (
+            {returns.map((w) => (
               <li key={w.id} className="rounded-lg border border-border px-4 py-3 text-sm flex justify-between gap-2">
                 <span>{w.productName}</span>
                 <span className="text-muted-foreground capitalize">{w.status}</span>
@@ -315,7 +318,7 @@ export default function AccountSectionPanels({
             onDataChange({
               ...data,
               warrantyReturns: [
-                ...data.warrantyReturns,
+                ...returns,
                 {
                   id: `WR-${Date.now().toString(36).toUpperCase()}`,
                   status: "pending",
@@ -336,9 +339,10 @@ export default function AccountSectionPanels({
   }
 
   if (section === "credit-notes") {
+    const notes = Array.isArray(data.creditNotes) ? data.creditNotes : [];
     return (
       <Panel title={t("account_nav_credit_notes")}>
-        {data.creditNotes.length === 0 ? (
+        {notes.length === 0 ? (
           <p className="text-sm text-muted-foreground">{t("account_credit_empty")}</p>
         ) : (
           <table className="w-full text-sm">
@@ -350,12 +354,12 @@ export default function AccountSectionPanels({
               </tr>
             </thead>
             <tbody>
-              {data.creditNotes.map((n) => (
+              {notes.map((n) => (
                 <tr key={n.id} className="border-b border-border/60">
                   <td className="py-3 font-mono">{n.id}</td>
                   <td className="py-3">{new Date(n.createdAt).toLocaleDateString()}</td>
                   <td className="py-3 text-right tabular-nums">
-                    {n.amount.toFixed(2)}
+                    {(Number.isFinite(n.amount) ? n.amount : 0).toFixed(2)}
                     {currency}
                   </td>
                 </tr>
@@ -368,10 +372,11 @@ export default function AccountSectionPanels({
   }
 
   if (section === "ewallet") {
+    const balance = Number.isFinite(data.walletBalance) ? data.walletBalance : 0;
     return (
       <Panel title={t("account_nav_ewallet")}>
         <p className="text-3xl font-bold tabular-nums mb-2">
-          {data.walletBalance.toFixed(2)}
+          {balance.toFixed(2)}
           {currency}
         </p>
         <p className="text-sm text-muted-foreground mb-6">{t("account_ewallet_balance")}</p>

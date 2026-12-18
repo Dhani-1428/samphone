@@ -1,5 +1,6 @@
 import type { ImgHTMLAttributes } from "react";
-import { catalogImageReferrerPolicy, isPlaceholderImage } from "@/config/samphone";
+import { useEffect, useState } from "react";
+import { catalogImageReferrerPolicy, isPlaceholderImage, preferOriginalUpload } from "@/config/samphone";
 import { cn } from "@/lib/utils";
 
 /** Neutral SVG when WooCommerce only has a placeholder or the URL is empty. */
@@ -9,16 +10,55 @@ const FALLBACK_SRC =
     `<svg xmlns="http://www.w3.org/2000/svg" width="400" height="400" viewBox="0 0 400 400"><rect fill="#F7F8FA" width="400" height="400"/><circle fill="#D1D5DB" opacity="0.55" cx="200" cy="200" r="48"/></svg>`,
   );
 
+type Props = ImgHTMLAttributes<HTMLImageElement> & {
+  /** When a sized derivative 404s, fall back once to the original upload. */
+  fallbackToOriginal?: boolean;
+};
+
 /** WordPress uploads keep a referrer; third-party CDNs do not. */
-export default function CatalogImage({ src, className, ...rest }: ImgHTMLAttributes<HTMLImageElement>) {
+export default function CatalogImage({
+  src,
+  className,
+  fallbackToOriginal = true,
+  loading = "lazy",
+  decoding = "async",
+  onError,
+  width,
+  height,
+  ...rest
+}: Props) {
   const raw = typeof src === "string" ? src.trim() : "";
-  const resolved = raw && !isPlaceholderImage(raw) ? raw : FALLBACK_SRC;
+  const initial = raw && !isPlaceholderImage(raw) ? raw : FALLBACK_SRC;
+  const [resolved, setResolved] = useState(initial);
+  const [triedOriginal, setTriedOriginal] = useState(false);
+
+  useEffect(() => {
+    setResolved(initial);
+    setTriedOriginal(false);
+  }, [initial]);
+
   const policy = catalogImageReferrerPolicy(resolved);
   return (
     <img
       src={resolved}
       referrerPolicy={policy}
-      className={cn("catalog-photo", className)}
+      loading={loading}
+      decoding={decoding}
+      width={width ?? 400}
+      height={height ?? 400}
+      className={cn("catalog-photo aspect-square", className)}
+      onError={(e) => {
+        if (fallbackToOriginal && !triedOriginal && raw && !raw.startsWith("data:")) {
+          const original = preferOriginalUpload(raw);
+          if (original && original !== resolved) {
+            setTriedOriginal(true);
+            setResolved(original);
+            return;
+          }
+        }
+        setResolved(FALLBACK_SRC);
+        onError?.(e);
+      }}
       {...rest}
     />
   );

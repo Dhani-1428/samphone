@@ -9,6 +9,11 @@ export interface OrderLine {
   cartKey: string;
   name: string;
   qty: number;
+  /** Cloud order product id when known (reorder). */
+  productId?: string;
+  price?: number;
+  image?: string | null;
+  lineTotal?: number;
 }
 
 export interface StoredOrder {
@@ -20,6 +25,19 @@ export interface StoredOrder {
   stepIndex: number;
   /** Order total in EUR for account statistics */
   totalEur?: number;
+  /** Optional cloud / tracking metadata (safe for UI). */
+  orderNumber?: string;
+  trackingNumber?: string;
+  carrier?: string;
+  trackingUrl?: string;
+  trackingTimeline?: unknown;
+  trackingProgress?: unknown;
+  fullName?: string;
+  phone?: string;
+  address?: string;
+  city?: string;
+  postalCode?: string;
+  paymentMethod?: string;
 }
 
 function readAll(): StoredOrder[] {

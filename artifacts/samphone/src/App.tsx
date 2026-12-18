@@ -1,3 +1,4 @@
+import { Suspense, type ReactNode } from "react";
 import { Switch, Route, Router as WouterRouter, Redirect } from "wouter";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { Toaster } from "@/components/ui/toaster";
@@ -12,235 +13,260 @@ import { WishlistProvider } from "@/contexts/WishlistContext";
 import { CartProvider } from "@/contexts/CartContext";
 import { ProductCatalogProvider } from "@/contexts/ProductCatalogContext";
 import { CustomerPricingProvider } from "@/contexts/CustomerPricingContext";
-import SearchPage from "@/pages/SearchPage";
 import Home from "@/pages/Home";
-import Accessories from "@/pages/Accessories";
-import Smartphones from "@/pages/Smartphones";
-import Cards from "@/pages/Cards";
-import Tools from "@/pages/Tools";
-import NewArrivals from "@/pages/NewArrivals";
-import MultiBrand from "@/pages/MultiBrand";
-import BrandPage from "@/pages/BrandPage";
-import Contact from "@/pages/Contact";
-import AppFeatures from "@/pages/AppFeatures";
-import CategoryPage from "@/pages/CategoryPage";
-import ProductPage from "@/pages/ProductPage";
-import Login from "@/pages/Login";
-import AuthContinue from "@/pages/AuthContinue";
-import SsoCallback from "@/pages/SsoCallback";
-import Register from "@/pages/Register";
-import RegisterBusiness from "@/pages/RegisterBusiness";
-import Account from "@/pages/Account";
-import Compare from "@/pages/Compare";
-import CartPage from "@/pages/CartPage";
-import CheckoutPage from "@/pages/CheckoutPage";
-import WishlistPage from "@/pages/WishlistPage";
-import TrackOrder from "@/pages/TrackOrder";
-import BookRepair from "@/pages/BookRepair";
-import TradeIn from "@/pages/TradeIn";
-import DeviceDiagnostics from "@/pages/DeviceDiagnostics";
-import WooStore from "@/pages/WooStore";
-import ModelCatalogPage from "@/pages/ModelCatalogPage";
-import ShopGroupPage from "@/pages/ShopGroupPage";
 import AdminGate from "@/components/AdminGate";
 import ClerkCloudBridge from "@/components/ClerkCloudBridge";
 import ClerkGate from "@/components/ClerkGate";
 import ProfileLanguageSync from "@/components/ProfileLanguageSync";
-import AdminLane from "@/pages/admin/AdminLane";
-import AdminOverview from "@/pages/admin/AdminOverview";
-import AdminOrders from "@/pages/admin/AdminOrders";
-import AdminImageFinder from "@/pages/admin/AdminImageFinder";
-import AdminImageRights from "@/pages/admin/AdminImageRights";
-import LegalPage from "@/pages/LegalPage";
 import NotFound from "@/pages/not-found";
 import Layout from "@/components/Layout";
-import WholesalePage from "@/pages/WholesalePage";
-import FaqPage from "@/pages/FaqPage";
 import ScrollToTop from "@/components/ScrollToTop";
 import SiteLockGate from "@/components/SiteLockGate";
+import {
+  SearchPage,
+  Accessories,
+  Smartphones,
+  Cards,
+  Tools,
+  NewArrivals,
+  MultiBrand,
+  BrandPage,
+  Contact,
+  AppFeatures,
+  CategoryPage,
+  ProductPage,
+  Login,
+  AuthContinue,
+  SsoCallback,
+  Register,
+  RegisterBusiness,
+  Account,
+  Compare,
+  CartPage,
+  CheckoutPage,
+  WishlistPage,
+  TrackOrder,
+  BookRepair,
+  TradeIn,
+  DeviceDiagnostics,
+  WooStore,
+  ModelCatalogPage,
+  ShopGroupPage,
+  AdminLane,
+  AdminOverview,
+  AdminOrders,
+  AdminImageFinder,
+  AdminImageRights,
+  LegalPage,
+  WholesalePage,
+  FaqPage,
+} from "@/lib/route-pages";
+import { brandModelRedirectPath } from "@/lib/model-route-params";
 
 const queryClient = new QueryClient();
+
+function RouteFallback() {
+  return <div className="min-h-[40vh] animate-pulse bg-[#F4F6F8]" aria-hidden />;
+}
+
+function LazyLayout({ children }: { children: ReactNode }) {
+  return (
+    <Layout>
+      <Suspense fallback={<RouteFallback />}>{children}</Suspense>
+    </Layout>
+  );
+}
+
+function AdminLazyLayout({ children }: { children: ReactNode }) {
+  return (
+    <Layout variant="admin">
+      <Suspense fallback={<RouteFallback />}>{children}</Suspense>
+    </Layout>
+  );
+}
 
 function Router() {
   return (
     <Switch>
       <Route path="/search">
-        <Layout><SearchPage /></Layout>
+        <LazyLayout><SearchPage /></LazyLayout>
       </Route>
       <Route path="/">
         <Layout><Home /></Layout>
       </Route>
       <Route path="/accessories">
-        <Layout><Accessories /></Layout>
+        <LazyLayout><Accessories /></LazyLayout>
       </Route>
       <Route path="/smartphone">
-        <Layout><Smartphones /></Layout>
+        <LazyLayout><Smartphones /></LazyLayout>
       </Route>
       <Route path="/phones">
-        <Layout><Smartphones /></Layout>
+        <LazyLayout><Smartphones /></LazyLayout>
       </Route>
       <Route path="/tablets">
-        <Layout><Smartphones /></Layout>
+        <LazyLayout><Smartphones /></LazyLayout>
       </Route>
       <Route path="/smartphones">
-        <Layout><Smartphones /></Layout>
+        <LazyLayout><Smartphones /></LazyLayout>
       </Route>
       <Route path="/cards">
-        <Layout><Cards /></Layout>
+        <LazyLayout><Cards /></LazyLayout>
       </Route>
       <Route path="/tools">
-        <Layout><Tools /></Layout>
+        <LazyLayout><Tools /></LazyLayout>
       </Route>
       <Route path="/new">
-        <Layout><NewArrivals /></Layout>
+        <LazyLayout><NewArrivals /></LazyLayout>
       </Route>
       <Route path="/new-arrivals">
         <Redirect to="/new" />
       </Route>
       <Route path="/multi-brand">
-        <Layout><MultiBrand /></Layout>
+        <LazyLayout><MultiBrand /></LazyLayout>
       </Route>
       {/* Nested brand/model must be registered before /brand/:slug */}
       <Route path="/brand/:brand/:model">
-        {(params) => <Redirect to={`/model/${params.brand}/${params.model}`} />}
+        {(params) => (
+          <Redirect to={brandModelRedirectPath(params.brand || "", params.model || "")} />
+        )}
       </Route>
       <Route path="/brand/:slug">
-        <Layout><BrandPage /></Layout>
+        <LazyLayout><BrandPage /></LazyLayout>
       </Route>
       <Route path="/contact">
-        <Layout><Contact /></Layout>
+        <LazyLayout><Contact /></LazyLayout>
       </Route>
       <Route path="/faq">
-        <Layout><FaqPage /></Layout>
+        <LazyLayout><FaqPage /></LazyLayout>
       </Route>
       <Route path="/b2b">
-        <Layout><WholesalePage /></Layout>
+        <LazyLayout><WholesalePage /></LazyLayout>
       </Route>
       <Route path="/wholesale">
-        <Layout><WholesalePage /></Layout>
+        <LazyLayout><WholesalePage /></LazyLayout>
       </Route>
       <Route path="/terms-and-conditions">
-        <Layout><LegalPage /></Layout>
+        <LazyLayout><LegalPage /></LazyLayout>
       </Route>
       <Route path="/cookie-policy">
-        <Layout><LegalPage /></Layout>
+        <LazyLayout><LegalPage /></LazyLayout>
       </Route>
       <Route path="/cookies">
-        <Layout><LegalPage /></Layout>
+        <LazyLayout><LegalPage /></LazyLayout>
       </Route>
       <Route path="/warranty">
-        <Layout><LegalPage /></Layout>
+        <LazyLayout><LegalPage /></LazyLayout>
       </Route>
       <Route path="/legal-information">
-        <Layout><LegalPage /></Layout>
+        <LazyLayout><LegalPage /></LazyLayout>
       </Route>
       <Route path="/legal">
-        <Layout><LegalPage /></Layout>
+        <LazyLayout><LegalPage /></LazyLayout>
       </Route>
       <Route path="/complaints">
-        <Layout><LegalPage /></Layout>
+        <LazyLayout><LegalPage /></LazyLayout>
       </Route>
       <Route path="/adr">
-        <Layout><LegalPage /></Layout>
+        <LazyLayout><LegalPage /></LazyLayout>
       </Route>
       <Route path="/b2b-terms">
-        <Layout><LegalPage /></Layout>
+        <LazyLayout><LegalPage /></LazyLayout>
       </Route>
       <Route path="/returns">
-        <Layout><LegalPage /></Layout>
+        <LazyLayout><LegalPage /></LazyLayout>
       </Route>
       <Route path="/terms-conditions">
-        <Layout><LegalPage /></Layout>
+        <LazyLayout><LegalPage /></LazyLayout>
       </Route>
       <Route path="/terms">
-        <Layout><LegalPage /></Layout>
+        <LazyLayout><LegalPage /></LazyLayout>
       </Route>
       <Route path="/privacy-policy">
-        <Layout><LegalPage /></Layout>
+        <LazyLayout><LegalPage /></LazyLayout>
       </Route>
       <Route path="/privacy-policy-and-data-protection">
-        <Layout><LegalPage /></Layout>
+        <LazyLayout><LegalPage /></LazyLayout>
       </Route>
       <Route path="/privacy">
-        <Layout><LegalPage /></Layout>
+        <LazyLayout><LegalPage /></LazyLayout>
       </Route>
       <Route path="/refund-return-policy">
-        <Layout><LegalPage /></Layout>
+        <LazyLayout><LegalPage /></LazyLayout>
       </Route>
       <Route path="/refunds">
-        <Layout><LegalPage /></Layout>
+        <LazyLayout><LegalPage /></LazyLayout>
       </Route>
       <Route path="/shipping-policy">
-        <Layout><LegalPage /></Layout>
+        <LazyLayout><LegalPage /></LazyLayout>
       </Route>
       <Route path="/shipping">
-        <Layout><LegalPage /></Layout>
+        <LazyLayout><LegalPage /></LazyLayout>
       </Route>
       <Route path="/app">
-        <Layout><AppFeatures /></Layout>
+        <LazyLayout><AppFeatures /></LazyLayout>
       </Route>
       <Route path="/login">
-        <Layout><Login /></Layout>
+        <LazyLayout><Login /></LazyLayout>
       </Route>
       <Route path="/auth/continue">
-        <Layout><AuthContinue /></Layout>
+        <LazyLayout><AuthContinue /></LazyLayout>
       </Route>
       <Route path="/sso-callback">
-        <Layout><SsoCallback /></Layout>
+        <LazyLayout><SsoCallback /></LazyLayout>
       </Route>
       <Route path="/register/business">
-        <Layout><RegisterBusiness /></Layout>
+        <LazyLayout><RegisterBusiness /></LazyLayout>
       </Route>
       <Route path="/register">
-        <Layout><Register /></Layout>
+        <LazyLayout><Register /></LazyLayout>
       </Route>
       <Route path="/account">
-        <Layout><Account /></Layout>
+        <LazyLayout><Account /></LazyLayout>
       </Route>
       <Route path="/compare">
-        <Layout><Compare /></Layout>
+        <LazyLayout><Compare /></LazyLayout>
       </Route>
       <Route path="/cart">
-        <Layout><CartPage /></Layout>
+        <LazyLayout><CartPage /></LazyLayout>
       </Route>
       <Route path="/checkout">
-        <Layout><CheckoutPage /></Layout>
+        <LazyLayout><CheckoutPage /></LazyLayout>
       </Route>
       <Route path="/wishlist">
-        <Layout><WishlistPage /></Layout>
+        <LazyLayout><WishlistPage /></LazyLayout>
       </Route>
       <Route path="/track">
-        <Layout><TrackOrder /></Layout>
+        <LazyLayout><TrackOrder /></LazyLayout>
       </Route>
       <Route path="/book-repair">
-        <Layout><BookRepair /></Layout>
+        <LazyLayout><BookRepair /></LazyLayout>
       </Route>
       <Route path="/trade-in">
-        <Layout><TradeIn /></Layout>
+        <LazyLayout><TradeIn /></LazyLayout>
       </Route>
       <Route path="/diagnostics">
-        <Layout><DeviceDiagnostics /></Layout>
+        <LazyLayout><DeviceDiagnostics /></LazyLayout>
       </Route>
       <Route path="/store">
-        <Layout><WooStore /></Layout>
+        <LazyLayout><WooStore /></LazyLayout>
       </Route>
       <Route path="/group/:group">
-        <Layout><ShopGroupPage /></Layout>
+        <LazyLayout><ShopGroupPage /></LazyLayout>
       </Route>
       <Route path="/model/:brand/:family/:model">
-        <Layout><ModelCatalogPage /></Layout>
+        <LazyLayout><ModelCatalogPage /></LazyLayout>
       </Route>
       <Route path="/model/:brand/:model">
-        <Layout><ModelCatalogPage /></Layout>
+        <LazyLayout><ModelCatalogPage /></LazyLayout>
       </Route>
       <Route path="/category/:slug">
-        <Layout><CategoryPage /></Layout>
+        <LazyLayout><CategoryPage /></LazyLayout>
       </Route>
       <Route path="/product/cat/:slug/:id">
-        <Layout><ProductPage /></Layout>
+        <LazyLayout><ProductPage /></LazyLayout>
       </Route>
       <Route path="/product/:scope/:id">
-        <Layout><ProductPage /></Layout>
+        <LazyLayout><ProductPage /></LazyLayout>
       </Route>
       <Route path="/admin/pricing">
         <Redirect to="/admin/b2b?view=products" />
@@ -255,49 +281,49 @@ function Router() {
         <Redirect to="/admin/b2b" />
       </Route>
       <Route path="/admin/b2b">
-        <Layout variant="admin">
+        <AdminLazyLayout>
           <AdminGate>
             <AdminLane channel="b2b" />
           </AdminGate>
-        </Layout>
+        </AdminLazyLayout>
       </Route>
       <Route path="/admin/b2c">
-        <Layout variant="admin">
+        <AdminLazyLayout>
           <AdminGate>
             <AdminLane channel="b2c" />
           </AdminGate>
-        </Layout>
+        </AdminLazyLayout>
       </Route>
       <Route path="/admin/catalog">
         <Redirect to="/admin/b2b" />
       </Route>
       <Route path="/admin/orders">
-        <Layout variant="admin">
+        <AdminLazyLayout>
           <AdminGate>
             <AdminOrders />
           </AdminGate>
-        </Layout>
+        </AdminLazyLayout>
       </Route>
       <Route path="/admin/image-finder">
-        <Layout variant="admin">
+        <AdminLazyLayout>
           <AdminGate>
             <AdminImageFinder />
           </AdminGate>
-        </Layout>
+        </AdminLazyLayout>
       </Route>
       <Route path="/admin/image-rights">
-        <Layout variant="admin">
+        <AdminLazyLayout>
           <AdminGate>
             <AdminImageRights />
           </AdminGate>
-        </Layout>
+        </AdminLazyLayout>
       </Route>
       <Route path="/admin">
-        <Layout variant="admin">
+        <AdminLazyLayout>
           <AdminGate>
             <AdminOverview />
           </AdminGate>
-        </Layout>
+        </AdminLazyLayout>
       </Route>
       <Route>
         <Layout><NotFound /></Layout>

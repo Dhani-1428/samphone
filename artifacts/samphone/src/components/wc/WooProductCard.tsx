@@ -41,7 +41,7 @@ export default function WooProductCard({ product, priceUnavailableLabel, compact
   const { displayFormatted, hasCustomPrice, catalogCents } = useCustomerProductPrice(product);
   const showPrice = catalogCents > 0 || hasCustomPrice;
   const canBuyDealer = !product.dealerOnly || seesWholesalePrices(user);
-  const imageUrl = getPrimaryImageUrl(product);
+  const imageUrl = getPrimaryImageUrl(product, { size: "card" });
   const productHref = wooProductHref(product.id);
   const cartKey = wooCartKey(product.id);
   const wishKey = `woo:${product.id}`;
@@ -90,8 +90,12 @@ export default function WooProductCard({ product, priceUnavailableLabel, compact
             src={imgOk && imageUrl ? imageUrl : PLACEHOLDER}
             alt={product.images?.[0]?.alt || product.name}
             className="h-full w-full object-contain object-center"
-            loading="eager"
+            loading="lazy"
             decoding="async"
+            fetchPriority="low"
+            width={300}
+            height={300}
+            sizes="(max-width: 640px) 45vw, 200px"
             onError={() => setImgOk(false)}
           />
         </Link>

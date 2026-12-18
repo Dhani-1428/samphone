@@ -42,7 +42,7 @@ function toHit(p: WooProduct, user: ReturnType<typeof useAuth>["user"]): SearchH
     name: p.name,
     subtitle: p.categories?.[0]?.name,
     href: wooProductHref(p.id),
-    imageSrc: getPrimaryImageUrl(p) ?? "",
+    imageSrc: getPrimaryImageUrl(p, { size: "thumb" }) ?? "",
     priceText: unit != null ? formatEuroAmount(unit) : null,
   };
 }

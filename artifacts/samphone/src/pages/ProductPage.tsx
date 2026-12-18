@@ -310,7 +310,9 @@ function WooProductView({
   const gallery = (
     colorPhotos.length > 0
       ? [preferredSrc, ...colorPhotos.filter((src) => src !== preferredSrc)]
-      : (wooProduct.images ?? []).map((img) => normalizeCatalogImageUrl(img.src) || img.src)
+      : (wooProduct.images ?? []).map(
+          (img) => normalizeCatalogImageUrl(img.src, { size: "detail" }) || img.src,
+        )
   ).filter((src, i, all): src is string => typeof src === "string" && Boolean(src) && !/woocommerce-placeholder/i.test(src) && all.indexOf(src) === i);
   const catalogPrice = displayCents > 0 ? formatEuroTight(displayCents / 100) : displayFormatted;
   const compareAtRaw = catalogCompareAtPrice(wooProduct, user);
