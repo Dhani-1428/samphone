@@ -527,8 +527,8 @@ export default function BrandPage() {
   const brandProducts = useMemo(() => {
     const merged = mergeProducts(remoteBrand, remoteModel ?? [], catalogBrandProducts);
     // Model membership must keep Woo placeholders; brand browse still hides them.
-    const filtered = filterCatalogForCustomer(merged, user, { requireImage: !selectedModel });
-    return selectedModel ? borrowPlaceholderImages(filtered) : filtered;
+    const filtered = filterCatalogForCustomer(merged, user);
+    return borrowPlaceholderImages(filtered);
   }, [catalogBrandProducts, remoteBrand, remoteModel, user, selectedModel]);
 
   const models = useMemo(() => {

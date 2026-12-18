@@ -1480,6 +1480,24 @@ class ProductRepository:
         self._brand_cache = (now, out)
         return list(out)
 
+    def product_ids_for_category_term(self, term_id: int) -> list[int]:
+        """All published products in a Woo product_cat term (by terms.term_id / model_wc_id)."""
+        sql = f"""
+        SELECT p.ID AS id
+        FROM `{self._t('posts')}` p
+        JOIN `{self._t('term_relationships')}` tr ON tr.object_id = p.ID
+        JOIN `{self._t('term_taxonomy')}` tt ON tt.term_taxonomy_id = tr.term_taxonomy_id
+          AND tt.taxonomy = 'product_cat'
+          AND tt.term_id = %s
+        WHERE p.post_type = 'product' AND p.post_status = 'publish'
+          {self._sql_exclude_orphan_variations("p")}
+        ORDER BY p.ID DESC
+        """
+        with self.db.connect() as conn:
+            with conn.cursor() as cur:
+                cur.execute(sql, (int(term_id),))
+                return [int(r["id"]) for r in cur.fetchall()]
+
     def related_product_ids(self, wc_id: int, *, limit: int = 12) -> list[int]:
         # Same product_cat terms, exclude self
         sql = f"""

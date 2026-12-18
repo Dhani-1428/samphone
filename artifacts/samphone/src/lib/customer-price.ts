@@ -259,8 +259,8 @@ export function isDealerOnlyHidden(product: WooProduct, user: PriceUser): boolea
 
 export type CatalogCustomerFilterOptions = {
   /**
-   * Browse/search hide Woo placeholder / missing images.
-   * Model pages must keep full PT category membership — pass false there.
+   * When true, hide Woo placeholder / missing images.
+   * Default false — PT-published products stay visible on EU even without photos.
    */
   requireImage?: boolean;
 };
@@ -270,7 +270,7 @@ export function filterCatalogForCustomer(
   user: PriceUser,
   options?: CatalogCustomerFilterOptions,
 ): WooProduct[] {
-  const requireImage = options?.requireImage !== false;
+  const requireImage = options?.requireImage === true;
   return products.filter(
     (p) => !isDealerOnlyHidden(p, user) && (!requireImage || catalogHasRealImage(p)),
   );

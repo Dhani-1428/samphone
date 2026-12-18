@@ -940,6 +940,29 @@ class CatalogService:
                         doc["model"] = model_name
                 by_wc[int(doc["wc_id"])] = doc
 
+        # 1b) Authoritative term membership — catches SKUs search_page may miss
+        # (placeholders, zero price, odd titles with '+', etc.).
+        if model_wc_id is not None:
+            try:
+                member_ids = self.repo.product_ids_for_category_term(int(model_wc_id))
+            except Exception:
+                member_ids = []
+            missing = [i for i in member_ids if i not in by_wc]
+            if missing:
+                for doc in self._hydrate_docs(
+                    self.repo.get_products_by_ids(missing),
+                    model_ids,
+                ):
+                    title = str(doc.get("title") or doc.get("name") or "")
+                    if match_brand and title_conflicts_with_brand(title, str(match_brand)):
+                        continue
+                    if model_name and title_has_note_line(title) != model_has_note_line(model_name):
+                        continue
+                    doc["model_wc_id"] = int(model_wc_id)
+                    if model_name:
+                        doc["model"] = model_name
+                    by_wc[int(doc["wc_id"])] = doc
+
         # 2) Title search with aliases (accessories often omit Galaxy / WC codes).
         # Commerce titles look like "SAMSUNG A04S SILICONE SOFT JELLY", not
         # "Samsung Galaxy A04s (A047) …" — keep short codes like A04s / Samsung A04s.
@@ -1017,7 +1040,9 @@ class CatalogService:
         sort: str = "date_desc",
         preview: bool = False,
         collapse_colors: bool = True,
-        require_image: bool = True,
+        # PT parity: published Woo products stay visible on EU/app even without
+        # a real photo or a non-zero price. Callers may still pass True.
+        require_image: bool = False,
         **_extra: Any,
     ) -> dict[str, Any]:
         started = time.perf_counter()
@@ -1034,7 +1059,6 @@ class CatalogService:
             # PT model categories include SKUs that only have Woo placeholders
             # (e.g. IPHONE 17E BACK COVER+FRAME *). Hiding them on EU made the
             # model page look incomplete vs samphone.pt — keep full membership.
-            # Browse/search still use require_image below.
             if best_seller is not None:
                 products = [p for p in products if bool(p.get("best_seller")) == best_seller]
             total = len(products)
@@ -1438,7 +1462,7 @@ class CatalogService:
         _, model_ids = self._load_models()
         rows = self.repo.get_products_by_ids(ids)
         products = [self._row_to_product(r, model_ids) for r in rows]
-        products = [p for p in products if p and product_has_real_image(p)]
+        products = [p for p in products if p]
         return self._prepare(products, user)
 
     def featured_products(self, *, limit: int = 50, user: Optional[dict] = None) -> dict[str, Any]:

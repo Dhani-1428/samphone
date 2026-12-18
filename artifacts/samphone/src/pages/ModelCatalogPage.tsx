@@ -271,7 +271,7 @@ export default function ModelCatalogPage() {
     })();
     // Keep placeholder-only SKUs — backend model membership already includes them.
     // Borrow same-model/same-colour sibling photos when Woo only has placeholder.
-    return borrowPlaceholderImages(filterCatalogForCustomer(raw, user, { requireImage: false }));
+    return borrowPlaceholderImages(filterCatalogForCustomer(raw, user));
   }, [model, remote, products, brand, family, user]);
 
   const { parts, accessories } = useMemo(() => splitModelCatalog(modelProducts), [modelProducts]);

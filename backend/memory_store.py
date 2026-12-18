@@ -126,15 +126,11 @@ def filter_products(
                     required_tokens=required,
                 )
             ]
-    from catalog_images import product_has_real_image
     from catalog_sort import sort_products
     from wholesale import sanitize_products
 
-    # Model pages keep full category membership (incl. Woo placeholders).
-    # Browse/search still hide placeholder-only SKUs for non-admins.
-    model_query = model_wc_id is not None or bool(model)
-    if not model_query and not (user and str(user.get("role") or "").lower() == "admin"):
-        out = [p for p in out if product_has_real_image(p)]
+    # PT parity: do not hide published products that lack a real photo.
+    # (Admins and storefront share the same membership rules.)
 
     out = sort_products(
         out,
@@ -312,10 +308,9 @@ def related_products(product_id: str, *, limit: int = 12, user: Optional[dict] =
         if score:
             scored.append((score, p))
     scored.sort(key=lambda x: -x[0])
-    from catalog_images import product_has_real_image
     from wholesale import sanitize_products
 
-    picked = [p for _, p in scored if product_has_real_image(p)][: max(1, min(limit, 24))]
+    picked = [p for _, p in scored][: max(1, min(limit, 24))]
     return sanitize_products(picked, user)
 
 

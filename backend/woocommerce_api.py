@@ -873,7 +873,8 @@ class WooCommerceAPI:
         category_group: Optional[str] = None,
         in_stock: Optional[bool] = None,
         skip_q: bool = False,
-        require_image: bool = True,
+        # Default False — PT-published SKUs without photos/prices stay visible.
+        require_image: bool = False,
     ) -> list[dict]:
         from category_groups import (
             filter_by_group,
