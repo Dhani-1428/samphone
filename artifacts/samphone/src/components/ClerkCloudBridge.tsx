@@ -3,7 +3,7 @@ import { useAuth as useClerkAuth, useClerk, useUser } from "@clerk/clerk-react";
 import { useAuth } from "@/contexts/AuthContext";
 import { STORE_EMAIL } from "@/config/samphone";
 import { clerkSync } from "@/lib/samphone-cloud";
-import { registerClerkSignOut } from "@/lib/session-signout";
+import { registerClerkSessionToken, registerClerkSignOut } from "@/lib/session-signout";
 import {
   accountTypeFromSearch,
   peekSignupAccountIntent,
@@ -49,8 +49,18 @@ export default function ClerkCloudBridge() {
       wasClerkSignedIn.current = false;
       await signOut({ redirectUrl: "/" });
     });
-    return () => registerClerkSignOut(null);
-  }, [signOut]);
+    registerClerkSessionToken(async () => {
+      try {
+        return (await getToken()) || null;
+      } catch {
+        return null;
+      }
+    });
+    return () => {
+      registerClerkSignOut(null);
+      registerClerkSessionToken(null);
+    };
+  }, [signOut, getToken]);
 
   // Only clear the app JWT when Clerk actually signs out — never wipe password
   // logins just because there is no active Clerk session.

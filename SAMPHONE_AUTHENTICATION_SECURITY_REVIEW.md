@@ -49,3 +49,7 @@ App jti + user session revoke; optional Clerk sid revoke; security event emit on
 - Live custom-domain JWKS unreachable.  
 - `verify_aud` off until env configured.  
 - Prod Redis fail-closed not runtime-proven.
+
+## Follow-up hardening (post-baseline)
+
+Frontend `revokeApiSession` now sends `clerk_token` when a Clerk session is registered via `ClerkCloudBridge`, so logout can revoke Clerk sid without relying solely on the Redis email→sid map.

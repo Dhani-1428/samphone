@@ -296,6 +296,8 @@ function imageList(p: CloudProduct): WooProduct["images"] {
     seen.add(n);
     out.push({ id: i++, src: n, name: "", alt: p.title || p.name || "" });
   }
+  // Placeholder-only / missing images → empty list; WooProductCard renders SVG fallback.
+  // Do not drop the product from model membership for lacking a real photo.
   return out;
 }
 
@@ -1021,14 +1023,28 @@ export type ServerLogoutResult = {
  * Revoke the current FastAPI JWT via POST /auth/logout **before** clearing storage.
  * Does not clear local state — callers must clear after this returns.
  * Never reports serverRevoked=true unless the API succeeded or no token existed.
+ * When a Clerk session token is available, send it so the API can revoke the sid
+ * even if the Redis email→sid map was never populated.
  */
-export async function revokeApiSession(): Promise<ServerLogoutResult> {
+export async function revokeApiSession(opts?: { clerkToken?: string | null }): Promise<ServerLogoutResult> {
   const jwt = getStoredApiJwt();
-  if (!jwt) return { serverRevoked: true };
+  let clerkToken = typeof opts?.clerkToken === "string" ? opts.clerkToken.trim() : "";
+  if (!clerkToken) {
+    try {
+      const { getRegisteredClerkSessionToken } = await import("@/lib/session-signout");
+      clerkToken = (await getRegisteredClerkSessionToken()) || "";
+    } catch {
+      clerkToken = "";
+    }
+  }
+  if (!jwt && !clerkToken) return { serverRevoked: true };
   try {
+    const headers: Record<string, string> = { "Content-Type": "application/json" };
+    if (jwt) headers.Authorization = `Bearer ${jwt}`;
     await cloudFetchJson("/auth/logout", {
       method: "POST",
-      headers: { Authorization: `Bearer ${jwt}` },
+      headers,
+      body: JSON.stringify(clerkToken ? { clerk_token: clerkToken } : {}),
     });
     return { serverRevoked: true };
   } catch (e) {
@@ -1408,7 +1424,8 @@ export async function fetchCloudProductsForModel(
   if (modelQuery.model) {
     try {
       // The API returns category products and title-matched accessories together.
-      // 200 is the model page cap, so a normal model fits in this one response.
+      // Cap per request is 200 — page through until complete so large models
+      // never silently truncate client-side.
       const first = await fetchCloudProductList(
         { sort: "date_desc", ...modelQuery, offset: "0" },
         200,
