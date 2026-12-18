@@ -102,6 +102,8 @@ WC_WARM_ON_STARTUP = os.environ.get("WC_WARM_ON_STARTUP", "0") == "1"
 
 # None = unknown, True = reachable, False = fall back to products_seed.json
 _CATALOG_MYSQL_LIVE: Optional[bool] = None
+_CATALOG_LIVE_CHECKED_AT: float = 0.0
+_CATALOG_FALLBACK_REASON: str = ""
 
 mongo_url = os.environ.get("MONGO_URL", "mongodb://localhost:27017")
 client = None
@@ -239,10 +241,23 @@ def sort_catalog_products(
     )
 
 
+def _catalog_reprobe_interval_sec() -> float:
+    try:
+        return max(15.0, float(os.environ.get("CATALOG_MYSQL_REPROBE_SEC") or "60"))
+    except ValueError:
+        return 60.0
+
+
 def _enable_memory_catalog_fallback(reason: str) -> None:
-    """Serve local products_seed.json when remote catalog MySQL is unavailable."""
-    global USE_MEMORY, _CATALOG_MYSQL_LIVE
+    """Serve local products_seed.json when remote catalog MySQL is unavailable.
+
+    Sticky until a successful re-probe (request path cooldown or background retry).
+    Seed is never reported as a complete MySQL catalogue.
+    """
+    global USE_MEMORY, _CATALOG_MYSQL_LIVE, _CATALOG_LIVE_CHECKED_AT, _CATALOG_FALLBACK_REASON
     _CATALOG_MYSQL_LIVE = False
+    _CATALOG_LIVE_CHECKED_AT = time.time()
+    _CATALOG_FALLBACK_REASON = str(reason or "")[:300]
     os.environ["USE_MEMORY"] = "1"
     data_store.USE_MEMORY = True
     USE_MEMORY = True
@@ -267,15 +282,71 @@ def _enable_memory_catalog_fallback(reason: str) -> None:
     )
 
 
-def _woo_catalog_enabled() -> bool:
-    """True when catalog MySQL is configured and not marked unreachable."""
-    global _CATALOG_MYSQL_LIVE
-    if _CATALOG_MYSQL_LIVE is False:
-        return False
+def _mark_catalog_mysql_live(*, reason: str = "probe_ok") -> None:
+    global USE_MEMORY, _CATALOG_MYSQL_LIVE, _CATALOG_LIVE_CHECKED_AT, _CATALOG_FALLBACK_REASON
+    _CATALOG_MYSQL_LIVE = True
+    _CATALOG_LIVE_CHECKED_AT = time.time()
+    _CATALOG_FALLBACK_REASON = ""
+    if USE_MEMORY:
+        USE_MEMORY = False
+        os.environ["USE_MEMORY"] = "0"
+        data_store.USE_MEMORY = False
+        globals()["USE_MEMORY"] = False
+    logger.info("Catalog MySQL live (%s)", reason)
+
+
+def _reprobe_catalog_mysql() -> bool:
+    """Return True and clear sticky fallback when MySQL catalogue health succeeds."""
+    global _CATALOG_LIVE_CHECKED_AT
+    _CATALOG_LIVE_CHECKED_AT = time.time()
     try:
-        return bool(get_woo_db().configured())
+        woo = get_woo_db()
+        if not woo.configured():
+            return False
+        health = woo.health() if hasattr(woo, "health") else woo.db.health()
+        if health.get("ok"):
+            _mark_catalog_mysql_live(reason="reprobe_ok")
+            return True
+    except Exception as exc:
+        logger.warning("Catalog MySQL re-probe failed: %s", exc)
+    return False
+
+
+def _woo_catalog_enabled() -> bool:
+    """True when catalog MySQL is configured and reachable (with safe re-probe)."""
+    global _CATALOG_MYSQL_LIVE, _CATALOG_LIVE_CHECKED_AT
+    try:
+        if not get_woo_db().configured():
+            return False
     except Exception:
         return False
+    if _CATALOG_MYSQL_LIVE is True:
+        return True
+    if _CATALOG_MYSQL_LIVE is False:
+        # Transient failures must not permanently force seed mode.
+        if (time.time() - float(_CATALOG_LIVE_CHECKED_AT or 0)) < _catalog_reprobe_interval_sec():
+            return False
+        return _reprobe_catalog_mysql()
+    # Unknown: configured → allow callers to use MySQL (startup warm sets True/False).
+    return True
+
+
+def _catalog_health_diagnostics() -> dict:
+    """Expose catalogue source without claiming seed is a complete MySQL catalogue."""
+    live = _CATALOG_MYSQL_LIVE
+    if live is True:
+        source = "mysql"
+    elif live is False:
+        source = "seed_fallback"
+    else:
+        source = "unknown"
+    return {
+        "catalog_source": source,
+        "catalog_live_flag": live,
+        "catalog_fallback_active": live is False,
+        "catalog_fallback_reason": _CATALOG_FALLBACK_REASON or None,
+        "catalog_seed_incomplete": live is False,
+    }
 
 
 async def _mongo_products_page(query: dict, *, limit: int, offset: int, viewer):
@@ -1050,15 +1121,20 @@ def _verify_clerk_session_token(token: str) -> dict:
             raise HTTPException(status_code=401, detail="Invalid Clerk token key")
         claims = None
         last_decode_exc: Exception | None = None
+        # Audience: enforce when CLERK_JWT_AUDIENCE is configured (fail closed on mismatch).
+        # When unset, keep verify_aud=False for Clerk session tokens that omit/vary aud.
+        expected_aud = (os.environ.get("CLERK_JWT_AUDIENCE") or "").strip()
+        decode_opts = {"verify_aud": bool(expected_aud)}
         for issuer in issuer_candidates:
             try:
-                claims = jose_jwt.decode(
-                    token,
-                    key,
-                    algorithms=["RS256"],
-                    issuer=issuer,
-                    options={"verify_aud": False},
-                )
+                decode_kwargs: dict = {
+                    "algorithms": ["RS256"],
+                    "issuer": issuer,
+                    "options": decode_opts,
+                }
+                if expected_aud:
+                    decode_kwargs["audience"] = expected_aud
+                claims = jose_jwt.decode(token, key, **decode_kwargs)
                 break
             except Exception as exc:
                 last_decode_exc = exc
@@ -1277,20 +1353,26 @@ async def get_current_user(creds: Optional[HTTPAuthorizationCredentials] = Depen
         raise HTTPException(status_code=401, detail="Invalid token")
     if not email:
         raise HTTPException(status_code=401, detail="Invalid token")
+    from session_security import (
+        AUTH_DB_UNAVAILABLE_DETAIL,
+        raise_if_session_security_pending,
+        require_session_security_schema,
+    )
+
+    try:
+        require_session_security_schema()
+    except HTTPException:
+        raise
+    except Exception as exc:
+        raise HTTPException(status_code=503, detail=AUTH_DB_UNAVAILABLE_DETAIL) from exc
+
     email_key = (email or "").strip().lower()
     cached = _admin_user_cache.get(email_key)
     if cached and cached[1].get("role") == "admin":
         age = time.time() - cached[0]
         # Prefer cache only after a live pending-state verification (fail closed).
         if age < _ADMIN_USER_CACHE_TTL_QUOTA:
-            from session_security import (
-                AUTH_DB_UNAVAILABLE_DETAIL,
-                raise_if_session_security_pending,
-                require_session_security_schema,
-            )
-
             try:
-                require_session_security_schema()
                 live = await _load_user_by_email(email)
                 if not live:
                     raise HTTPException(status_code=503, detail=AUTH_DB_UNAVAILABLE_DETAIL)
@@ -2683,6 +2765,18 @@ async def logout(
         revoke_clerk_session(sid, ttl_sec=ttl)
     if email:
         _admin_user_cache.pop(email, None)
+    try:
+        from security_events import CATEGORY_AUTH, SEVERITY_INFO, emit_security_event
+
+        emit_security_event(
+            category=CATEGORY_AUTH,
+            severity=SEVERITY_INFO,
+            reason="logout",
+            action="revoke_session",
+            details={"had_app_bearer": bool(creds), "had_clerk_sid": bool(sid)},
+        )
+    except Exception:
+        pass
     return {"ok": True}
 
 
@@ -3176,7 +3270,7 @@ async def list_products(
             else:
                 raise
         else:
-            globals()["_CATALOG_MYSQL_LIVE"] = True
+            _mark_catalog_mysql_live(reason="products_ok")
             from catalog_pagination import ensure_product_page
 
             page = ensure_product_page(
@@ -6820,6 +6914,9 @@ async def api_health():
         pt_status = pt_source_status()
     except Exception:
         pt_status = {"circuit_state": "unknown"}
+    diag = _catalog_health_diagnostics()
+    if diag.get("catalog_fallback_active"):
+        catalog_ok = False
     return {
         "ok": True,
         "environment": os.environ.get("ENVIRONMENT", "development"),
@@ -6828,6 +6925,7 @@ async def api_health():
         "redis_ok": bool(redis_h.get("ok")),
         "pt_source": pt_status,
         "catalog_serves_during_pt_outage": True,
+        **diag,
     }
 
 
@@ -6965,8 +7063,7 @@ async def seed():
                 if hasattr(woo, "db") and hasattr(woo.db, "ensure_app_tables"):
                     await asyncio.to_thread(woo.db.ensure_app_tables)
                 info = await asyncio.to_thread(woo.warm_catalog)
-                global _CATALOG_MYSQL_LIVE
-                _CATALOG_MYSQL_LIVE = True
+                _mark_catalog_mysql_live(reason="startup_warm")
                 logger.info(
                     "Catalog ready (%s): %s products in %sms (hot_lists=%s)",
                     info.get("source") or "catalog",
@@ -7118,27 +7215,20 @@ async def seed():
 
     async def _retry_catalog_mysql() -> None:
         """Re-enable catalog MySQL after Hostinger hourly quota / blips reset."""
-        global _CATALOG_MYSQL_LIVE, USE_MEMORY
         await asyncio.sleep(90)
         while True:
             try:
-                if _woo_catalog_enabled():
+                if _CATALOG_MYSQL_LIVE is True:
                     await asyncio.sleep(300)
                     continue
                 if not get_woo_db().configured():
                     await asyncio.sleep(300)
                     continue
-                health = await asyncio.to_thread(get_woo_db().db.health)
-                if health.get("ok"):
-                    _CATALOG_MYSQL_LIVE = True
-                    USE_MEMORY = False
-                    os.environ["USE_MEMORY"] = "0"
-                    data_store.USE_MEMORY = False
-                    _home_rails_cache.clear()
-                    logger.info(
-                        "Catalog MySQL recovered (%s products) — leaving seed fallback",
-                        health.get("published_products"),
-                    )
+                if await asyncio.to_thread(_reprobe_catalog_mysql):
+                    try:
+                        _home_rails_cache.clear()
+                    except Exception:
+                        pass
                     await asyncio.sleep(600)
                 else:
                     await asyncio.sleep(180)
