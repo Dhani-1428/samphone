@@ -114,3 +114,10 @@ export function ensureDemoOrder(): void {
   };
   writeAll([demo, ...all]);
 }
+
+export function productIdToCartKey(productId: unknown): string {
+  const id = String(productId ?? "").trim();
+  if (!id) return "";
+  return id.startsWith("wc:") || id.startsWith("api:") ? id : `wc:${id}`;
+}
+

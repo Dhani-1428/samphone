@@ -590,6 +590,66 @@ export async function fetchCloudCategories(): Promise<WooCategory[]> {
     }));
 }
 
+
+type CloudModelRow = { name: string; slug: string; brand: string };
+
+function parseCloudModelRows(data: unknown): CloudModelRow[] {
+  const rows = Array.isArray(data) ? data : Array.isArray((data as { items?: unknown })?.items) ? (data as { items: unknown[] }).items : [];
+  const out: CloudModelRow[] = [];
+  const seen = new Set<string>();
+  for (const row of rows) {
+    if (!row || typeof row !== "object") continue;
+    const name = String((row as { name?: string }).name || "").trim();
+    if (!name) continue;
+    const id = name.toLowerCase();
+    if (seen.has(id)) continue;
+    seen.add(id);
+    out.push({
+      name,
+      slug: String((row as { slug?: string }).slug || "").trim(),
+      brand: String((row as { brand?: string }).brand || "").trim(),
+    });
+  }
+  return out;
+}
+
+async function fetchBrandModelRows(brand: string): Promise<CloudModelRow[]> {
+  const data = await cloudFetchJson<unknown>(`/brands/${encodeURIComponent(brand)}/models`);
+  return parseCloudModelRows(data);
+}
+
+/** Every phone model category on samphone.pt, including count-0 listings. */
+export async function fetchCloudAllModels(): Promise<CloudModelRow[]> {
+  const data = await cloudFetchJson<unknown>("/brands/all/models");
+  return parseCloudModelRows(data);
+}
+
+export async function fetchCloudBrandModels(brand: string): Promise<{ name: string; slug: string; brand: string }[]> {
+  const key = brand.trim().toLowerCase();
+  if (!key) return [];
+  const keys =
+    key === "honor"
+      ? ["honor", "huawei"]
+      : key === "oppo-reno"
+        ? ["oppo-reno", "oppo"]
+        : key === "iphone" || key === "apple"
+          ? [key, key === "iphone" ? "apple" : "iphone"]
+          : [key];
+  const batches = await Promise.all(keys.map((item) => fetchBrandModelRows(item).catch(() => [] as CloudModelRow[])));
+  const seen = new Set<string>();
+  const out: CloudModelRow[] = [];
+  for (const batch of batches) {
+    for (const row of batch) {
+      if (key === "honor" && !/\bhonor\b/i.test(row.name) && row.brand.toLowerCase() !== "honor") continue;
+      const id = row.name.toLowerCase();
+      if (seen.has(id)) continue;
+      seen.add(id);
+      out.push(row);
+    }
+  }
+  return out;
+}
+
 export async function fetchCloudBanners(): Promise<{ id: number; src: string; alt: string }[]> {
   type BannerRow = { id?: string | number; wc_id?: number; src?: string; image?: string; image_url?: string; title?: string };
   let data: ListEnvelope<BannerRow> | null = null;

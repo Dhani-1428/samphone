@@ -29,6 +29,10 @@ function resolveSamphoneApiBase(): string {
 /** Same-origin `/cloud-api` on samphone.eu (website backend), or absolute `https://samphone.eu/api`. */
 export const SAMPHONE_API_BASE = resolveSamphoneApiBase();
 
+export const CLERK_JS_URL =
+  import.meta.env.VITE_CLERK_JS_URL ??
+  undefined;
+
 export const CLERK_PUBLISHABLE_KEY =
   import.meta.env.VITE_CLERK_PUBLISHABLE_KEY ??
   import.meta.env.NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY ??

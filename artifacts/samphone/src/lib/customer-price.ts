@@ -55,6 +55,29 @@ export function formatEuroAmount(value: number, locale = "pt-PT"): string {
   return new Intl.NumberFormat(locale, { style: "currency", currency: "EUR" }).format(value);
 }
 
+/** Product price: symbol first, no space — €0.99 */
+export function formatEuroTight(value: number): string {
+  return new Intl.NumberFormat("en-IE", {
+    style: "currency",
+    currency: "EUR",
+    minimumFractionDigits: 2,
+    maximumFractionDigits: 2,
+  }).format(value);
+}
+
+export function retailCatalogAmount(product: WooProduct): number | null {
+  return retailAmount(product);
+}
+
+export function wholesaleCatalogAmount(product: WooProduct): number | null {
+  return wholesaleAmount(product);
+}
+
+/** Admin dual-price tools on storefront when signed in as admin. */
+export function isStoreAdmin(user: PriceUser): boolean {
+  return (user?.role || "").toLowerCase() === "admin";
+}
+
 function retailAmount(product: WooProduct): number | null {
   return parseMoney(product.retailPrice) ?? parseMoney(product.price) ?? parseMoney(product.regular_price);
 }

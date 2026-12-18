@@ -312,3 +312,16 @@ export function hayMatchesModel(hayRaw: string, brand: string, modelName: string
   }
   return true;
 }
+
+export function modelIdentityKey(label: string): string {
+  return slugifyModelLabel(label);
+}
+
+export function comparePhoneModelLabels(a: string, b: string): number {
+  return a.localeCompare(b, undefined, { numeric: true, sensitivity: "base" });
+}
+
+export function sortPhoneModelLabels(labels: string[]): string[] {
+  return [...labels].sort(comparePhoneModelLabels);
+}
+
