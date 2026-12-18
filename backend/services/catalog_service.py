@@ -1023,8 +1023,10 @@ class CatalogService:
                 model_wc_id=model_wc_id,
                 in_stock=in_stock,
             )
-            if require_image:
-                products = [p for p in products if product_has_real_image(p)]
+            # PT model categories include SKUs that only have Woo placeholders
+            # (e.g. IPHONE 17E BACK COVER+FRAME *). Hiding them on EU made the
+            # model page look incomplete vs samphone.pt — keep full membership.
+            # Browse/search still use require_image below.
             if best_seller is not None:
                 products = [p for p in products if bool(p.get("best_seller")) == best_seller]
             total = len(products)
