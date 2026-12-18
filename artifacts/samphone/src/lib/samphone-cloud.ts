@@ -1381,10 +1381,15 @@ async function fetchWooProductBySlug(slug: string): Promise<WooProduct | null> {
   }
 }
 
+/** Known published PT members omitted from live model membership (iPhone 17E). */
+const MODEL_KNOWN_GAP_WC_IDS: Record<string, number[]> = {
+  "iphone-17e": [50652, 50653, 50654, 50655],
+};
+
 /**
  * Production model lists sometimes omit published PT members (placeholders / odd
  * titles / __trashed slugs). Pull common COVER+FRAME + display SKUs by Woo slug
- * and merge them into the model catalogue client-side.
+ * (and known wc_ids) and merge them into the model catalogue client-side.
  */
 async function supplementModelCoverFrameSkus(
   modelSlug: string | undefined,
@@ -1400,8 +1405,14 @@ async function supplementModelCoverFrameSkus(
     ]),
     ...MODEL_ACCESSORY_SLUG_SUFFIXES.map((suffix) => `${base}-${suffix}`),
   ];
-  const found = await Promise.all(slugs.map((slug) => fetchWooProductBySlug(slug)));
-  const extras = found.filter((p): p is WooProduct => Boolean(p && !have.has(p.id)));
+  const knownIds = MODEL_KNOWN_GAP_WC_IDS[base] || [];
+  const [slugHits, idHits] = await Promise.all([
+    Promise.all(slugs.map((slug) => fetchWooProductBySlug(slug))),
+    Promise.all(knownIds.map((id) => fetchCloudProductByWcId(id))),
+  ]);
+  const extras = [...slugHits, ...idHits].filter(
+    (p): p is WooProduct => Boolean(p && !have.has(p.id)),
+  );
   if (!extras.length) return existing;
   return mergeWooProducts([existing, extras]);
 }

@@ -25,6 +25,19 @@ describe("resolveModelCatalogParams", () => {
     assert.equal(r.model, undefined);
     assert.equal(r.family, "iphones");
   });
+
+  it("recovers two-segment model from pathname when params.model is missing", () => {
+    const r = resolveModelCatalogParams({ brand: "apple" }, "/model/apple/iphone-17e");
+    assert.equal(r.brand, "apple");
+    assert.equal(r.model, "iphone-17e");
+    assert.equal(r.family, "iphone-17e");
+  });
+
+  it("recovers brand+model from pathname when params are empty", () => {
+    const r = resolveModelCatalogParams({}, "/model/apple/iphone-17e");
+    assert.equal(r.brand, "apple");
+    assert.equal(r.model, "iphone-17e");
+  });
 });
 
 describe("brandModelRedirectPath", () => {

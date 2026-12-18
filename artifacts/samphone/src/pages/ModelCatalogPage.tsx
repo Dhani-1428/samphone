@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
-import { useParams } from "wouter";
+import { useLocation, useParams } from "wouter";
 import type { LucideIcon } from "lucide-react";
 import {
   Aperture,
@@ -181,11 +181,13 @@ function SectionHeading({
 
 export default function ModelCatalogPage() {
   const params = useParams<{ brand: string; family?: string; model: string }>();
+  const [pathname] = useLocation();
   // /model/:brand/:model → second segment is the model (fetch products).
   // /model/:brand/:family/:model → three-segment nav links.
   // Previous logic treated two-segment URLs as family-only and skipped the API
   // fetch, which emptied live model pages like /model/apple/iphone-17-pro-max.
-  const { brand, family, model } = resolveModelCatalogParams(params);
+  // Pathname fallback covers stale production builds that drop params.model.
+  const { brand, family, model } = resolveModelCatalogParams(params, pathname);
   const { t } = useLang();
   const { user } = useAuth();
   const audience = pricingAudience(user);
