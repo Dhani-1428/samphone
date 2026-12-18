@@ -2,7 +2,30 @@
 
 **Date:** 2026-12-18  
 **Code on GitHub `main`:** `cb10f0c` (`Restore product detail descriptions and attributes without inventing copy.`)  
+**Runbook commit:** `5bda1ff`  
 **Production security release:** **Separate.** Do not bundle this PDP fix into the Clerk TLS / surgical recovery deploy without its own backup + rollback.
+
+### Official release decision (locked)
+
+| Track | Decision |
+|-------|----------|
+| Security release | **Separate** — own approval, backup, rollback |
+| Product-detail recovery | **Staging only** until Checks 1–3 pass |
+| Production PDP promotion | **Blocked** until staging report + **separate** approval |
+| Production `samphone.cloud` | **Not** evidence that PDP code is broken while `catalog_ok=false` |
+
+**Safeguards:** Do not merge PDP into the security deployment or reuse its approval. Keep catalogue, product pages, and authentication independently recoverable.
+
+### Recommended execution order
+
+1. Deploy `cb10f0c` + matching frontend to **staging only**.
+2. Restore staging catalogue health (`catalog_ok=true`).
+3. Confirm exact deployed backend + frontend SHAs.
+4. Run API matrix in this document.
+5. Test real PDPs desktop + mobile.
+6. Cover rich / attributed / variable / empty descriptions.
+7. Write staging verification report.
+8. Only then prepare a **separate** production PDP package (backup, allowlist, rollback).
 
 ---
 
