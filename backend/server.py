@@ -3298,7 +3298,11 @@ async def list_products(
             # Public catalog pages (Cards/Tools/home) — allow short browser/CDN cache.
             # Vary on Authorization so a guest response is not reused for an admin.
             headers = {"Vary": "Authorization"}
-            if not viewer and not q:
+            # Model pages must not serve stale membership (gap fills / PT sync).
+            if model_wc_id is not None or model:
+                headers["Cache-Control"] = "private, no-store"
+                headers["X-Catalog-Cache"] = "model"
+            elif not viewer and not q:
                 headers["Cache-Control"] = "public, max-age=60, stale-while-revalidate=120"
                 headers["X-Catalog-Cache"] = "list"
             else:

@@ -89,6 +89,14 @@ def filter_products(
         out = [p for p in out if p.get("subcategory") == subcategory]
     if model_wc_id is not None or model:
         out = filter_by_model(out, brand, model, model_wc_id)
+        try:
+            from model_gap_products import merge_gap_products
+
+            out = merge_gap_products(
+                out, model=model, model_wc_id=model_wc_id, brand=brand
+            )
+        except Exception:
+            pass
     if leaf_category:
         out = filter_by_leaf(out, leaf_category)
     if category_group:
@@ -180,6 +188,14 @@ def filter_products_page(
         out = [p for p in out if p.get("subcategory") == subcategory]
     if model_wc_id is not None or model:
         out = filter_by_model(out, brand, model, model_wc_id)
+        try:
+            from model_gap_products import merge_gap_products
+
+            out = merge_gap_products(
+                out, model=model, model_wc_id=model_wc_id, brand=brand
+            )
+        except Exception:
+            pass
     if leaf_category:
         out = filter_by_leaf(out, leaf_category)
     if category_group:

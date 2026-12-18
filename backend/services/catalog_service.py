@@ -1010,8 +1010,42 @@ class CatalogService:
                 if wc not in by_wc:
                     by_wc[wc] = doc
 
+        # 1c) Known published PT members omitted from clone membership (iPhone 17E).
+        # Prefer repo rows when present; otherwise fill from PT Store API.
+        from model_gap_products import MODEL_KNOWN_GAP_WC_IDS, merge_gap_products
+
+        if model_wc_id is not None:
+            gap_ids = [
+                i
+                for i in MODEL_KNOWN_GAP_WC_IDS.get(int(model_wc_id), [])
+                if i not in by_wc
+            ]
+            if gap_ids:
+                try:
+                    for doc in self._hydrate_docs(
+                        self.repo.get_products_by_ids(gap_ids),
+                        model_ids,
+                    ):
+                        doc["model_wc_id"] = int(model_wc_id)
+                        if model_name:
+                            doc["model"] = model_name
+                        if match_brand and not doc.get("brand"):
+                            doc["brand"] = match_brand
+                        by_wc[int(doc["wc_id"])] = doc
+                except Exception:
+                    logger.debug("gap hydrate via repo failed", exc_info=True)
+
         products = list(by_wc.values())
         products = filter_by_model(products, match_brand, model_name, model_wc_id)
+        try:
+            products = merge_gap_products(
+                products,
+                model=model_name,
+                model_wc_id=model_wc_id,
+                brand=match_brand or brand,
+            )
+        except Exception:
+            logger.debug("gap merge via PT store failed", exc_info=True)
         return sort_products(
             products,
             model=model_name,
