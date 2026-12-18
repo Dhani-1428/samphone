@@ -38,15 +38,17 @@ export default function CatalogImage({
   }, [initial]);
 
   const policy = catalogImageReferrerPolicy(resolved);
+  // Heroes / full-bleed slides pass their own sizing — do not force square product-card geometry.
+  const fillFrame = /\b(?:absolute|fixed)\b/.test(className || "") || /\bh-full\b/.test(className || "");
   return (
     <img
       src={resolved}
       referrerPolicy={policy}
       loading={loading}
       decoding={decoding}
-      width={width ?? 400}
-      height={height ?? 400}
-      className={cn("catalog-photo aspect-square", className)}
+      width={width ?? (fillFrame ? undefined : 400)}
+      height={height ?? (fillFrame ? undefined : 400)}
+      className={cn("catalog-photo", !fillFrame && "aspect-square", className)}
       onError={(e) => {
         if (fallbackToOriginal && !triedOriginal && raw && !raw.startsWith("data:")) {
           const original = preferOriginalUpload(raw);
