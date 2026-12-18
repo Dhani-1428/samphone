@@ -1,9 +1,35 @@
+import { STORE_EMAIL } from "@/config/samphone";
 import { safeRedirectPath } from "@/lib/safeRedirect";
 
 export const ADMIN_HOME = "/admin";
+export const STORE_ADMIN_EMAIL = STORE_EMAIL.trim().toLowerCase();
 
+type LiveAuth = { email?: string | null; role?: string | null };
+
+/** Set from AuthProvider. Logged-out visitors stay null, so admin UI cannot leak. */
+let liveUser: LiveAuth | null = null;
+
+export function setLiveAuthUser(user: LiveAuth | null) {
+  liveUser = user;
+}
+
+/** Only the store admin email with role admin. Email alone or role alone is never enough. */
+export function isAdminUser(user?: { email?: string | null; role?: string | null } | null): boolean {
+  const email = (user?.email || "").trim().toLowerCase();
+  const role = (user?.role || "").trim().toLowerCase();
+  return email === STORE_ADMIN_EMAIL && role === "admin";
+}
+
+export function isStoreAdminSession(): boolean {
+  return isAdminUser(liveUser);
+}
+
+/**
+ * Prefer isAdminUser(user). Role-only checks still require the live admin email
+ * so a forged `role: admin` JWT claim cannot unlock admin stock tools alone.
+ */
 export function isAdminRole(role?: string | null): boolean {
-  return (role || "").trim().toLowerCase() === "admin";
+  return isAdminUser({ email: liveUser?.email, role: role ?? liveUser?.role });
 }
 
 const TEMPORARY_CLERK_B2C_EMAILS = new Set([
@@ -22,6 +48,10 @@ function isTemporaryClerkB2c(user?: { email?: string; phone?: string } | null): 
   );
 }
 
+/**
+ * B2C / B2B classification for UI only.
+ * Trust authenticated API fields (`accountType`, wholesale flags).
+ */
 export function isB2bAccount(user?: {
   accountType?: string;
   businessName?: string;
@@ -55,10 +85,29 @@ export function isB2cAccount(user?: Parameters<typeof isB2bAccount>[0]): boolean
   return account !== "b2b";
 }
 
+/** True when a B2B row still needs the admin Approve action. */
+export function needsWholesaleApproval(user?: {
+  accountType?: string;
+  businessName?: string;
+  vatNumber?: string;
+  wholesaleStatus?: string;
+  isWholesale?: boolean;
+  isWholesaleRole?: boolean;
+  email?: string;
+  phone?: string;
+} | null): boolean {
+  if (!user || !isB2bAccount(user)) return false;
+  if (user.isWholesale) return false;
+  const status = (user.wholesaleStatus || "").trim().toLowerCase();
+  if (status === "approved" || status === "suspended" || status === "rejected") return false;
+  // Explicit pending, or B2B with missing status (formatStatus shows "pending" but button was hidden).
+  return status === "pending" || !status;
+}
+
 /** After a normal store login, admins land on the admin panel. */
-export function postLoginPath(role: string | undefined, next: string): string {
+export function postLoginPath(role: string | undefined, next: string, email?: string | null): string {
   const dest = safeRedirectPath(next, "/");
-  if (!isAdminRole(role)) return dest;
+  if (!isAdminUser({ email: email ?? liveUser?.email, role })) return dest;
   if (dest === "/admin" || dest.startsWith("/admin/")) return dest;
   return ADMIN_HOME;
 }
