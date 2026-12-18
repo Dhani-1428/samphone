@@ -65,15 +65,10 @@ function testScreenGlass(h: string): boolean {
 }
 
 function testCameraLens(h: string): boolean {
-  // Packaged retail camera-lens protectors only — bare OEM "CAMERA LENS" glass is a Part.
+  // Individual CAMERA LENS / colour variants are Accessories; CAMERA LENS PACK is a Part.
   if (/\b(front\s*camera|rear\s*camera|back\s*camera|camera\s*module)\b/i.test(h)) return false;
-  if (
-    /\b(3\s*in\s*1|lens\s*complete|lens\s*protect|protector|pack(?:aging|ed)?|kit)\b/i.test(h) &&
-    /\b(camera\s*lens|lente\s*c[aâ]mara|lens\s*ring|camera\s*glass|lens\s*glass|camera\s*cover)\b/i.test(h)
-  ) {
-    return true;
-  }
-  return false;
+  if (/\bcamera\s*lens\s*pack\b/i.test(h)) return false;
+  return /\b(camera\s*lens|lente\s*c[aâ]mara|lens\s*ring|camera\s*glass|lens\s*glass|camera\s*cover)\b/i.test(h);
 }
 
 function testCables(h: string): boolean {

@@ -87,7 +87,7 @@ function hay(p: TaxonomyProduct): string {
 }
 
 const ACCESSORY_RE =
-  /\b(jelly|silicone?|magsafe|tempered|full glue|privacy glass|screen protect|protector|wallet|flip cover|antishock|popsocket|holder|earphones?|headset|earbuds|tws|charger|carregador|adaptador|wall charg|power bank|usb-c cable|lightning cable|data cable|capa|capas|capinha|funda|covers?|cases?|design cover|soft jelly|pel[ií]cula|3[\s-]*in[\s-]*1|lens complete)\b/i;
+  /\b(jelly|silicone?|magsafe|tempered|full glue|privacy glass|screen protect|protector|wallet|flip cover|antishock|popsocket|holder|earphones?|headset|earbuds|tws|charger|carregador|adaptador|wall charg|power bank|usb-c cable|lightning cable|data cable|capa|capas|capinha|funda|covers?|cases?|design cover|soft jelly|pel[ií]cula|3[\s-]*in[\s-]*1|lens complete|camera\s*lens)\b/i;
 
 /** Soft protective cases worn on the outside of the phone — always accessories. */
 const OUTER_CASE_RE =
@@ -101,10 +101,10 @@ function isReplacementBackCoverName(n: string): boolean {
 }
 
 /** Internal repair hardware — never an accessory, even if the title starts with a phone model.
- *  Plain ``camera lens`` titles are OEM spare glass (Parts). Packaged protectors stay Accessories.
+ *  ``CAMERA LENS PACK`` is a Part. Individual ``CAMERA LENS`` / colour variants are Accessories.
  */
 const PART_RE =
-  /\b(touch\s*\+|lcd|oled|incell|tft|digitizer|service pack|display assembly|replacement screen|\bscreen\b|battery(?!\s*cover)|front camera|rear camera|back camera|camera module|camera\s*lens|charging (flex|port|board)|charge flex|usb flex|dock flex|sim tray|sim reader|housing|chassis|middle frame|sub[\s-]?board|charging coil|power button|volume button|home button|face id|buzzer|ringer|vibrat(?:or|er|ion)|taptic|earpiece|ear[\s-]?speaker|loud[\s-]?speaker|\bspeaker\b|flashlight|flash[\s-]?light|flash (?:flex|lamp)|motherboard|logic board|mainboard|back glass|rear glass|(?:main|volume|power|antenna|fingerprint|finger)\s*flex|\bflex\b|proximity|\bmic\b|microphone|peças?)\b/i;
+  /\b(touch\s*\+|lcd|oled|incell|tft|digitizer|service pack|display assembly|replacement screen|\bscreen\b|battery(?!\s*cover)|front camera|rear camera|back camera|camera module|camera\s*lens\s*pack|charging (flex|port|board)|charge flex|usb flex|dock flex|sim tray|sim reader|housing|chassis|middle frame|sub[\s-]?board|charging coil|power button|volume button|home button|face id|buzzer|ringer|vibrat(?:or|er|ion)|taptic|earpiece|ear[\s-]?speaker|loud[\s-]?speaker|\bspeaker\b|flashlight|flash[\s-]?light|flash (?:flex|lamp)|motherboard|logic board|mainboard|back glass|rear glass|(?:main|volume|power|antenna|fingerprint|finger)\s*flex|\bflex\b|proximity|\bmic\b|microphone|peças?)\b/i;
 
 const AUDIO_ACCESSORY_RE =
   /\b(bluetooth\s*speaker|bt\s*speaker|portable\s*speaker|soundbar|earphones?|headset|earbuds|\btws\b|handsfree|neck earphone)\b/i;
@@ -142,32 +142,34 @@ function isInternalJackPart(n: string): boolean {
   return true;
 }
 
-/** Packaged retail camera-lens protectors (Accessories). Plain ``CAMERA LENS`` OEM glass is a Part. */
-export function isExternalCameraLensProtector(n: string): boolean {
+/** Spare-part camera lens pack (Parts). Individual coloured ``CAMERA LENS`` titles are Accessories. */
+export function isCameraLensPackPart(n: string): boolean {
   if (/\b(front\s*camera|rear\s*camera|back\s*camera|camera\s*module)\b/i.test(n)) return false;
-  // Retail kits / protectors with packing — not bare spare lens glass.
-  if (
-    /\b(3[\s-]*in[\s-]*1|lens\s*complete|camera\s*lens\s*complete|lens\s*protect|protector|pack(?:aging|ed)?|kit)\b/i.test(
-      n,
-    )
-  ) {
-    return /\b(camera\s*lens|lente\s*c[aâ]mara|lens\s*ring|camera\s*glass|lens\s*glass)\b/i.test(n);
-  }
-  return false;
+  return /\bcamera\s*lens\s*pack\b/i.test(n);
 }
 
-/** OEM replacement camera lens glass (spare part) — not a packaged protector. */
-export function isOemCameraLensPart(n: string): boolean {
-  if (!/\bcamera\s*lens\b/i.test(n)) return false;
-  if (isExternalCameraLensProtector(n)) return false;
+/**
+ * Camera lens accessories: individual ``CAMERA LENS`` / colour variants, 3-in-1 kits, protectors.
+ * Excludes ``CAMERA LENS PACK`` (Parts) and front/rear/back camera modules (Parts).
+ */
+export function isExternalCameraLensProtector(n: string): boolean {
   if (/\b(front\s*camera|rear\s*camera|back\s*camera|camera\s*module)\b/i.test(n)) return false;
-  return true;
+  if (isCameraLensPackPart(n)) return false;
+  if (/\b(3[\s-]*in[\s-]*1|lens\s*complete|camera\s*lens\s*complete|lens\s*protect|protector)\b/i.test(n)) {
+    return /\b(camera\s*lens|lente\s*c[aâ]mara|lens\s*ring|camera\s*glass|lens\s*glass)\b/i.test(n);
+  }
+  return /\b(camera\s*lens|lente\s*c[aâ]mara|lens\s*ring|camera\s*glass|lens\s*glass)\b/i.test(n);
+}
+
+/** @deprecated Use isCameraLensPackPart — only lens packs are Parts now. */
+export function isOemCameraLensPart(n: string): boolean {
+  return isCameraLensPackPart(n);
 }
 
 function isPartName(n: string): boolean {
   if (isInternalJackPart(n)) return true;
   if (isOemHousingName(n) || isReplacementBackCoverName(n)) return true;
-  if (isOemCameraLensPart(n)) return true;
+  if (isCameraLensPackPart(n)) return true;
   if (isExternalCameraLensProtector(n)) return false;
   if (/\b(3[\s-]*in[\s-]*1|lens\s*complete|camera\s*lens\s*complete)\b/i.test(n)) return false;
   if (OUTER_CASE_RE.test(n)) return false;
@@ -350,7 +352,9 @@ export function classifyCatalogProduct(p: TaxonomyProduct): CatalogClassificatio
 
   const apiTop = (p.taxonomyTop || "").trim().toLowerCase();
   let category: CatalogTopCategory;
-  if (isExternalCameraLensProtector(n)) {
+  if (isCameraLensPackPart(n)) {
+    category = "parts";
+  } else if (isExternalCameraLensProtector(n)) {
     category = "accessories";
   } else if (accessoryNamed && partNamed) {
     category = /\b(lcd|oled|incell|digitizer|charging (port|flex)|back glass|rear glass|housing|frame|magnet|flash|back\s*cover|rear\s*cover|battery\s*cover)\b/i.test(n) &&
