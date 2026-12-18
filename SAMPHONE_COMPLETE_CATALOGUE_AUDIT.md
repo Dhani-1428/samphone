@@ -128,6 +128,17 @@ No load-test numbers this phase beyond prior reconcile (~9 min parallel for 1410
 | `SAMPHONE_CATALOGUE_TEST_RESULTS.md` | Written |
 | `SAMPHONE_CATALOGUE_DEPLOYMENT_AND_ROLLBACK.md` | Written |
 
+## Follow-up from Phase A discovery (closed on branch)
+
+| Finding | Resolution |
+|---------|------------|
+| Attachment posts never synced | `sync_attachment_posts` + tick hook |
+| Dead `sync_names_and_titles` / `sync_term_names` | Implemented in `jobs/sync_catalog.py` |
+| Missing `product_image_process.py` | Restored |
+| Missing `platform_sync.py` | Restored (defaults OFF) |
+| Missing `fast_product_search.py` | Restored from myapi Phase 1 (orphan SQL via `_sql_exclude_orphan_variations`) |
+| Soft Jelly dash SQL on model lists | Documented; no-dash live titles unaffected; `requireImage:false` preserved |
+
 ## Remaining before “complete” acceptance
 
 - Staging clone run of `--attachments` with measured before/after attachment counts.  
