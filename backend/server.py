@@ -3639,9 +3639,9 @@ _NEW_ARRIVALS_TTL_SEC = 120.0
 
 
 @api_router.get("/new-arrivals")
-async def new_arrivals(limit: int = 100, viewer=Depends(get_optional_user)):
-    """Admin-curated New Arrivals only — never auto-fill from newest catalog updates."""
-    cap = max(1, min(int(limit or 100), 200))
+async def new_arrivals(limit: int = 200, viewer=Depends(get_optional_user)):
+    """Newest non-parts auto-fill; parts appear only after admin marks them New."""
+    cap = max(1, min(int(limit or 200), 200))
     bucket = _home_rails_cache_bucket(viewer)
     cache_key = f"{cap}:{bucket}"
     now = time.time()
@@ -3656,6 +3656,8 @@ async def new_arrivals(limit: int = 100, viewer=Depends(get_optional_user)):
                 payload = await asyncio.to_thread(woo.new_arrivals, limit=cap, user=viewer)
             else:
                 payload = {"items": [], "total": 0, "limit": cap, "offset": 0, "has_more": False}
+        elif USE_MEMORY:
+            payload = memory_store.new_arrivals(limit=cap, user=viewer)
         else:
             payload = {"items": [], "total": 0, "limit": cap, "offset": 0, "has_more": False}
         _new_arrivals_cache[cache_key] = (time.time(), payload)

@@ -28,7 +28,7 @@ export async function fetchNewArrivalsShared<T>(
   limit: number,
   load: (want: number) => Promise<T[]>,
 ): Promise<T[]> {
-  const want = Math.max(1, Math.min(Math.floor(limit) || 100, 100));
+  const want = Math.max(1, Math.min(Math.floor(limit) || 200, 200));
   const cached = state.cache.get(want);
   if (cached && Date.now() - cached.savedAt <= NEW_ARRIVALS_CACHE_TTL_MS) {
     return cached.items.slice(0, want);

@@ -10,7 +10,7 @@ import { sortNewest } from "@/lib/woo-product-filters";
 import { fetchCloudNewArrivals } from "@/lib/samphone-cloud";
 import type { WooProduct } from "@/lib/woocommerce";
 
-const NEW_ARRIVAL_COUNT = 100;
+const NEW_ARRIVAL_COUNT = 200;
 
 const containerVariants = { hidden: { opacity: 0 }, visible: { opacity: 1, transition: { staggerChildren: 0.04 } } };
 const itemVariants = { hidden: { opacity: 0, scale: 0.95 }, visible: { opacity: 1, scale: 1, transition: { duration: 0.35 } } };

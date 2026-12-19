@@ -1502,24 +1502,68 @@ class CatalogService:
     def featured_products(self, *, limit: int = 50, user: Optional[dict] = None) -> dict[str, Any]:
         return self.filter_products(best_seller=True, limit=limit, offset=0, user=user, sort="sales_desc")
 
-    def new_arrivals(self, *, limit: int = 100, user: Optional[dict] = None) -> dict[str, Any]:
-        """Newest published products by Woo ID (newly added first)."""
-        cap = max(1, min(int(limit or 100), 200))
-        newest = self.filter_products(
-            limit=cap,
-            offset=0,
-            user=user,
-            sort="date_desc",
-            collapse_colors=False,
+    def new_arrivals(self, *, limit: int = 200, user: Optional[dict] = None) -> dict[str, Any]:
+        """New Arrival rail: newest non-parts auto; parts only when admin flags New."""
+        from new_arrival_rules import (
+            NEW_ARRIVAL_CAP,
+            product_is_part,
+            select_new_arrivals,
         )
-        items = list(newest.get("items") or [])[:cap]
-        for p in items:
-            p["new_arrival"] = True
-        newest["items"] = items
-        newest["limit"] = cap
-        newest["total"] = len(items)
-        newest["has_more"] = False
-        return newest
+
+        cap = max(1, min(int(limit or NEW_ARRIVAL_CAP), NEW_ARRIVAL_CAP))
+        auto: list[dict] = []
+        offset = 0
+        # Page past unflagged parts so the rail can fill with accessories/tools/cards.
+        while len(auto) < cap and offset < 4000:
+            page = self.filter_products(
+                limit=200,
+                offset=offset,
+                user=user,
+                sort="date_desc",
+                collapse_colors=False,
+            )
+            items = list(page.get("items") or [])
+            if not items:
+                break
+            for product in items:
+                if product_is_part(product):
+                    continue
+                auto.append(product)
+                if len(auto) >= cap:
+                    break
+            if not page.get("has_more"):
+                break
+            offset += 200
+
+        flagged_parts: list[dict] = []
+        try:
+            from app_db import get_app_db
+
+            flagged_ids = get_app_db().list_new_arrival_product_ids(limit=2000)
+        except Exception:
+            logger.debug("Could not list admin new-arrival flags", exc_info=True)
+            flagged_ids = []
+        seen_flagged = {
+            str(p.get("id") or "") for p in flagged_parts
+        } | {str(p.get("wc_id") or "") for p in flagged_parts}
+        for pid in flagged_ids:
+            key = str(pid or "").strip()
+            if not key or key in seen_flagged:
+                continue
+            doc = self.get_product_by_uuid(key, enrich=True, user=user)
+            if not doc or not product_is_part(doc):
+                continue
+            flagged_parts.append(doc)
+            seen_flagged.add(key)
+            seen_flagged.add(str(doc.get("id") or ""))
+            seen_flagged.add(str(doc.get("wc_id") or ""))
+
+        items = select_new_arrivals(
+            newest_non_parts=auto,
+            flagged_parts=flagged_parts,
+            cap=cap,
+        )
+        return product_page(items, len(items), limit=cap, offset=0, model_query=False)
 
     def home_rails(
         self,
@@ -1553,7 +1597,8 @@ class CatalogService:
         }
         if part_key in {"all", "priority"}:
             payload["best"] = _items(best_seller=True, sort="sales_desc")
-            payload["fresh"] = _items(sort="date_desc")
+            fresh_page = self.new_arrivals(limit=lim, user=user)
+            payload["fresh"] = list(fresh_page.get("items") or [])[:lim]
         if part_key in {"all", "sections"}:
             sections: list[dict[str, Any]] = []
             for key, title, group, query in HOME_RAIL_SECTIONS:

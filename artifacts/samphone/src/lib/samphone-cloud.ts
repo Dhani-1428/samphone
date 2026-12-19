@@ -515,8 +515,8 @@ export function clearNewArrivalsClientCache(): void {
   clearNewArrivalsRequestState(newArrivalsRequestState);
 }
 
-export async function fetchCloudNewArrivals(limit = 100): Promise<WooProduct[]> {
-  /** Admin-curated only — never fall back to newest catalog products. */
+export async function fetchCloudNewArrivals(limit = 200): Promise<WooProduct[]> {
+  /** Newest accessories/tools/cards auto; parts only when admin marks New. */
   try {
     return await fetchNewArrivalsShared(newArrivalsRequestState, limit, async (want) => {
       const items = mapItems(

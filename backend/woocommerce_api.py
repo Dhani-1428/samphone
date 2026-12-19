@@ -662,18 +662,21 @@ class WooCommerceAPI:
         for p in by_new[:24]:
             p["new_arrival"] = True
 
-    def new_arrivals(self, *, limit: int = 100, user: Optional[dict] = None) -> dict[str, Any]:
-        from catalog_pagination import clamp_page, product_page
+    def new_arrivals(self, *, limit: int = 200, user: Optional[dict] = None) -> dict[str, Any]:
+        from catalog_pagination import product_page
+        from new_arrival_rules import NEW_ARRIVAL_CAP, collect_from_catalog_rows
 
-        lim, off = clamp_page(limit, 0)
+        cap = max(1, min(int(limit or NEW_ARRIVAL_CAP), NEW_ARRIVAL_CAP))
         snap = self._catalog_cache
-        if snap and snap.products:
-            ranked = sorted(snap.products, key=lambda p: int(p.get("wc_id") or 0), reverse=True)
-            page = self._prepare_products(ranked[off : off + lim], user)
-            for p in page:
-                p["new_arrival"] = True
-            return product_page(page, min(len(ranked), lim), limit=lim, offset=off)
-        return self.filter_products(limit=lim, offset=0, user=user, sort="date_desc")
+        rows = list(snap.products) if snap and snap.products else []
+        if not rows:
+            page = self.filter_products(limit=200, offset=0, user=user, sort="date_desc")
+            rows = list(page.get("items") or [])
+        items = collect_from_catalog_rows(rows, cap=cap)
+        prepared = self._prepare_products(items, user)
+        for p in prepared:
+            p["new_arrival"] = True
+        return product_page(prepared, len(prepared), limit=cap, offset=0)
 
     def _enrich_missing_images(self, products: list[dict]) -> None:
         """Keep each SKU's own photos. Never copy another product's picture onto a blank one."""

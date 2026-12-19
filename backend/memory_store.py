@@ -276,6 +276,19 @@ def filter_products_page(
     return product_page(page, total, limit=lim, offset=off)
 
 
+def new_arrivals(*, limit: int = 200, user: Optional[dict] = None) -> dict:
+    """Newest non-parts auto; parts only when the product is flagged New."""
+    from catalog_pagination import product_page
+    from new_arrival_rules import NEW_ARRIVAL_CAP, collect_from_catalog_rows
+
+    cap = max(1, min(int(limit or NEW_ARRIVAL_CAP), NEW_ARRIVAL_CAP))
+    items = collect_from_catalog_rows(list(_products), cap=cap)
+    prepared = sanitize_products(items, user)
+    for p in prepared:
+        p["new_arrival"] = True
+    return product_page(prepared, len(prepared), limit=cap, offset=0)
+
+
 def list_categories() -> list[dict]:
     counts: dict[tuple[str, str], int] = {}
     for p in _products:
@@ -338,7 +351,7 @@ def home_rails(*, part: str = "all", limit: int = 8, user: Optional[dict] = None
     payload: dict = {"part": part_key, "limit": lim, "best": [], "fresh": [], "sections": []}
     if part_key in {"all", "priority"}:
         payload["best"] = filter_products(best_seller=True, limit=lim, offset=0, user=user)
-        payload["fresh"] = filter_products(new_arrival=True, limit=lim, offset=0, user=user)
+        payload["fresh"] = new_arrivals(limit=lim, user=user).get("items") or []
     if part_key in {"all", "sections"}:
         sections = []
         for key, title, group, query in (
