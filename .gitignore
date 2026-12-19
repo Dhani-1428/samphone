@@ -78,6 +78,7 @@ backend/reports/
 SAMPHONE_*.md
 SAMPhone_*.md
 SAMPHONE_*.csv
+!SAMPHONE_TASK1_WEBSITE_AUTH_FIX_REPORT.md
 
 
 # Partob image-finder cache (built at runtime)

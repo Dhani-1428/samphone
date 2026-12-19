@@ -139,6 +139,7 @@
   "reset_subtitle": "Enter your email, verify the code we send, then choose a new password.",
   "reset_send_code": "Send code",
   "reset_otp_sent": "We sent a 6-digit code to {email}.",
+  "reset_otp_expires": "This code expires in {seconds} seconds. The server rejects it after 60 seconds.",
   "reset_verify_code": "Verify code",
   "reset_resend_code": "Resend code",
   "reset_use_other_email": "Use a different email",

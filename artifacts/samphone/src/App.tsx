@@ -34,6 +34,7 @@ import {
   CategoryPage,
   ProductPage,
   Login,
+  ForgotPassword,
   AuthContinue,
   SsoCallback,
   Register,
@@ -205,6 +206,9 @@ function Router() {
       </Route>
       <Route path="/login">
         <LazyLayout><Login /></LazyLayout>
+      </Route>
+      <Route path="/forgot-password">
+        <LazyLayout><ForgotPassword /></LazyLayout>
       </Route>
       <Route path="/auth/continue">
         <LazyLayout><AuthContinue /></LazyLayout>

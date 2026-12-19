@@ -139,6 +139,7 @@
   "reset_subtitle": "Introduza o email, confirme o código que enviamos e escolha uma nova palavra-passe.",
   "reset_send_code": "Enviar código",
   "reset_otp_sent": "Enviámos um código de 6 dígitos para {email}.",
+  "reset_otp_expires": "Este código expira em {seconds} segundos. O servidor rejeita-o após 60 segundos.",
   "reset_verify_code": "Verificar código",
   "reset_resend_code": "Reenviar código",
   "reset_use_other_email": "Usar outro email",

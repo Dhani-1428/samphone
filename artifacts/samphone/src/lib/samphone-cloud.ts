@@ -1005,8 +1005,8 @@ export async function requestPasswordReset(email: string): Promise<void> {
 export async function verifyPasswordResetOtp(opts: {
   email: string;
   code: string;
-}): Promise<{ confirmToken: string; email: string }> {
-  const data = await cloudFetchJson<Record<string, unknown>>("/auth/password-reset/verify", {
+}): Promise<{ email: string }> {
+  await cloudFetchJson<Record<string, unknown>>("/auth/password-reset/verify", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({
@@ -1014,28 +1014,20 @@ export async function verifyPasswordResetOtp(opts: {
       code: opts.code.trim(),
     }),
   });
-  const confirmToken =
-    (typeof data.confirm_token === "string" && data.confirm_token) ||
-    (typeof data.confirmToken === "string" && data.confirmToken) ||
-    "";
-  if (!confirmToken) {
-    throw new WooCommerceFetchError("Invalid or expired verification code.");
-  }
-  return {
-    confirmToken,
-    email: typeof data.email === "string" ? data.email : opts.email.trim().toLowerCase(),
-  };
+  return { email: opts.email.trim().toLowerCase() };
 }
 
 export async function confirmPasswordReset(opts: {
-  confirmToken: string;
+  email: string;
+  code: string;
   password: string;
 }): Promise<void> {
   await cloudFetchJson("/auth/password-reset/confirm", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({
-      confirm_token: opts.confirmToken,
+      email: opts.email.trim().toLowerCase(),
+      code: opts.code.trim(),
       password: opts.password,
     }),
   });

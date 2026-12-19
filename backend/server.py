@@ -2792,6 +2792,12 @@ class PasswordResetConfirmBody(BaseModel):
     website: Optional[str] = None
 
 
+class PasswordResetVerifyBody(BaseModel):
+    email: str
+    code: str
+    website: Optional[str] = None
+
+
 @api_router.post("/auth/password-reset/request")
 async def password_reset_request(
     body: PasswordResetRequestBody, request: Request, background_tasks: BackgroundTasks
@@ -2816,6 +2822,19 @@ async def password_reset_request(
                 logger.warning("password reset store unavailable")
             else:
                 logger.debug("password reset issue deferred: %s", exc)
+    return {"ok": True}
+
+
+@api_router.post("/auth/password-reset/verify")
+async def password_reset_verify(body: PasswordResetVerifyBody, request: Request):
+    """Check a reset OTP without consuming it. Confirm still consumes the code."""
+    import password_reset as pwreset
+
+    reject_honeypot(body.website)
+    email = normalize_login_identity(body.email)
+    rate_limit(request, "auth_pwreset_verify_ip", limit=30, window_sec=60)
+    auth_attempt_limit(request, email, bucket="auth_pwreset_verify", per_account=10, per_ip=30)
+    pwreset.verify_challenge(email, body.code)
     return {"ok": True}
 
 

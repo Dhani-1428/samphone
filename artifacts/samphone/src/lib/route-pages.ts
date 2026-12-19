@@ -14,6 +14,7 @@ export const AppFeatures = lazyPage(() => import("@/pages/AppFeatures"));
 export const CategoryPage = lazyPage(() => import("@/pages/CategoryPage"));
 export const ProductPage = lazyPage(() => import("@/pages/ProductPage"));
 export const Login = lazyPage(() => import("@/pages/Login"));
+export const ForgotPassword = lazyPage(() => import("@/pages/ForgotPassword"));
 export const AuthContinue = lazyPage(() => import("@/pages/AuthContinue"));
 export const SsoCallback = lazyPage(() => import("@/pages/SsoCallback"));
 export const Register = lazyPage(() => import("@/pages/Register"));

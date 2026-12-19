@@ -6,7 +6,6 @@ import { postLoginPath, isAdminRole } from "@/lib/admin-access";
 import { nextPathFromSearch } from "@/lib/safeRedirect";
 import { loginWithSharedIdentity, MfaRequiredError } from "@/lib/shared-identity-auth";
 import type { CloudAuthSession } from "@/lib/samphone-cloud";
-import { STORE_EMAIL } from "@/config/samphone";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -124,9 +123,9 @@ export default function Login() {
               <input type="checkbox" className="h-3.5 w-3.5 accent-[#111111]" />
               {t("auth_remember")}
             </label>
-            <a href={`mailto:${STORE_EMAIL}`} className="text-brand hover:underline">
+            <Link href="/forgot-password" className="text-brand hover:underline">
               {t("auth_lost_password")}
-            </a>
+            </Link>
           </div>
           <p className="text-center text-[13px] font-normal leading-5 text-muted-foreground">
             {t("auth_no_account")}{" "}
