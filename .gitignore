@@ -74,6 +74,11 @@ backend/products_seed.json
 backend/**/__pycache__/
 backend/reports/
 
+# Local audit/report dumps. Live app and website do not need these pages.
+SAMPHONE_*.md
+SAMPhone_*.md
+SAMPHONE_*.csv
+
 
 # Partob image-finder cache (built at runtime)
 backend/_scrape/partob_product_images.json
