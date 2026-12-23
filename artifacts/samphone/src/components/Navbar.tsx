@@ -509,17 +509,17 @@ export default function Navbar() {
     <header className="sticky top-0 z-50 w-full">
       {/* ── Light utility bar (phones, tablets, and desktops) ── */}
       <div className="border-b border-black/[0.05] bg-[#F5F5F5] typo-topbar text-[#4A4A4A] dark:border-white/10 dark:bg-[#12192A] dark:text-[#C5D0E8]">
-        <div className={`${navShell} flex flex-col gap-y-1.5 py-1.5 sm:py-2 lg:h-9 lg:flex-row lg:items-center lg:justify-between lg:gap-x-4 lg:py-0`}>
+        <div className={`${navShell} flex flex-col gap-y-1.5 py-1.5 sm:py-2 lg:min-h-10 lg:flex-row lg:items-center lg:justify-between lg:gap-x-4 lg:py-1`}>
           <span className="inline-flex items-center gap-1.5">
             <Gift className="h-3.5 w-3.5 shrink-0" strokeWidth={1.8} />
             <span>{t("welcome")}</span>
           </span>
-          <div className="flex w-full items-center gap-1.5 sm:gap-3 lg:w-auto">
+          <div className="flex w-full items-center gap-1.5 sm:gap-2.5 lg:w-auto lg:gap-3">
             <a href="tel:+351937119295" className="typo-phone inline-flex items-center gap-1.5 text-[#333333] hover:text-brand dark:hover:text-white" aria-label={t("phone")}>
               <Phone className="h-3.5 w-3.5 shrink-0" strokeWidth={1.8} />
               <span className="hidden sm:inline">{t("phone")}</span>
             </a>
-            <ThemeToggle />
+            <ThemeToggle className="shrink-0" />
             <div className="relative">
               <label className="inline-flex h-7 items-center gap-1.5 rounded-md border border-black/[0.08] bg-white px-2 typo-topbar text-[#555555] dark:border-white/15 dark:bg-[#1B2436] dark:text-[#C5D0E8]">
                 <Globe className="h-3.5 w-3.5" strokeWidth={1.8} />

@@ -7,11 +7,9 @@ import {
   Globe,
   Heart,
   LayoutGrid,
-  Moon,
   Phone,
   ShieldCheck,
   ShoppingBag,
-  Sun,
   User,
   Wrench,
   X,
@@ -19,6 +17,7 @@ import {
 import AccessoryPageButtons from "@/components/AccessoryPageButtons";
 import BrandLogo from "@/components/BrandLogo";
 import SmartSearch from "@/components/SmartSearch";
+import ThemeBulbToggle from "@/components/ThemeBulbToggle";
 import { useAuth } from "@/contexts/AuthContext";
 import { isAdminRole, ADMIN_HOME } from "@/lib/admin-access";
 import { hideStoreCart } from "@/lib/storefront-preview";
@@ -481,28 +480,14 @@ export default function MobileNavDrawer({
           <ChevronRight className="h-4 w-4 text-slate-400" />
         </a>
 
-        <div className="flex h-12 items-center justify-between border-b border-black/[0.06] text-black dark:border-white/10 dark:text-white">
-          <span className="inline-flex items-center gap-3 text-[14px] font-semibold">
-            {theme === "dark" ? <Sun className="h-5 w-5" /> : <Moon className="h-5 w-5" />}
-            {t("nav_dark_mode")}
+        <div className="flex min-h-12 items-center justify-between gap-3 border-b border-black/[0.06] py-2 text-black dark:border-white/10 dark:text-white">
+          <span className="inline-flex min-w-0 flex-1 flex-col gap-0.5 text-[14px] font-semibold">
+            <span>{t("nav_dark_mode")}</span>
+            <span className="text-[11px] font-medium leading-snug text-[#6B7280] dark:text-[#A8B3C9]">
+              {theme === "dark" ? t("theme_pull_for_light") : t("theme_pull_for_dark")}
+            </span>
           </span>
-          <button
-            type="button"
-            role="switch"
-            aria-checked={theme === "dark"}
-            onClick={onToggleTheme}
-            className={cn(
-              "relative h-6 w-11 rounded-full transition-colors",
-              theme === "dark" ? "bg-black" : "bg-slate-300",
-            )}
-          >
-            <span
-              className={cn(
-                "absolute top-0.5 h-5 w-5 rounded-full bg-white shadow-sm transition-all",
-                theme === "dark" ? "left-5" : "left-0.5",
-              )}
-            />
-          </button>
+          <ThemeBulbToggle showHint={false} className="shrink-0" />
         </div>
 
         <label className="flex h-12 w-full items-center justify-between text-black dark:text-white">
