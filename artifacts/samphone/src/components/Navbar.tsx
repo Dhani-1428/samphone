@@ -509,7 +509,7 @@ export default function Navbar() {
     <header className="sticky top-0 z-50 w-full">
       {/* ── Light utility bar (phones, tablets, and desktops) ── */}
       <div className="border-b border-black/[0.05] bg-[#F5F5F5] typo-topbar text-[#4A4A4A] dark:border-white/10 dark:bg-[#12192A] dark:text-[#C5D0E8]">
-        <div className={`${navShell} flex flex-col gap-y-1.5 py-1.5 sm:py-2 lg:min-h-10 lg:flex-row lg:items-center lg:justify-between lg:gap-x-4 lg:py-1`}>
+        <div className={`${navShell} flex flex-col gap-y-1.5 py-1.5 sm:py-2 lg:min-h-[3.75rem] lg:flex-row lg:items-center lg:justify-between lg:gap-x-4 lg:py-1.5`}>
           <span className="inline-flex items-center gap-1.5">
             <Gift className="h-3.5 w-3.5 shrink-0" strokeWidth={1.8} />
             <span>{t("welcome")}</span>

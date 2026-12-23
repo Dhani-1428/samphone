@@ -9,8 +9,11 @@ type Props = {
   showHint?: boolean;
 };
 
-const PULL_TRIGGER_PX = 28;
-const PULL_MAX_PX = 42;
+const PULL_TRIGGER_PX = 36;
+const PULL_MAX_PX = 56;
+const CORD_BASE_PX = 22;
+const BULB_W = 24;
+const BULB_H = 30;
 
 export default function ThemeBulbToggle({ className, showHint = true }: Props) {
   const { theme, toggleTheme } = useTheme();
@@ -74,12 +77,12 @@ export default function ThemeBulbToggle({ className, showHint = true }: Props) {
     finishToggle();
   };
 
-  const cordH = 10 + pull * 0.55;
+  const cordH = CORD_BASE_PX + pull * 0.65;
 
   return (
     <div
       className={cn(
-        "relative inline-flex items-center gap-2",
+        "relative inline-flex items-center gap-2.5",
         className,
       )}
       data-testid="theme-bulb-toggle"
@@ -88,7 +91,7 @@ export default function ThemeBulbToggle({ className, showHint = true }: Props) {
         <p
           className={cn(
             "max-w-[7.5rem] text-right text-[9px] font-medium leading-snug tracking-[0.01em] sm:max-w-[9.5rem] sm:text-[10px]",
-            "text-[#6B7280] dark:text-[#A8B3C9]",
+            "text-[#6B7280] dark:text-[#D5DCE8]",
           )}
           aria-hidden="true"
         >
@@ -103,7 +106,7 @@ export default function ThemeBulbToggle({ className, showHint = true }: Props) {
         title={hint}
         data-testid="button-theme-toggle"
         className={cn(
-          "relative flex h-9 w-8 shrink-0 touch-none select-none flex-col items-center justify-start",
+          "relative flex h-14 w-10 shrink-0 touch-none select-none flex-col items-center justify-start",
           "rounded-md outline-none focus-visible:ring-2 focus-visible:ring-sam/40",
           busy && "pointer-events-none",
         )}
@@ -115,34 +118,34 @@ export default function ThemeBulbToggle({ className, showHint = true }: Props) {
       >
         {/* Ceiling mount */}
         <span
-          className="absolute top-0 h-[2px] w-3 rounded-full bg-[#9CA3AF] dark:bg-[#6B7280]"
+          className="absolute top-0 h-[3px] w-3.5 rounded-full bg-[#9CA3AF] dark:bg-[#8B93A7]"
           aria-hidden
         />
         {/* Cord */}
         <span
-          className="absolute left-1/2 top-[2px] w-px -translate-x-1/2 bg-[#6B7280] dark:bg-[#9CA3AF]"
+          className="absolute left-1/2 top-[3px] w-[1.5px] -translate-x-1/2 rounded-full bg-[#6B7280] dark:bg-[#C5D0E8]"
           style={{ height: cordH }}
           aria-hidden
         />
         {/* Bulb + glow */}
         <span
           className="absolute left-1/2 -translate-x-1/2 transition-transform duration-150 ease-out"
-          style={{ top: 2 + cordH, transform: `translateX(-50%) translateY(0)` }}
+          style={{ top: 3 + cordH, transform: `translateX(-50%) translateY(0)` }}
           aria-hidden
         >
           {!dark ? (
             <span
-              className="pointer-events-none absolute left-1/2 top-1/2 h-7 w-7 -translate-x-1/2 -translate-y-1/2 rounded-full bg-[#F5C542]/45 blur-[6px]"
+              className="pointer-events-none absolute left-1/2 top-1/2 h-9 w-9 -translate-x-1/2 -translate-y-1/2 rounded-full bg-[#F5C542]/45 blur-[7px]"
             />
           ) : null}
           <svg
-            width="18"
-            height="22"
+            width={BULB_W}
+            height={BULB_H}
             viewBox="0 0 18 22"
             fill="none"
             className={cn(
               "relative drop-shadow-sm transition-colors duration-300",
-              dark ? "text-[#8B93A7]" : "text-[#F5C542]",
+              dark ? "text-[#C5D0E8]" : "text-[#F5C542]",
             )}
           >
             <path

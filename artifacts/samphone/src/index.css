@@ -207,11 +207,22 @@
     -webkit-font-smoothing: antialiased;
     -moz-osx-font-smoothing: grayscale;
   }
+  .dark body {
+    color: hsl(var(--foreground));
+  }
   h1, h2, h3, h4, h5, h6 {
     font-family: "Roboto", sans-serif;
     letter-spacing: 0;
     font-weight: 800;
     color: #243F9F;
+  }
+  .dark h1,
+  .dark h2,
+  .dark h3,
+  .dark h4,
+  .dark h5,
+  .dark h6 {
+    color: #F2F5FA;
   }
   .font-display,
   .font-sans,
