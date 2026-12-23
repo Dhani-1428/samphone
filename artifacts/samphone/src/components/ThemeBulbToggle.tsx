@@ -9,11 +9,11 @@ type Props = {
   showHint?: boolean;
 };
 
-const PULL_TRIGGER_PX = 36;
-const PULL_MAX_PX = 56;
-const CORD_BASE_PX = 22;
-const BULB_W = 24;
-const BULB_H = 30;
+const PULL_TRIGGER_PX = 40;
+const PULL_MAX_PX = 80;
+const CORD_BASE_PX = 110;
+const BULB_W = 36;
+const BULB_H = 44;
 
 export default function ThemeBulbToggle({ className, showHint = true }: Props) {
   const { theme, toggleTheme } = useTheme();
@@ -106,7 +106,7 @@ export default function ThemeBulbToggle({ className, showHint = true }: Props) {
         title={hint}
         data-testid="button-theme-toggle"
         className={cn(
-          "relative flex h-14 w-10 shrink-0 touch-none select-none flex-col items-center justify-start",
+          "relative flex h-[160px] w-12 shrink-0 touch-none select-none flex-col items-center justify-start",
           "rounded-md outline-none focus-visible:ring-2 focus-visible:ring-sam/40",
           busy && "pointer-events-none",
         )}
