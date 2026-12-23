@@ -18,7 +18,7 @@ No production files were written, no services restarted, no secrets printed, and
 | myapi JWT jti / revoke / logout | **FIXED AND VERIFIED LIVE** (markers present) |
 | Shipment ownership drop-ins (both APIs) | **FIXED AND VERIFIED LIVE** (hashes match release) |
 | CAPTCHA | **CONFIGURATION BLOCKED** (module live; keys empty; `RECAPTCHA_REQUIRED=0`) |
-| Binary-safe AppDB backup | **FIXED LOCALLY — NOT DEPLOYED** (prod script still UTF-8-replaces bytes) |
+| Binary-safe AppDB backup | **FIXED AND VERIFIED LIVE** (Gate A 2026-12-23; SHA `a5ba04f7…`) |
 | Scratch restore proof | **TESTING REQUIRED** (prior restore failed at `wp_wfblockediplog`) |
 | `clerk.samphone.eu` TLS | **RELEASE BLOCKER** (handshake failure) |
 | SSH `PermitRootLogin yes` | **ACCEPTED RISK** until approved hardening |
@@ -72,7 +72,7 @@ Rollback copies exist under `/root/security-rollback-20261223/` (22 artifacts in
 | **Regression** | New dump gzip OK; `wp_wfblockediplog` rows as `0x…` hex; scratch restore completes |
 | **Rollback** | Restore pre-copy `.bak` from `/root/security-rollback-20261223/` |
 | **Approval** | Required before copy |
-| **Class** | FIXED LOCALLY — NOT DEPLOYED |
+| **Class** | FIXED AND VERIFIED LIVE (Gate A; rollback `.bak` under `/root/security-rollback-20261223/`) |
 
 ### F-03 — Prior scratch restore failed at Wordfence binary table
 

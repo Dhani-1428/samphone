@@ -59,7 +59,7 @@ myapi: no `recaptcha` import on prod — leave untouched.
 | Verify | SHA256 equals `a5ba04f7…`; `py_compile` |
 | Rollback | restore `.bak` |
 
-- [ ] **GATE A** awaiting approval  
+- [x] **GATE A** applied 2026-12-23 — SHA `a5ba04f7…`; rollback `/root/security-rollback-20261223/myapi-appdb_backup.py.bak`; no restart; myapi+webapi remained active
 
 ### Gate B — new dump
 
@@ -145,12 +145,12 @@ All must be true:
 
 ## Stop — first approval gate
 
-**No further production changes until you authorize Gate A (or CAPTCHA keys / another named gate).**
+**Gate A complete.** Next production steps need a new named authorization (Gate B dump, CAPTCHA keys, TLS, etc.).
 
-Recommended first message:
+Recommended next:
 
 ```text
-Authorize binary-safe appdb_backup.py drop-in (no restart)
+Authorize new AppDB gzip dump with binary-safe script
 ```
 
 Optional parallel (no VPS write by agent): install reCAPTCHA v3 keys in webapi `.env`, then reply `keys installed`.

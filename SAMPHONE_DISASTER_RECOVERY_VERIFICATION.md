@@ -16,7 +16,8 @@ Production still runs a non-binary-safe `appdb_backup.py`. The last documented s
 | Release package binary-safe script | **PASS** — `shared/appdb_backup.py` SHA `a5ba04f7…` |
 | Prior scratch restore complete | **FAIL** — exit 141; ERROR 1180 at COMMIT |
 | Live AppDB untouched by restore | **PASS** — restore targeted scratch only |
-| Fresh verified restore after binary-safe dump | **NOT RUN** (needs approval) |
+| Binary-safe script live (Gate A) | **PASS** — prod SHA `a5ba04f7…` (2026-12-23) |
+| Fresh verified restore after binary-safe dump | **NOT RUN** (needs Gate B + C) |
 
 ---
 
@@ -97,7 +98,7 @@ These dumps were produced with the unsafe generator → **cannot** be trusted fo
 
 | Item | Class |
 |---|---|
-| Release `appdb_backup.py` | FIXED LOCALLY — NOT DEPLOYED |
+| Release `appdb_backup.py` | FIXED AND VERIFIED LIVE (Gate A) |
 | Prod backup script | RELEASE BLOCKER for “recoverable” claim |
 | Scratch restore proof | TESTING REQUIRED |
 | Live customer DB integrity from this audit | Not modified |
