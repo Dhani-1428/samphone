@@ -331,6 +331,14 @@ def is_business_account(user: Optional[dict]) -> bool:
     return False
 
 
+def preserve_business_account_type(user: Optional[dict], preferred: str = "b2b") -> str:
+    """Keep existing dealers as B2B when Clerk sync supplies a weaker account type."""
+    if is_business_account(user):
+        return "b2b"
+    raw = str(preferred or "b2c").strip().lower()
+    return raw if raw in {"b2b", "b2c"} else "b2c"
+
+
 def is_wholesale_approved(user: Optional[dict]) -> bool:
     """requireWholesaleApproval middleware helper."""
     if not user:
