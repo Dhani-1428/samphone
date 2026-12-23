@@ -25,8 +25,14 @@ def register_shipment_routes(
     *,
     get_current_user,
     get_current_admin,
+    get_owned_order: Any = None,
 ) -> None:
-    """Attach shipment routes to the main `/api` router with project auth deps."""
+    """Attach shipment routes to the main `/api` router with project auth deps.
+
+    ``get_owned_order`` is accepted for production call-site compatibility; ownership
+    is enforced via ``require_shipment_access`` (not the legacy lookup callback).
+    """
+    _ = get_owned_order
 
     @api_router.post(
         "/shipments",
