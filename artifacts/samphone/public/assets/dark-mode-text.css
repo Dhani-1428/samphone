@@ -1,30 +1,33 @@
 /*
-  Dark mode rules for live samphone.eu (additive overlay):
-  - Text → white
-  - Surfaces → dark
-  - Product cards → white background only (titles stay dark so they stay readable)
+  Dark mode for live samphone.eu (additive overlay)
+  ================================================
+  - Page / cards / boxes → dark (near-black)
+  - ALL text → white
+  - Product photo wells stay white (images only)
+  - Price stays gold; sam orange accents stay orange
 */
 
 html.dark {
   color-scheme: dark;
   --background: 222 32% 9%;
   --foreground: 0 0% 100%;
-  --card: 222 28% 13%;
+  --card: 222 28% 12%;
   --card-foreground: 0 0% 100%;
-  --muted: 222 20% 16%;
+  --muted: 222 20% 14%;
   --muted-foreground: 0 0% 100%;
   --border: 222 16% 22%;
   --input: 222 16% 22%;
-  --popover: 222 28% 13%;
+  --popover: 222 28% 12%;
   --popover-foreground: 0 0% 100%;
 }
 
-/* ——— Everything: white text ——— */
+/* ——— Base ——— */
 html.dark body {
+  background-color: #0b0f18 !important;
   color: #ffffff !important;
-  background-color: #10141e !important;
 }
 
+/* ——— White text everywhere ——— */
 html.dark,
 html.dark body,
 html.dark p,
@@ -41,16 +44,24 @@ html.dark h3,
 html.dark h4,
 html.dark h5,
 html.dark h6,
+html.dark small,
+html.dark strong,
+html.dark em,
+html.dark time,
 html.dark .text-brand,
 html.dark .text-navy,
 html.dark .text-brand-dark,
 html.dark .text-muted-foreground,
 html.dark .text-foreground,
+html.dark .text-black,
 html.dark .text-neutral-300,
 html.dark .text-neutral-400,
 html.dark .text-neutral-500,
 html.dark .text-neutral-600,
 html.dark .text-neutral-700,
+html.dark .text-gray-500,
+html.dark .text-gray-600,
+html.dark .text-gray-700,
 html.dark .text-\[\#111111\],
 html.dark .text-\[\#1a2b5a\],
 html.dark .text-\[\#333333\],
@@ -64,11 +75,16 @@ html.dark .typo-phone,
 html.dark .typo-footer-heading,
 html.dark .typo-footer-link,
 html.dark .typo-newsletter-title,
-html.dark .typo-policy-link {
+html.dark .typo-policy-link,
+html.dark .product-card-copy,
+html.dark .product-card h3,
+html.dark .product-card a,
+html.dark .product-card span,
+html.dark .product-card p {
   color: #ffffff !important;
 }
 
-/* Orange brand accents stay orange */
+/* Accents */
 html.dark .text-sam,
 html.dark .text-sam svg,
 html.dark header .text-sam,
@@ -76,7 +92,20 @@ html.dark header .text-sam svg {
   color: #f2aa3e !important;
 }
 
-/* ——— Dark surfaces (not product cards) ——— */
+html.dark .product-card-price,
+html.dark .product-card .product-card-price,
+html.dark span.product-card-price {
+  color: #e8c547 !important;
+}
+
+/* ——— Dark cards / boxes / panels ——— */
+html.dark .bg-white,
+html.dark .bg-card,
+html.dark .bg-background,
+html.dark .bg-muted,
+html.dark .bg-muted\/20,
+html.dark .bg-muted\/30,
+html.dark .bg-muted\/40,
 html.dark .bg-\[\#F4F6F8\],
 html.dark .bg-\[\#F4F6FB\],
 html.dark .bg-\[\#F5F5F5\],
@@ -91,37 +120,38 @@ html.dark [class*="bg-[#F3F4F6]"],
 html.dark [class*="bg-[#F7F8FA]"],
 html.dark [class*="bg-[#F7F8FC]"],
 html.dark [class*="bg-[#EEF1F8]"],
-html.dark .bg-muted,
-html.dark .bg-muted\/20,
-html.dark .bg-muted\/30,
-html.dark .bg-muted\/40,
-html.dark .bg-background {
-  background-color: #10141e !important;
-}
-
-/* Darken white panels, but NEVER product cards */
-html.dark .bg-white:not(.product-card):not(.product-card-media),
-html.dark .bg-card:not(.product-card),
 html.dark section.rounded-2xl,
+html.dark section.rounded-xl,
 html.dark section[data-catalog-section],
 html.dark aside.rounded-2xl,
-html.dark .rounded-2xl.border:not(.product-card),
-html.dark .rounded-xl.bg-white:not(.product-card),
-html.dark .rounded-2xl.bg-white:not(.product-card),
-html.dark .shadow-sm.bg-white:not(.product-card),
+html.dark .rounded-2xl,
+html.dark .rounded-xl,
+html.dark .rounded-lg.border,
+html.dark .shadow-sm,
 html.dark [role="dialog"],
-html.dark .fixed.bg-white:not(.product-card),
-html.dark aside .bg-white:not(.product-card) {
-  background-color: #1a2233 !important;
+html.dark .fixed.bg-white,
+html.dark article.product-card,
+html.dark .product-card,
+html.dark .product-card.bg-white,
+html.dark article.product-card.bg-white {
+  background-color: #121826 !important;
   color: #ffffff !important;
   border-color: rgba(255, 255, 255, 0.12) !important;
 }
 
 html.dark .bg-white\/80,
 html.dark .bg-white\/90 {
-  background-color: rgba(26, 34, 51, 0.92) !important;
+  background-color: rgba(18, 24, 38, 0.95) !important;
 }
 
+/* Product IMAGE well only stays white so photos remain clear */
+html.dark .product-card-media,
+html.dark .product-card .product-card-media,
+html.dark .product-card-media.bg-white {
+  background-color: #ffffff !important;
+}
+
+/* Borders */
 html.dark .border-black\/\[0\.04\],
 html.dark .border-black\/\[0\.05\],
 html.dark .border-black\/\[0\.06\],
@@ -129,14 +159,16 @@ html.dark .border-black\/\[0\.08\],
 html.dark .border-black\/\[0\.1\],
 html.dark .border-black\/\[0\.12\],
 html.dark .border-black\/\[0\.14\],
-html.dark .border-border {
+html.dark .border-border,
+html.dark .ring-black\/\[0\.04\] {
   border-color: rgba(255, 255, 255, 0.12) !important;
 }
 
+/* Forms */
 html.dark input:not([type="checkbox"]):not([type="radio"]):not([type="range"]),
 html.dark textarea,
 html.dark select {
-  background-color: #12192a !important;
+  background-color: #0e131c !important;
   color: #ffffff !important;
   border-color: rgba(255, 255, 255, 0.15) !important;
 }
@@ -146,16 +178,21 @@ html.dark textarea::placeholder {
   color: rgba(255, 255, 255, 0.55) !important;
 }
 
-html.dark button.border.bg-white,
+html.dark button.border,
 html.dark [aria-pressed].border {
-  background-color: #12192a !important;
+  background-color: #0e131c !important;
   color: #ffffff !important;
   border-color: rgba(255, 255, 255, 0.18) !important;
 }
 
+/* Brand navy fills */
 html.dark .bg-brand,
 html.dark .bg-navy,
-html.dark .bg-brand-dark,
+html.dark .bg-brand-dark {
+  background-color: #1d3485 !important;
+  color: #ffffff !important;
+}
+
 html.dark .site-navbar,
 html.dark .site-navbar a,
 html.dark .site-navbar span,
@@ -168,12 +205,7 @@ html.dark header svg {
   color: #ffffff !important;
 }
 
-html.dark .bg-brand,
-html.dark .bg-navy,
-html.dark .bg-brand-dark {
-  background-color: #1d3485 !important;
-}
-
+/* Tables / admin */
 html.dark table,
 html.dark thead,
 html.dark tbody,
@@ -186,7 +218,7 @@ html.dark td {
 
 html.dark thead,
 html.dark th {
-  background-color: #141b2a !important;
+  background-color: #0e131c !important;
 }
 
 html.dark .bg-\[\#F4F6FB\],
@@ -197,38 +229,33 @@ html.dark a.bg-\[\#F7F8FC\] {
 }
 
 html.dark .hover\:bg-\[\#EEF1F8\]:hover {
-  background-color: #243044 !important;
+  background-color: #1a2233 !important;
 }
 
-/* Header search stays usable */
-html.dark header input[type="search"],
-html.dark header input[type="text"] {
-  background-color: #12192a !important;
+/* Cart add button on product cards */
+html.dark .product-card-add,
+html.dark .product-card .product-card-add,
+html.dark .product-card .product-card-add svg {
   color: #ffffff !important;
 }
 
-html.dark header input[type="search"]::placeholder,
-html.dark header input[type="text"]::placeholder {
-  color: rgba(255, 255, 255, 0.55) !important;
+/* Stock labels on dark cards */
+html.dark .product-card .text-green-600,
+html.dark .product-card .text-emerald-600 {
+  color: #4ade80 !important;
 }
 
-/*
-  ——— Product cards ———
-  Card shell WHITE. Image WHITE. Title text dark on the white card.
-*/
+html.dark .product-card .text-red-600,
+html.dark .product-card .text-destructive {
+  color: #f87171 !important;
+}
+
+/* ——— FINAL: product titles + reviews MUST be white on dark cards ——— */
+html.dark .product-card,
 html.dark article.product-card,
-html.dark article.product-card.bg-white,
-html.dark .product-card.bg-white,
-html.dark .product-card.group,
-html.dark .product-card {
-  background-color: #ffffff !important;
-  background-image: none !important;
-}
-
-html.dark .product-card-media,
-html.dark .product-card .product-card-media,
-html.dark .product-card-media.bg-white {
-  background-color: #ffffff !important;
+html.dark .product-card.bg-white {
+  background-color: #121826 !important;
+  background: #121826 !important;
 }
 
 html.dark .product-card .product-card-copy,
@@ -236,20 +263,48 @@ html.dark .product-card h3,
 html.dark .product-card h3.product-card-copy,
 html.dark .product-card a.product-card-copy,
 html.dark .product-card .text-black,
-html.dark .product-card span.text-black,
-html.dark .product-card p {
-  color: #111111 !important;
-}
-
-html.dark .product-card .product-card-price,
-html.dark .product-card span.product-card-price {
-  color: #c9a227 !important;
-}
-
-html.dark .product-card-add,
-html.dark .product-card .product-card-add,
-html.dark .product-card .product-card-add svg {
+html.dark .product-card p,
+html.dark .product-card span:not(.product-card-price) {
   color: #ffffff !important;
+}
+
+html.dark .product-card .product-card-price {
+  color: #e8c547 !important;
+}
+
+html.dark .product-card-media {
+  background-color: #ffffff !important;
+}
+
+/* Review / testimonial cards (white boxes with white text bug) */
+html.dark [class*="review"],
+html.dark [class*="Review"],
+html.dark [class*="testimonial"],
+html.dark [class*="Testimonial"] {
+  background-color: #121826 !important;
+  color: #ffffff !important;
+}
+
+html.dark [class*="review"] *,
+html.dark [class*="Review"] *,
+html.dark [class*="testimonial"] *,
+html.dark [class*="Testimonial"] * {
+  color: #ffffff !important;
+  border-color: rgba(255, 255, 255, 0.12) !important;
+}
+
+/* Keep star ratings gold */
+html.dark [class*="review"] .text-sam,
+html.dark [class*="Review"] .text-sam,
+html.dark [class*="review"] svg.text-sam,
+html.dark [class*="Review"] [class*="star"],
+html.dark .text-yellow-400,
+html.dark .text-yellow-500,
+html.dark .fill-yellow-400,
+html.dark .fill-sam,
+html.dark .text-sam.fill-sam {
+  color: #f2aa3e !important;
+  fill: #f2aa3e !important;
 }
 
 /* ——— Hanging bulb ——— */
@@ -334,32 +389,4 @@ html.dark #samphone-theme-bulb .stb-svg {
     width: 32px !important;
     height: 40px !important;
   }
-}
-
-/*
-  FINAL OVERRIDES — last in file so they always win over .bg-white darkening.
-  Product cards = white. Card titles = #111 (readable). Site text elsewhere = white.
-*/
-html.dark article.product-card,
-html.dark article.product-card.bg-white,
-html.dark .product-card.bg-white,
-html.dark .product-card {
-  background-color: #ffffff !important;
-  background: #ffffff !important;
-}
-
-html.dark .product-card .product-card-copy,
-html.dark .product-card h3.product-card-copy,
-html.dark .product-card h3,
-html.dark .product-card a.product-card-copy,
-html.dark .product-card .text-black {
-  color: #111111 !important;
-}
-
-html.dark .product-card .product-card-price {
-  color: #c9a227 !important;
-}
-
-html.dark .product-card-media {
-  background-color: #ffffff !important;
 }
