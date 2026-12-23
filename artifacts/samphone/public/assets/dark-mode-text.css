@@ -99,18 +99,19 @@ html.dark .bg-background {
   background-color: #10141e !important;
 }
 
-html.dark .bg-white,
-html.dark .bg-card,
+/* Darken white panels, but NEVER product cards */
+html.dark .bg-white:not(.product-card):not(.product-card-media),
+html.dark .bg-card:not(.product-card),
 html.dark section.rounded-2xl,
 html.dark section[data-catalog-section],
 html.dark aside.rounded-2xl,
-html.dark .rounded-2xl.border,
-html.dark .rounded-xl.bg-white,
-html.dark .rounded-2xl.bg-white,
-html.dark .shadow-sm.bg-white,
+html.dark .rounded-2xl.border:not(.product-card),
+html.dark .rounded-xl.bg-white:not(.product-card),
+html.dark .rounded-2xl.bg-white:not(.product-card),
+html.dark .shadow-sm.bg-white:not(.product-card),
 html.dark [role="dialog"],
-html.dark .fixed.bg-white,
-html.dark aside .bg-white {
+html.dark .fixed.bg-white:not(.product-card),
+html.dark aside .bg-white:not(.product-card) {
   background-color: #1a2233 !important;
   color: #ffffff !important;
   border-color: rgba(255, 255, 255, 0.12) !important;
@@ -212,48 +213,43 @@ html.dark header input[type="text"]::placeholder {
 }
 
 /*
-  ——— Product cards: WHITE background only ———
-  Titles/prices on the card must stay dark (not white-on-white).
+  ——— Product cards ———
+  Card shell WHITE. Image WHITE. Title text dark on the white card.
 */
-html.dark .product-card,
-html.dark .product-card.bg-white,
 html.dark article.product-card,
+html.dark article.product-card.bg-white,
+html.dark .product-card.bg-white,
+html.dark .product-card.group,
+html.dark .product-card {
+  background-color: #ffffff !important;
+  background-image: none !important;
+}
+
 html.dark .product-card-media,
-html.dark .product-card .product-card-media {
+html.dark .product-card .product-card-media,
+html.dark .product-card-media.bg-white {
   background-color: #ffffff !important;
 }
 
-html.dark .product-card,
-html.dark .product-card *,
 html.dark .product-card .product-card-copy,
 html.dark .product-card h3,
 html.dark .product-card h3.product-card-copy,
-html.dark .product-card a,
 html.dark .product-card a.product-card-copy,
-html.dark .product-card span,
-html.dark .product-card p,
 html.dark .product-card .text-black,
-html.dark .product-card .text-\[\#111111\],
-html.dark article.product-card .product-card-copy {
+html.dark .product-card span.text-black,
+html.dark .product-card p {
   color: #111111 !important;
 }
 
-html.dark .product-card .product-card-price {
+html.dark .product-card .product-card-price,
+html.dark .product-card span.product-card-price {
   color: #c9a227 !important;
 }
 
 html.dark .product-card-add,
 html.dark .product-card .product-card-add,
-html.dark .product-card .product-card-add svg,
-html.dark .product-card .product-card-add * {
+html.dark .product-card .product-card-add svg {
   color: #ffffff !important;
-}
-
-/* In-stock green on white cards */
-html.dark .product-card .text-green-600,
-html.dark .product-card [class*="IN STOCK"],
-html.dark .product-card .text-emerald-600 {
-  color: #16a34a !important;
 }
 
 /* ——— Hanging bulb ——— */
@@ -338,4 +334,32 @@ html.dark #samphone-theme-bulb .stb-svg {
     width: 32px !important;
     height: 40px !important;
   }
+}
+
+/*
+  FINAL OVERRIDES — last in file so they always win over .bg-white darkening.
+  Product cards = white. Card titles = #111 (readable). Site text elsewhere = white.
+*/
+html.dark article.product-card,
+html.dark article.product-card.bg-white,
+html.dark .product-card.bg-white,
+html.dark .product-card {
+  background-color: #ffffff !important;
+  background: #ffffff !important;
+}
+
+html.dark .product-card .product-card-copy,
+html.dark .product-card h3.product-card-copy,
+html.dark .product-card h3,
+html.dark .product-card a.product-card-copy,
+html.dark .product-card .text-black {
+  color: #111111 !important;
+}
+
+html.dark .product-card .product-card-price {
+  color: #c9a227 !important;
+}
+
+html.dark .product-card-media {
+  background-color: #ffffff !important;
 }
