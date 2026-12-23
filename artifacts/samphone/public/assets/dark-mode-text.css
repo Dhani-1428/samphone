@@ -1,7 +1,9 @@
 /*
-  Additive dark-mode text fix for live samphone.eu (old Vite CSS hardcodes navy).
-  Linked alongside theme-bulb.css — does not replace the golden UI bundle.
+  Additive dark-mode + larger hanging bulb for live samphone.eu.
+  Loaded via theme-bulb.css append (index.html is immutable).
 */
+
+/* ——— Dark mode: force readable light text (beat hardcoded navy utilities) ——— */
 html.dark body {
   color: #e8edf5 !important;
 }
@@ -17,59 +19,129 @@ html.dark h6 {
 
 html.dark .text-brand,
 html.dark .text-navy,
-html.dark .text-brand-dark {
+html.dark .text-brand-dark,
+html.dark .text-muted-foreground {
   color: #f2f5fa !important;
 }
 
-html.dark .text-muted-foreground {
-  color: #c5d0e8 !important;
-}
-
+/* Header action labels use arbitrary navy like text-[#1a2b5a] in the frozen bundle */
 html.dark .typo-header-action,
+html.dark .typo-topbar,
+html.dark .typo-phone,
 html.dark .typo-footer-heading,
 html.dark .typo-footer-link,
 html.dark .typo-newsletter-title,
 html.dark .typo-policy-link,
-html.dark .typo-topbar {
-  color: #f2f5fa !important;
-}
-
-html.dark .bg-brand,
-html.dark .bg-navy {
+html.dark header .text-\[\#1a2b5a\],
+html.dark header .text-\[\#333333\],
+html.dark header .text-\[\#4A4A4A\],
+html.dark header .text-\[\#555555\],
+html.dark header .text-\[\#6b7280\],
+html.dark header .text-\[\#6B7280\],
+html.dark header a,
+html.dark header button,
+html.dark header span,
+html.dark header label,
+html.dark header svg {
   color: #ffffff !important;
 }
 
-/* Longer / larger hanging bulb (live overlay) */
+/* Keep search / orange accents readable */
+html.dark header .text-sam,
+html.dark header .text-sam svg {
+  color: #f2aa3e !important;
+}
+
+html.dark .bg-brand,
+html.dark .bg-navy,
+html.dark .site-navbar,
+html.dark .site-navbar a,
+html.dark .site-navbar span,
+html.dark .site-navbar button {
+  color: #ffffff !important;
+}
+
+/* ——— Hanging bulb: long cord toward blue navbar + larger bulb ——— */
+#samphone-theme-bulb {
+  top: 0;
+  right: max(16px, env(safe-area-inset-right));
+  z-index: 90;
+  align-items: flex-start;
+  padding-top: 0;
+}
+
+#samphone-theme-bulb .stb-hint {
+  margin-top: 72px;
+  max-width: 10rem;
+  font-size: 11px;
+  font-weight: 700;
+  color: #4b5563;
+}
+
+html.dark #samphone-theme-bulb .stb-hint {
+  color: #f2f5fa !important;
+}
+
 #samphone-theme-bulb .stb-btn {
-  width: 40px;
-  height: 56px;
+  width: 48px;
+  height: 160px;
+}
+
+#samphone-theme-bulb .stb-mount {
+  width: 16px;
+  height: 3px;
+  background: #9ca3af;
+}
+
+html.dark #samphone-theme-bulb .stb-mount {
+  background: #c5d0e8;
 }
 
 #samphone-theme-bulb .stb-cord {
-  width: 1.5px;
   top: 3px;
-  min-height: 22px;
+  width: 2px;
+  min-height: 110px;
   background: #6b7280;
 }
 
 html.dark #samphone-theme-bulb .stb-cord {
-  background: #c5d0e8;
+  background: #e8edf5 !important;
 }
 
-#samphone-theme-bulb .stb-mount {
-  width: 14px;
-  height: 3px;
+#samphone-theme-bulb .stb-bulb-wrap {
+  /* resting top set by JS; CSS fallback near blue nav */
+  top: 113px;
 }
 
 #samphone-theme-bulb .stb-svg {
-  width: 24px;
-  height: 30px;
-}
-
-html.dark #samphone-theme-bulb .stb-hint {
-  color: #d5dce8;
+  width: 36px !important;
+  height: 44px !important;
+  color: #f5c542;
 }
 
 html.dark #samphone-theme-bulb .stb-svg {
-  color: #c5d0e8;
+  color: #e8edf5 !important;
+}
+
+#samphone-theme-bulb .stb-glow {
+  width: 48px;
+  height: 48px;
+}
+
+@media (max-width: 640px) {
+  #samphone-theme-bulb .stb-hint {
+    max-width: 7.5rem;
+    font-size: 10px;
+    margin-top: 64px;
+  }
+  #samphone-theme-bulb .stb-btn {
+    height: 140px;
+  }
+  #samphone-theme-bulb .stb-cord {
+    min-height: 96px;
+  }
+  #samphone-theme-bulb .stb-svg {
+    width: 32px !important;
+    height: 40px !important;
+  }
 }
