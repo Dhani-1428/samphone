@@ -177,9 +177,11 @@ Do **not** deploy entire local `server.py` trees. Production lacks several local
 
 See `SAMPHONE_PRODUCTION_RELEASE_CHECKLIST.md` § Gate A.
 
-**Recommended next authorized step (does not restart APIs):**
+**Gate A complete** (binary-safe `appdb_backup.py` live; no API restart).
 
-> Authorize binary-safe `appdb_backup.py` drop-in to `/var/www/myapi/scripts/appdb_backup.py` (backup first; no service restart).
+**Recommended next authorized step:**
+
+> Authorize new AppDB gzip dump with binary-safe script
 
 CAPTCHA remains waiting on operator keys + “keys installed”.  
 SSH/TLS changes require separate infra approvals.
