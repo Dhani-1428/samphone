@@ -207,8 +207,9 @@
     -webkit-font-smoothing: antialiased;
     -moz-osx-font-smoothing: grayscale;
   }
-  .dark body {
-    color: hsl(var(--foreground));
+  /* html.dark — ThemeContext toggles class on <html> */
+  html.dark body {
+    color: #E8EDF5;
   }
   h1, h2, h3, h4, h5, h6 {
     font-family: "Roboto", sans-serif;
@@ -216,13 +217,13 @@
     font-weight: 800;
     color: #243F9F;
   }
-  .dark h1,
-  .dark h2,
-  .dark h3,
-  .dark h4,
-  .dark h5,
-  .dark h6 {
-    color: #F2F5FA;
+  html.dark h1,
+  html.dark h2,
+  html.dark h3,
+  html.dark h4,
+  html.dark h5,
+  html.dark h6 {
+    color: #FFFFFF;
   }
   .font-display,
   .font-sans,
@@ -546,5 +547,41 @@ img.catalog-photo {
 
 .catalog-loading__spinner {
   animation: catalog-spin 0.7s linear infinite;
+}
+
+/*
+  Dark mode text: base layer hardcodes navy/#4A4A4A which beat utilities.
+  ThemeContext sets class "dark" on <html> — force readable light text.
+*/
+html.dark body {
+  color: #e8edf5 !important;
+}
+html.dark h1,
+html.dark h2,
+html.dark h3,
+html.dark h4,
+html.dark h5,
+html.dark h6 {
+  color: #ffffff !important;
+}
+html.dark .text-brand,
+html.dark .text-navy,
+html.dark .text-brand-dark {
+  color: #f2f5fa !important;
+}
+html.dark .text-muted-foreground {
+  color: #c5d0e8 !important;
+}
+html.dark .typo-header-action,
+html.dark .typo-footer-heading,
+html.dark .typo-footer-link,
+html.dark .typo-newsletter-title,
+html.dark .typo-policy-link {
+  color: #f2f5fa !important;
+}
+/* Keep brand fills (nav bar, buttons) blue — only text utilities above flip. */
+html.dark .bg-brand,
+html.dark .bg-navy {
+  color: #ffffff !important;
 }
 

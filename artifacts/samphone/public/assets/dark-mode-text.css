@@ -1,0 +1,75 @@
+/*
+  Additive dark-mode text fix for live samphone.eu (old Vite CSS hardcodes navy).
+  Linked alongside theme-bulb.css — does not replace the golden UI bundle.
+*/
+html.dark body {
+  color: #e8edf5 !important;
+}
+
+html.dark h1,
+html.dark h2,
+html.dark h3,
+html.dark h4,
+html.dark h5,
+html.dark h6 {
+  color: #ffffff !important;
+}
+
+html.dark .text-brand,
+html.dark .text-navy,
+html.dark .text-brand-dark {
+  color: #f2f5fa !important;
+}
+
+html.dark .text-muted-foreground {
+  color: #c5d0e8 !important;
+}
+
+html.dark .typo-header-action,
+html.dark .typo-footer-heading,
+html.dark .typo-footer-link,
+html.dark .typo-newsletter-title,
+html.dark .typo-policy-link,
+html.dark .typo-topbar {
+  color: #f2f5fa !important;
+}
+
+html.dark .bg-brand,
+html.dark .bg-navy {
+  color: #ffffff !important;
+}
+
+/* Longer / larger hanging bulb (live overlay) */
+#samphone-theme-bulb .stb-btn {
+  width: 40px;
+  height: 56px;
+}
+
+#samphone-theme-bulb .stb-cord {
+  width: 1.5px;
+  top: 3px;
+  min-height: 22px;
+  background: #6b7280;
+}
+
+html.dark #samphone-theme-bulb .stb-cord {
+  background: #c5d0e8;
+}
+
+#samphone-theme-bulb .stb-mount {
+  width: 14px;
+  height: 3px;
+}
+
+#samphone-theme-bulb .stb-svg {
+  width: 24px;
+  height: 30px;
+}
+
+html.dark #samphone-theme-bulb .stb-hint {
+  color: #d5dce8;
+}
+
+html.dark #samphone-theme-bulb .stb-svg {
+  color: #c5d0e8;
+}
