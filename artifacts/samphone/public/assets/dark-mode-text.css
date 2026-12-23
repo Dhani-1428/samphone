@@ -1,11 +1,26 @@
 /*
-  Additive dark-mode + larger hanging bulb for live samphone.eu.
-  Loaded via theme-bulb.css append (index.html is immutable).
+  Additive full-surface dark mode for live samphone.eu (frozen UI).
+  Loaded beside theme-bulb.css. Does not replace the Vite bundle.
 */
 
-/* ——— Dark mode: force readable light text (beat hardcoded navy utilities) ——— */
+html.dark {
+  color-scheme: dark;
+  --background: 222 32% 9%;
+  --foreground: 210 30% 96%;
+  --card: 222 28% 13%;
+  --card-foreground: 210 30% 96%;
+  --muted: 222 20% 16%;
+  --muted-foreground: 0 0% 82%;
+  --border: 222 16% 22%;
+  --input: 222 16% 22%;
+  --popover: 222 28% 13%;
+  --popover-foreground: 210 30% 96%;
+}
+
+/* ——— Base text ——— */
 html.dark body {
   color: #e8edf5 !important;
+  background-color: #10141e !important;
 }
 
 html.dark h1,
@@ -20,34 +35,114 @@ html.dark h6 {
 html.dark .text-brand,
 html.dark .text-navy,
 html.dark .text-brand-dark,
-html.dark .text-muted-foreground {
+html.dark .text-muted-foreground,
+html.dark .text-neutral-500,
+html.dark .text-neutral-600,
+html.dark .text-neutral-700,
+html.dark .text-foreground,
+html.dark .text-\[\#111111\],
+html.dark .text-\[\#1a2b5a\],
+html.dark .text-\[\#333333\],
+html.dark .text-\[\#4A4A4A\],
+html.dark .text-\[\#555555\],
+html.dark .text-\[\#6b7280\],
+html.dark .text-\[\#6B7280\] {
+  color: #e8edf5 !important;
+}
+
+/* ——— Hardcoded light page / section backgrounds → dark ——— */
+html.dark .bg-\[\#F4F6F8\],
+html.dark .bg-\[\#F4F6FB\],
+html.dark .bg-\[\#F5F5F5\],
+html.dark .bg-\[\#F3F4F6\],
+html.dark .bg-\[\#F7F8FA\],
+html.dark .bg-\[\#F7F8FC\],
+html.dark .bg-\[\#EEF1F8\],
+html.dark [class*="bg-[#F4F6F8]"],
+html.dark [class*="bg-[#F4F6FB]"],
+html.dark [class*="bg-[#F5F5F5]"],
+html.dark [class*="bg-[#F3F4F6]"],
+html.dark [class*="bg-[#F7F8FA]"],
+html.dark [class*="bg-[#F7F8FC]"],
+html.dark [class*="bg-[#EEF1F8]"],
+html.dark .bg-muted,
+html.dark .bg-muted\/20,
+html.dark .bg-muted\/30,
+html.dark .bg-muted\/40,
+html.dark .bg-background {
+  background-color: #10141e !important;
+}
+
+/* Generic white panels (not product cards) */
+html.dark .bg-white,
+html.dark .bg-card {
+  background-color: #1a2233 !important;
+  color: #e8edf5 !important;
+}
+
+html.dark .bg-white\/80,
+html.dark .bg-white\/90 {
+  background-color: rgba(26, 34, 51, 0.92) !important;
+}
+
+/* Catalog / checkout / account section shells */
+html.dark section.rounded-2xl,
+html.dark section[data-catalog-section],
+html.dark aside.rounded-2xl,
+html.dark .rounded-2xl.border.bg-white,
+html.dark .rounded-xl.bg-white,
+html.dark .rounded-2xl.bg-white,
+html.dark .shadow-sm.bg-white {
+  background-color: #1a2233 !important;
+  color: #e8edf5 !important;
+  border-color: rgba(255, 255, 255, 0.12) !important;
+}
+
+/* Soft borders that read as black hairlines in light mode */
+html.dark .border-black\/\[0\.04\],
+html.dark .border-black\/\[0\.05\],
+html.dark .border-black\/\[0\.06\],
+html.dark .border-black\/\[0\.08\],
+html.dark .border-black\/\[0\.1\],
+html.dark .border-black\/\[0\.12\],
+html.dark .border-black\/\[0\.14\],
+html.dark .border-border,
+html.dark .ring-black\/\[0\.04\] {
+  border-color: rgba(255, 255, 255, 0.12) !important;
+  --tw-ring-color: rgba(255, 255, 255, 0.12);
+}
+
+/* Forms */
+html.dark input:not([type="checkbox"]):not([type="radio"]):not([type="range"]),
+html.dark textarea,
+html.dark select,
+html.dark .bg-\[\#F4F6F8\].h-11,
+html.dark input.h-11,
+html.dark input.h-10 {
+  background-color: #12192a !important;
   color: #f2f5fa !important;
+  border-color: rgba(255, 255, 255, 0.15) !important;
 }
 
-/*
-  Product cards stay white in dark mode. Global h3/body light text made
-  titles invisible (white on white). Force card copy back to near-black.
-*/
-html.dark .product-card .product-card-copy,
-html.dark .product-card h3,
-html.dark .product-card h3.product-card-copy,
-html.dark .product-card a.product-card-copy,
-html.dark .product-card .text-black,
-html.dark article.product-card .product-card-copy {
-  color: #111111 !important;
+html.dark input::placeholder,
+html.dark textarea::placeholder {
+  color: #8b93a7 !important;
 }
 
-/* Keep stock / price accents; do not paint cart-add icon black */
-html.dark .product-card .product-card-price {
-  color: #c9a227 !important;
-}
-html.dark .product-card-add,
-html.dark .product-card .product-card-add,
-html.dark .product-card .product-card-add svg {
-  color: #ffffff !important;
+/* Filter / chip buttons sitting on dark panels */
+html.dark button.border.bg-white,
+html.dark [aria-pressed].border {
+  background-color: #12192a !important;
+  color: #e8edf5 !important;
+  border-color: rgba(255, 255, 255, 0.18) !important;
 }
 
-/* Header action labels use arbitrary navy like text-[#1a2b5a] in the frozen bundle */
+html.dark button[aria-pressed="true"],
+html.dark .bg-sam.text-white {
+  /* keep orange selected chips */
+}
+
+/* Header / nav text */
 html.dark .typo-header-action,
 html.dark .typo-topbar,
 html.dark .typo-phone,
@@ -55,12 +150,6 @@ html.dark .typo-footer-heading,
 html.dark .typo-footer-link,
 html.dark .typo-newsletter-title,
 html.dark .typo-policy-link,
-html.dark header .text-\[\#1a2b5a\],
-html.dark header .text-\[\#333333\],
-html.dark header .text-\[\#4A4A4A\],
-html.dark header .text-\[\#555555\],
-html.dark header .text-\[\#6b7280\],
-html.dark header .text-\[\#6B7280\],
 html.dark header a,
 html.dark header button,
 html.dark header span,
@@ -69,7 +158,6 @@ html.dark header svg {
   color: #ffffff !important;
 }
 
-/* Keep search / orange accents readable */
 html.dark header .text-sam,
 html.dark header .text-sam svg {
   color: #f2aa3e !important;
@@ -77,6 +165,7 @@ html.dark header .text-sam svg {
 
 html.dark .bg-brand,
 html.dark .bg-navy,
+html.dark .bg-brand-dark,
 html.dark .site-navbar,
 html.dark .site-navbar a,
 html.dark .site-navbar span,
@@ -84,7 +173,111 @@ html.dark .site-navbar button {
   color: #ffffff !important;
 }
 
-/* ——— Hanging bulb: long cord toward blue navbar + larger bulb ——— */
+/* Brand navy fills stay navy; lighten text only */
+html.dark .bg-brand,
+html.dark .bg-navy,
+html.dark .bg-brand-dark {
+  background-color: #1d3485 !important;
+}
+
+/* ——— Product cards: stay white with dark titles ——— */
+html.dark .product-card,
+html.dark .product-card.bg-white,
+html.dark article.product-card {
+  background-color: #ffffff !important;
+  color: #111111 !important;
+}
+
+html.dark .product-card-media,
+html.dark .product-card .product-card-media {
+  background-color: #ffffff !important;
+}
+
+html.dark .product-card .product-card-copy,
+html.dark .product-card h3,
+html.dark .product-card h3.product-card-copy,
+html.dark .product-card a.product-card-copy,
+html.dark .product-card .text-black,
+html.dark .product-card .text-\[\#111111\],
+html.dark article.product-card .product-card-copy {
+  color: #111111 !important;
+}
+
+html.dark .product-card .product-card-price {
+  color: #c9a227 !important;
+}
+
+html.dark .product-card-add,
+html.dark .product-card .product-card-add,
+html.dark .product-card .product-card-add svg {
+  color: #ffffff !important;
+}
+
+/* Section heading marks (orange underline model name) */
+html.dark .text-sam {
+  color: #f2aa3e !important;
+}
+
+/* ——— Admin workspace ——— */
+html.dark .bg-\[\#F4F6FB\] {
+  background-color: #0e131c !important;
+}
+
+html.dark [class*="Admin"] .bg-white,
+html.dark .bg-\[\#F7F8FC\],
+html.dark a.bg-\[\#F7F8FC\] {
+  background-color: #1a2233 !important;
+  color: #e8edf5 !important;
+}
+
+html.dark .hover\:bg-\[\#EEF1F8\]:hover {
+  background-color: #243044 !important;
+}
+
+/* Tables / lists inside admin & account */
+html.dark table,
+html.dark thead,
+html.dark tbody,
+html.dark tr,
+html.dark th,
+html.dark td {
+  border-color: rgba(255, 255, 255, 0.1) !important;
+  color: #e8edf5 !important;
+}
+
+html.dark thead,
+html.dark th {
+  background-color: #141b2a !important;
+}
+
+/* Popovers / drawers that stayed white */
+html.dark [role="dialog"],
+html.dark [data-radix-popper-content-wrapper] .bg-white,
+html.dark .fixed.bg-white {
+  background-color: #1a2233 !important;
+  color: #e8edf5 !important;
+}
+
+/* Sort bars / sidebars on brand pages */
+html.dark .border.bg-white.shadow-sm,
+html.dark aside .bg-white {
+  background-color: #1a2233 !important;
+  color: #e8edf5 !important;
+}
+
+/* Keep search field readable in header (slightly elevated dark) */
+html.dark header input[type="search"],
+html.dark header input[type="text"] {
+  background-color: #ffffff !important;
+  color: #111111 !important;
+}
+
+html.dark header input[type="search"]::placeholder,
+html.dark header input[type="text"]::placeholder {
+  color: #6b7280 !important;
+}
+
+/* ——— Hanging bulb ——— */
 #samphone-theme-bulb {
   top: 0;
   right: max(16px, env(safe-area-inset-right));
@@ -132,7 +325,6 @@ html.dark #samphone-theme-bulb .stb-cord {
 }
 
 #samphone-theme-bulb .stb-bulb-wrap {
-  /* resting top set by JS; CSS fallback near blue nav */
   top: 113px;
 }
 
