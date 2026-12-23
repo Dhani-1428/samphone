@@ -24,6 +24,29 @@ html.dark .text-muted-foreground {
   color: #f2f5fa !important;
 }
 
+/*
+  Product cards stay white in dark mode. Global h3/body light text made
+  titles invisible (white on white). Force card copy back to near-black.
+*/
+html.dark .product-card .product-card-copy,
+html.dark .product-card h3,
+html.dark .product-card h3.product-card-copy,
+html.dark .product-card a.product-card-copy,
+html.dark .product-card .text-black,
+html.dark article.product-card .product-card-copy {
+  color: #111111 !important;
+}
+
+/* Keep stock / price accents; do not paint cart-add icon black */
+html.dark .product-card .product-card-price {
+  color: #c9a227 !important;
+}
+html.dark .product-card-add,
+html.dark .product-card .product-card-add,
+html.dark .product-card .product-card-add svg {
+  color: #ffffff !important;
+}
+
 /* Header action labels use arbitrary navy like text-[#1a2b5a] in the frozen bundle */
 html.dark .typo-header-action,
 html.dark .typo-topbar,
