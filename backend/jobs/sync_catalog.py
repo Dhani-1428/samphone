@@ -457,6 +457,178 @@ def sync_attachment_posts(
     return result
 
 
+def repair_missing_attachment_posts(*, attachment_limit: int = 5000) -> dict[str, Any]:
+    """Copy attachment rows that product thumbnails already reference but the clone lacks.
+
+    Product sync can store `_thumbnail_id` / gallery IDs before the attachment post
+    exists on the clone. The recent-change window then misses those IDs, and the
+    catalog falls back to the WooCommerce placeholder. This repair is idempotent
+    and reads live only.
+    """
+    if not live_configured():
+        return {"ok": False, "skipped": True, "reason": "LIVE_MYSQL_* not configured (read-only sync source)"}
+
+    catalog = get_catalog_db()
+    if not catalog.configured():
+        return {"ok": False, "error": "Catalog MySQL not configured"}
+
+    prefix = _env("WP_TABLE_PREFIX", "wp_")
+    started = time.time()
+    missing_ids: list[int] = []
+    try:
+        with catalog.connect() as conn:
+            with conn.cursor() as cur:
+                cur.execute(
+                    f"""
+                    SELECT pm.meta_key, pm.meta_value
+                    FROM `{prefix}posts` p
+                    JOIN `{prefix}postmeta` pm
+                      ON pm.post_id = p.ID
+                     AND pm.meta_key IN ('_thumbnail_id', '_product_image_gallery')
+                    WHERE p.post_type IN ('product', 'product_variation')
+                      AND p.post_status IN ('publish', 'private')
+                    """
+                )
+                referenced = _collect_attachment_ids_from_meta(cur.fetchall() or [])
+                if referenced:
+                    existing: set[int] = set()
+                    for i in range(0, len(referenced), 500):
+                        chunk = referenced[i : i + 500]
+                        ph = ",".join(["%s"] * len(chunk))
+                        cur.execute(
+                            f"SELECT ID FROM `{prefix}posts` WHERE ID IN ({ph}) AND post_type='attachment'",
+                            chunk,
+                        )
+                        existing.update(int(r["ID"]) for r in (cur.fetchall() or []))
+                    missing_ids = [aid for aid in referenced if aid > 0 and aid not in existing][: int(attachment_limit)]
+    except Exception as exc:
+        logger.warning("Missing attachment scan failed: %s", exc)
+        return {"ok": False, "error": str(exc), "stale_if_error": True}
+
+    if not missing_ids:
+        return {
+            "ok": True,
+            "missing_ids": 0,
+            "attachment_posts": 0,
+            "meta_rows": 0,
+            "ms": int((time.time() - started) * 1000),
+        }
+
+    try:
+        live = connect_live(read_only=True)
+    except CircuitOpenError as exc:
+        return mark_sync_skipped(str(exc))
+    except Exception as exc:
+        logger.warning("Missing attachment sync connect failed: %s", exc)
+        return {"ok": False, "error": str(exc), "stale_if_error": True}
+
+    attachment_posts: list[dict] = []
+    attachment_meta: list[dict] = []
+    try:
+        with live.cursor() as cur:
+            aph = ",".join(["%s"] * len(missing_ids))
+            cur.execute(
+                f"""
+                SELECT ID, post_author, post_date, post_date_gmt, post_content, post_title, post_excerpt,
+                       post_status, comment_status, ping_status, post_password, post_name, to_ping, pinged,
+                       post_modified, post_modified_gmt, post_content_filtered, post_parent, guid, menu_order,
+                       post_type, post_mime_type, comment_count
+                FROM `{prefix}posts`
+                WHERE ID IN ({aph}) AND post_type='attachment'
+                """,
+                missing_ids,
+            )
+            attachment_posts = list(cur.fetchall() or [])
+            key_ph = ",".join(["%s"] * len(ATTACHMENT_META_KEYS))
+            cur.execute(
+                f"""
+                SELECT post_id, meta_key, meta_value
+                FROM `{prefix}postmeta`
+                WHERE post_id IN ({aph})
+                  AND meta_key IN ({key_ph})
+                """,
+                missing_ids + list(ATTACHMENT_META_KEYS),
+            )
+            attachment_meta = list(cur.fetchall() or [])
+    except Exception as exc:
+        logger.warning("Missing attachment sync read failed: %s", exc)
+        return {"ok": False, "error": str(exc), "stale_if_error": True}
+    finally:
+        try:
+            live.close()
+        except Exception:
+            pass
+
+    posts_upserted = 0
+    meta_updated = 0
+    with catalog.connect() as conn:
+        with conn.cursor() as cur:
+            for p in attachment_posts:
+                cur.execute(
+                    f"""
+                    INSERT INTO `{prefix}posts`
+                      (ID, post_author, post_date, post_date_gmt, post_content, post_title, post_excerpt,
+                       post_status, comment_status, ping_status, post_password, post_name, to_ping, pinged,
+                       post_modified, post_modified_gmt, post_content_filtered, post_parent, guid, menu_order,
+                       post_type, post_mime_type, comment_count)
+                    VALUES
+                      (%s, %s, %s, %s, %s, %s, %s,
+                       %s, %s, %s, %s, %s, %s, %s,
+                       %s, %s, %s, %s, %s, %s,
+                       %s, %s, %s)
+                    ON DUPLICATE KEY UPDATE
+                      post_title=VALUES(post_title),
+                      post_name=VALUES(post_name),
+                      post_content=VALUES(post_content),
+                      post_excerpt=VALUES(post_excerpt),
+                      post_status=VALUES(post_status),
+                      post_mime_type=VALUES(post_mime_type),
+                      guid=VALUES(guid),
+                      post_parent=VALUES(post_parent),
+                      post_modified=VALUES(post_modified),
+                      post_modified_gmt=VALUES(post_modified_gmt)
+                    """,
+                    (
+                        int(p["ID"]),
+                        int(p.get("post_author") or 1),
+                        p.get("post_date"),
+                        p.get("post_date_gmt") or p.get("post_date"),
+                        p.get("post_content") or "",
+                        p.get("post_title") or "",
+                        p.get("post_excerpt") or "",
+                        p.get("post_status") or "inherit",
+                        p.get("comment_status") or "closed",
+                        p.get("ping_status") or "closed",
+                        p.get("post_password") or "",
+                        p.get("post_name") or "",
+                        p.get("to_ping") or "",
+                        p.get("pinged") or "",
+                        p.get("post_modified"),
+                        p.get("post_modified_gmt") or p.get("post_modified"),
+                        p.get("post_content_filtered") or "",
+                        int(p.get("post_parent") or 0),
+                        p.get("guid") or "",
+                        int(p.get("menu_order") or 0),
+                        p.get("post_type") or "attachment",
+                        p.get("post_mime_type") or "",
+                        int(p.get("comment_count") or 0),
+                    ),
+                )
+                posts_upserted += 1
+            meta_updated = _upsert_meta_rows(cur, prefix, attachment_meta)
+        conn.commit()
+
+    result = {
+        "ok": True,
+        "missing_ids": len(missing_ids),
+        "attachment_posts": posts_upserted,
+        "meta_rows": meta_updated,
+        "ms": int((time.time() - started) * 1000),
+    }
+    mark_sync_ok(result)
+    return result
+
+
 def _upsert_meta_rows(cur, prefix: str, meta_rows: Iterable[dict]) -> int:
     updated = 0
     for m in meta_rows:
@@ -992,6 +1164,12 @@ def sync_catalog_tick(
     if changed.get("ok"):
         try:
             attachments = sync_attachment_posts(since_minutes=since_minutes)
+            repaired = repair_missing_attachment_posts()
+            attachments = {
+                **attachments,
+                "repaired": repaired,
+                "ok": bool(attachments.get("ok") and repaired.get("ok")),
+            }
         except Exception as exc:
             logger.warning("Attachment sync tick failed: %s", exc)
             attachments = {"ok": False, "error": str(exc), "stale_if_error": True}
@@ -1050,6 +1228,9 @@ if __name__ == "__main__":
         print(sync_price_meta(batch_size=500, after_id=0, max_products=None))
     elif "--attachments" in sys.argv:
         print(sync_attachment_posts(since_minutes=24 * 60, product_limit=5000, attachment_limit=10000))
+        print(repair_missing_attachment_posts())
+    elif "--repair-attachments" in sys.argv:
+        print(repair_missing_attachment_posts())
     elif "--titles" in sys.argv:
         print(sync_names_and_titles())
     elif "--terms" in sys.argv:

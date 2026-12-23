@@ -5,6 +5,7 @@ import re
 
 from jobs.sync_catalog import (
     _collect_attachment_ids_from_meta,
+    repair_missing_attachment_posts,
     sync_attachment_posts,
     sync_names_and_titles,
     sync_term_names,
@@ -28,7 +29,7 @@ def test_collect_attachment_ids_from_meta():
 
 def test_sync_helpers_skip_without_live_mysql(monkeypatch):
     monkeypatch.setattr("jobs.sync_catalog.live_configured", lambda: False)
-    for fn in (sync_names_and_titles, sync_term_names, sync_attachment_posts):
+    for fn in (sync_names_and_titles, sync_term_names, sync_attachment_posts, repair_missing_attachment_posts):
         result = fn()
         assert result.get("skipped") is True
         assert result.get("ok") is False
