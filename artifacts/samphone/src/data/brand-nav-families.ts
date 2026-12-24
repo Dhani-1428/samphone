@@ -120,10 +120,10 @@ const ONEPLUS_FAMILIES: BrandNavFamily[] = [
 ];
 
 const OPPO_FAMILIES: BrandNavFamily[] = [
-  { id: "reno-series", label: "Reno", test: (h) => /\breno\b/.test(h), models: modelsFrom(OPPO_RENO_SERIES_MODELS) },
+  { id: "reno-series", label: "Reno", test: (h) => /\breno\b/.test(h), models: modelsFrom(OPPO_RENO_SERIES_MODELS, /^Oppo\s+/i) },
   { id: "a-series", label: "A series", test: (h) => /\boppo\s*a\d|\ba\d{2,3}\b/.test(h) && !/\bfind\b/.test(h) && !/\breno\b/.test(h), models: modelsFrom(OPPO_A_SERIES_MODELS) },
-  { id: "f-series", label: "F series", test: (h) => /\boppo\s*f\d|\bf\d{1,2}\b/.test(h) && !/\bfind\b/.test(h), models: modelsFrom(OPPO_F_SERIES_MODELS) },
-  { id: "find-x-series", label: "Find X", test: (h) => /\bfind\s*x/.test(h), models: modelsFrom(OPPO_FIND_X_SERIES_MODELS) },
+  { id: "f-series", label: "F series", test: (h) => /\boppo\s*f\d|\bf\d{1,2}\b/.test(h) && !/\bfind\b/.test(h), models: modelsFrom(OPPO_F_SERIES_MODELS, /^Oppo\s+/i) },
+  { id: "find-x-series", label: "Find X", test: (h) => /\bfind\s*x/.test(h), models: modelsFrom(OPPO_FIND_X_SERIES_MODELS, /^Oppo\s+/i) },
 ];
 
 const REALME_FAMILIES: BrandNavFamily[] = [

@@ -77,7 +77,9 @@ function makeFamilyChildren(brandPartsSlug: string, family: string, labels: stri
       ? /^Xiaomi\s+/i
       : family === "honor-series" || family === "nova-series"
         ? /^Huawei\s+/i
-        : null;
+        : family === "reno-series" || family === "f-series" || family === "find-x-series"
+          ? /^Oppo\s+/i
+          : null;
   // Keep samphone.pt menu serial as authored for every family.
   const ordered = [...labels];
   return ordered.map((label) => {
