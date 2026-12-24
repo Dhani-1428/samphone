@@ -1,4 +1,4 @@
-"""Canonical Parts vs Accessories taxonomy. Strings come only from these enums."""
+"""Canonical Parts vs Accessories vs Tools taxonomy. Strings come only from these enums."""
 from __future__ import annotations
 
 import re
@@ -9,6 +9,7 @@ from typing import Any
 class TopCategory(str, Enum):
     PARTS = "parts"
     ACCESSORIES = "accessories"
+    TOOLS = "tools"
 
 
 class PartsSubcategory(str, Enum):
@@ -29,9 +30,14 @@ class AccessoriesSubcategory(str, Enum):
     POWER_BANKS = "power-banks"
 
 
+class ToolsSubcategory(str, Enum):
+    REPAIR_TOOLS = "repair-tools"
+
+
 TOP_VALUES = frozenset(e.value for e in TopCategory)
 PARTS_SUB_VALUES = frozenset(e.value for e in PartsSubcategory)
 ACCESSORIES_SUB_VALUES = frozenset(e.value for e in AccessoriesSubcategory)
+TOOLS_SUB_VALUES = frozenset(e.value for e in ToolsSubcategory)
 
 META_TOP = "_samphone_top"
 META_SUB = "_samphone_sub"
@@ -44,7 +50,6 @@ _GLASS_COVER_LEAVES = frozenset(
         "normal glass",
         "camera lens 3-in-1",
         "camera lens complete",
-        "camera lens",
         "curved full glue glass",
         "smart watch glass",
         "silicon soft jelly",
@@ -66,6 +71,7 @@ _PARTS_LEAVES = {
     "front camera": PartsSubcategory.CAMERAS,
     "rear camera": PartsSubcategory.CAMERAS,
     "camera lens pack": PartsSubcategory.CAMERAS,
+    "camera lens": PartsSubcategory.CAMERAS,
     "speaker / earpiece": PartsSubcategory.SMALL_COMPONENTS,
     "fingerprint flex": PartsSubcategory.SMALL_COMPONENTS,
     "side buttons flex": PartsSubcategory.SMALL_COMPONENTS,
@@ -85,7 +91,6 @@ _ACCESSORY_LEAVES = {
     "smart watch glass": AccessoriesSubcategory.SCREEN_PROTECTORS,
     "camera lens 3-in-1": AccessoriesSubcategory.SCREEN_PROTECTORS,
     "camera lens complete": AccessoriesSubcategory.SCREEN_PROTECTORS,
-    "camera lens": AccessoriesSubcategory.SCREEN_PROTECTORS,
     "silicon soft jelly": AccessoriesSubcategory.CASES,
     "antishock cover": AccessoriesSubcategory.CASES,
     "flip cover": AccessoriesSubcategory.CASES,
@@ -156,16 +161,22 @@ _SMALL_RE = re.compile(
     r"side\s*button|antenna|\bmic\b|microphone|proximity",
     re.I,
 )
-# Spare-part lens glass pack (Parts). Individual coloured CAMERA LENS titles are Accessories.
+# Spare-part lens glass pack (Parts).
 _LENS_PACK_RE = re.compile(
     r"\b(?:camera|c[aâ]mara|c[aâ]mera)\s*lens\s*pack\b",
     re.I,
 )
-# Retail lens protectors / colour rings / 3-in-1 kits (Accessories) — not CAMERA LENS PACK.
+# Open / OEM camera lens rings (Parts) — not kits, protectors, or boxed retail covers.
+_OEM_CAMERA_LENS_RE = re.compile(
+    r"\b(?:camera|c[aâ]mara|c[aâ]mera)\s*lens\b|"
+    r"\blente\s*c[aâ]mara\b|\blens\s*ring\b|\bcamera\s*glass\b|\blens\s*glass\b",
+    re.I,
+)
+# Packaged retail: 3-in-1 / complete / protector / cover / box kits (Accessories).
 _LENS_ADDON_RE = re.compile(
     r"3[\s-]*in[\s-]*1|lens\s*complete|camera\s*lens\s*complete|lens\s*protect|"
-    r"camera\s*lens\s*(?:protector|kit)|protector\s*(?:camera\s*)?lens|"
-    r"\b(?:camera|c[aâ]mara|c[aâ]mera)\s*lens\b",
+    r"camera\s*lens\s*(?:protector|kit|box)|protector\s*(?:camera\s*)?lens|"
+    r"\b(?:camera|lens)\s*cover\b|\blens\s*box\b|\bcamera\s*lens\s*(?:with\s*)?box\b",
     re.I,
 )
 
@@ -177,6 +188,8 @@ def validate_taxonomy(top: str, sub: str) -> None:
         raise ValueError(f"Invalid Parts subcategory: {sub!r}")
     if top == TopCategory.ACCESSORIES.value and sub not in ACCESSORIES_SUB_VALUES:
         raise ValueError(f"Invalid Accessories subcategory: {sub!r}")
+    if top == TopCategory.TOOLS.value and sub not in TOOLS_SUB_VALUES:
+        raise ValueError(f"Invalid Tools subcategory: {sub!r}")
 
 
 def current_seed_top(category: str | None) -> str | None:
@@ -220,8 +233,11 @@ def assign_taxonomy(
         # ``CAMERA LENS PACK`` spare glass — Parts (all models).
         top, sub, reason = TopCategory.PARTS, PartsSubcategory.CAMERAS, "camera-lens-pack"
     elif _LENS_ADDON_RE.search(name) and not _CAMERA_RE.search(name):
-        # Individual CAMERA LENS / colour variants / 3-in-1 / protectors — Accessories.
+        # Boxed / cover / 3-in-1 / protector retail kits — Accessories.
         top, sub, reason = TopCategory.ACCESSORIES, AccessoriesSubcategory.SCREEN_PROTECTORS, "lens-addon"
+    elif _OEM_CAMERA_LENS_RE.search(name) and not _CAMERA_RE.search(name):
+        # Open CAMERA LENS rings / colour variants — Parts.
+        top, sub, reason = TopCategory.PARTS, PartsSubcategory.CAMERAS, "camera-lens-oem"
     elif _OUTER_CASE_RE.search(name) and not _SCREEN_RE.search(name) and not _HOUSING_RE.search(name):
         # Soft jelly / silicone / MagSafe outer shells — accessories, even if title says "cover".
         top, sub, reason = TopCategory.ACCESSORIES, AccessoriesSubcategory.CASES, "outer-case"
@@ -303,6 +319,16 @@ def public_taxonomy(
     )
     st = (stored_top or "").strip()
     ss = (stored_sub or "").strip()
+    if st == TopCategory.TOOLS.value:
+        try:
+            validate_taxonomy(st, ss or ToolsSubcategory.REPAIR_TOOLS.value)
+            asg["top"] = st
+            asg["sub"] = ss or ToolsSubcategory.REPAIR_TOOLS.value
+            asg["reason"] = "stored-tools"
+            asg["ambiguous"] = False
+            return asg
+        except ValueError:
+            pass
     if st in TOP_VALUES and asg.get("ambiguous"):
         try:
             validate_taxonomy(st, ss or asg["sub"])
@@ -315,4 +341,8 @@ def public_taxonomy(
 
 
 def api_category_for_top(top: str) -> str:
-    return "Phone Parts" if top == TopCategory.PARTS.value else "Accessories"
+    if top == TopCategory.PARTS.value:
+        return "Phone Parts"
+    if top == TopCategory.TOOLS.value:
+        return "Repair Tools"
+    return "Accessories"

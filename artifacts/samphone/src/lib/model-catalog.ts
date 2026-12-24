@@ -139,9 +139,9 @@ export const MODEL_PART_TYPES: ModelTypeBucket[] = [
   },
   {
     id: "camera-lens",
-    label: "Camera Lens Pack",
+    label: "Camera Lens",
     kind: "part",
-    // Spare-part lens packs only — individual CAMERA LENS colour variants are Accessories.
+    // Open CAMERA LENS rings + CAMERA LENS PACK — boxed/protector kits are Accessories.
     match: (h) => isOemCameraLensPart(h),
   },
   {
@@ -237,9 +237,9 @@ export const MODEL_ACCESSORY_TYPES: ModelTypeBucket[] = [
   },
   {
     id: "camera-lens-protector",
-    label: "Camera Lens",
+    label: "Camera Lens Protector",
     kind: "accessory",
-    // Individual CAMERA LENS / colour variants (not CAMERA LENS PACK).
+    // Boxed / cover / protector retail kits only (not open CAMERA LENS parts).
     match: (h) => isExternalCameraLensProtector(h) && !/\b(3[\s-]*in[\s-]*1|lens complete|camera lens complete)\b/i.test(h),
   },
   {
@@ -336,21 +336,17 @@ export const OTHER_ACCESSORIES_TYPE: ModelTypeBucket = {
   match: () => false,
 };
 
-/** Consumer add-ons — individual CAMERA LENS titles are Accessories; CAMERA LENS PACK is a Part. */
+/** Consumer add-ons — boxed lens kits/protectors are Accessories; open CAMERA LENS is a Part. */
 const ADD_ON =
-  /\b(jelly|soft jelly|magsafe|silicon|silicone|tempered|full glue|privacy glass|screen protect|protector|wallet|flip cover|antishock|popsocket|holder|lens\s*3|3[\s-]*in[\s-]*1|lens\s*complete|camera\s*lens|capa|capinha)\b/i;
+  /\b(jelly|soft jelly|magsafe|silicon|silicone|tempered|full glue|privacy glass|screen protect|protector|wallet|flip cover|antishock|popsocket|holder|lens\s*3|3[\s-]*in[\s-]*1|lens\s*complete|camera\s*lens\s*(?:protector|kit|box|complete)|(?:camera|lens)\s*cover|capa|capinha)\b/i;
 const REPAIR =
-  /\b(touch\s*\+|lcd|oled|incell|digitizer|service pack|battery|front camera|back camera|rear camera|camera\s*module|camera\s*lens\s*pack|flex|charging (flex|port|board)|sim tray|frame|housing|buzzer|vibrat(?:or|er)|earpiece|ear[\s-]?speaker|loudspeaker|\bspeaker\b|motherboard|back cover|rear cover|battery cover|tampa(\s*traseira)?|back glass|flashlight|flash[\s-]?light|wireless\s*flash)\b/i;
+  /\b(touch\s*\+|lcd|oled|incell|digitizer|service pack|battery|front camera|back camera|rear camera|camera\s*module|camera\s*lens(?:\s*pack)?|flex|charging (flex|port|board)|sim tray|frame|housing|buzzer|vibrat(?:or|er)|earpiece|ear[\s-]?speaker|loudspeaker|\bspeaker\b|motherboard|back cover|rear cover|battery cover|tampa(\s*traseira)?|back glass|flashlight|flash[\s-]?light|wireless\s*flash)\b/i;
 
 export function isModelRepairPart(name: string): boolean {
   if (isOemCameraLensPart(name)) return true;
-  // Individual camera lenses / colour variants / 3-in-1 kits are accessories.
+  // Boxed / cover / 3-in-1 / protector kits are accessories.
   if (isExternalCameraLensProtector(name)) return false;
   if (/\b(3[\s-]*in[\s-]*1|lens\s*complete|camera\s*lens\s*complete)\b/i.test(name)) {
-    return false;
-  }
-  // Plain CAMERA LENS without PACK must not fall through as a repair part.
-  if (/\bcamera\s*lens\b/i.test(name) && !/\bcamera\s*lens\s*pack\b/i.test(name)) {
     return false;
   }
   if (ADD_ON.test(name) && !/\b(touch\s*\+|lcd|oled|incell|flex|charging flex|back cover|rear cover|battery cover)\b/i.test(name)) {
@@ -446,7 +442,7 @@ const ACCESSORY_MATCH_ORDER = [
 export function classifyModelProduct(p: WooProduct): { kind: ModelTypeKind; typeId: string } {
   const h = p.name || "";
 
-  // Hard gate — CAMERA LENS PACK is a Part; individual CAMERA LENS / colours are Accessories.
+  // Hard gate — open CAMERA LENS / packs are Parts; boxed kits / protectors are Accessories.
   if (isOemCameraLensPart(h)) {
     return { kind: "part", typeId: "camera-lens" };
   }
@@ -484,10 +480,10 @@ export function classifyModelProduct(p: WooProduct): { kind: ModelTypeKind; type
     if (bucket?.match(h)) return { kind: "accessory", typeId: id };
   }
   const fromApi = bucketFromApiLabel(catalogTypeLabel(p));
-  // Stale API "cam-lens" / "camera-lens" labels: packs → Parts, others → Accessories.
+  // Stale API "cam-lens" / "camera-lens" labels: open lenses/packs → Parts; kits → Accessories.
   if (fromApi?.typeId === "cam-lens" || fromApi?.typeId === "camera-lens") {
-    if (isOemCameraLensPart(h)) return { kind: "part", typeId: "camera-lens" };
-    return { kind: "accessory", typeId: "camera-lens-protector" };
+    if (isExternalCameraLensProtector(h)) return { kind: "accessory", typeId: "camera-lens-protector" };
+    return { kind: "part", typeId: "camera-lens" };
   }
   if (fromApi?.kind === "accessory") return fromApi;
   if (looksLikeFinishedDevice(h)) return { kind: "accessory", typeId: "phone" };
@@ -543,12 +539,12 @@ export function splitModelCatalog(products: WooProduct[]): { parts: WooProduct[]
   const parts: WooProduct[] = [];
   const accessories: WooProduct[] = [];
   for (const p of products) {
-    // Name-first taxonomy: CAMERA LENS PACK → Parts; individual CAMERA LENS → Accessories.
+    // Name-first taxonomy: open CAMERA LENS / packs → Parts; boxed kits → Accessories.
     const kind = classifyModelProduct(p).kind;
     const name = p.name || "";
     if (isExternalCameraLensProtector(name) && !isOemCameraLensPart(name)) {
       accessories.push(p);
-    } else if (kind === "part" || isRepairPartProduct(p) || isModelRepairPart(name)) {
+    } else if (kind === "part" || isRepairPartProduct(p) || isModelRepairPart(name) || isOemCameraLensPart(name)) {
       parts.push(p);
     } else {
       accessories.push(p);
