@@ -17,7 +17,7 @@ import {
 import AccessoryPageButtons from "@/components/AccessoryPageButtons";
 import BrandLogo from "@/components/BrandLogo";
 import SmartSearch from "@/components/SmartSearch";
-import ThemeBulbToggle from "@/components/ThemeBulbToggle";
+import ThemeToggle from "@/components/ThemeToggle";
 import { useAuth } from "@/contexts/AuthContext";
 import { isAdminRole, ADMIN_HOME } from "@/lib/admin-access";
 import { hideStoreCart } from "@/lib/storefront-preview";
@@ -208,8 +208,6 @@ export default function MobileNavDrawer({
   onClose,
   cartCount,
   wishlistCount,
-  theme,
-  onToggleTheme,
   brandGroups,
   extraModels = {},
 }: {
@@ -217,8 +215,6 @@ export default function MobileNavDrawer({
   onClose: () => void;
   cartCount: number;
   wishlistCount: number;
-  theme: string;
-  onToggleTheme: () => void;
   brandGroups: NavBrandGroup[];
   extraModels?: Record<string, string[]>;
 }) {
@@ -480,14 +476,9 @@ export default function MobileNavDrawer({
           <ChevronRight className="h-4 w-4 text-slate-400" />
         </a>
 
-        <div className="flex min-h-12 items-center justify-between gap-3 border-b border-black/[0.06] py-2 text-black dark:border-white/10 dark:text-white">
-          <span className="inline-flex min-w-0 flex-1 flex-col gap-0.5 text-[14px] font-semibold">
-            <span>{t("nav_dark_mode")}</span>
-            <span className="text-[11px] font-medium leading-snug text-[#6B7280] dark:text-[#A8B3C9]">
-              {theme === "dark" ? t("theme_pull_for_light") : t("theme_pull_for_dark")}
-            </span>
-          </span>
-          <ThemeBulbToggle showHint={false} className="shrink-0" />
+        <div className="flex h-12 items-center justify-between gap-3 border-b border-black/[0.06] text-black dark:border-white/10 dark:text-white">
+          <span className="text-[14px] font-semibold">{t("nav_dark_mode")}</span>
+          <ThemeToggle className="shrink-0" />
         </div>
 
         <label className="flex h-12 w-full items-center justify-between text-black dark:text-white">

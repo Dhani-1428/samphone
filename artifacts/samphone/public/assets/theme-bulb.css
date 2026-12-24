@@ -1,0 +1,71 @@
+/* Simple sun/moon theme toggle — live overlay for samphone.eu */
+#samphone-theme-bulb {
+  position: fixed;
+  top: 10px;
+  right: max(12px, env(safe-area-inset-right));
+  z-index: 80;
+  pointer-events: none;
+}
+
+#samphone-theme-bulb .stb-btn {
+  pointer-events: auto;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 32px;
+  height: 28px;
+  margin: 0;
+  padding: 0;
+  border: 1px solid rgba(0, 0, 0, 0.08);
+  border-radius: 6px;
+  background: #fff;
+  color: #555;
+  cursor: pointer;
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.04);
+}
+
+#samphone-theme-bulb .stb-btn:hover {
+  background: rgba(0, 0, 0, 0.03);
+}
+
+#samphone-theme-bulb .stb-btn:focus-visible {
+  outline: 2px solid rgba(27, 107, 255, 0.4);
+  outline-offset: 2px;
+}
+
+html.dark #samphone-theme-bulb .stb-btn {
+  border-color: rgba(255, 255, 255, 0.15);
+  background: #1b2436;
+  color: #c5d0e8;
+}
+
+html.dark #samphone-theme-bulb .stb-btn:hover {
+  background: rgba(255, 255, 255, 0.06);
+}
+
+#samphone-theme-bulb .stb-icon {
+  display: block;
+}
+
+#samphone-theme-bulb .stb-sun {
+  display: none;
+}
+
+#samphone-theme-bulb .stb-moon {
+  display: block;
+}
+
+#samphone-theme-bulb.is-dark .stb-sun {
+  display: block;
+}
+
+#samphone-theme-bulb.is-dark .stb-moon {
+  display: none;
+}
+
+@media (max-width: 640px) {
+  #samphone-theme-bulb {
+    top: 8px;
+    right: 8px;
+  }
+}
