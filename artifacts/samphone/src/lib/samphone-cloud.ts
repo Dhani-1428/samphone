@@ -155,6 +155,10 @@ function cloudRequestUrls(path: string): string[] {
   const primary = path.startsWith("http") ? path : `${SAMPHONE_API_BASE}${suffix}`;
   const absolute = `${SAMPHONE_CLOUD_ORIGIN}/api${suffix}`;
   if (primary === absolute) return [primary];
+  // Auth reads/writes are same-origin via /cloud-api. Skipping the absolute
+  // /api fallback avoids CORS preflight doubling that trips nginx auth limits.
+  const bare = suffix.split("?")[0];
+  if (bare === "/auth/me" || bare.startsWith("/auth/")) return [primary];
   return [primary, absolute];
 }
 
