@@ -17,7 +17,6 @@ import { registerWithSharedIdentity } from "@/lib/shared-identity-auth";
 import { patchCloudProfile, type CloudAuthSession } from "@/lib/samphone-cloud";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { cn } from "@/lib/utils";
 
 function PasswordField({
   id,
@@ -77,22 +76,19 @@ function RegisterBusinessPage() {
   const search = useSearch();
   const next = nextPathFromSearch(search);
 
+  const [fullName, setFullName] = useState("");
+  const [shopName, setShopName] = useState("");
+  const [address, setAddress] = useState("");
   const [countryCode, setCountryCode] = useState("PT");
   const [vatDigits, setVatDigits] = useState("");
-  const [businessName, setBusinessName] = useState("");
   const [email, setEmail] = useState("");
   const [dial, setDial] = useState("+351");
   const [national, setNational] = useState("");
-  const [businessType, setBusinessType] = useState("");
-  const [street, setStreet] = useState("");
-  const [postal, setPostal] = useState("");
-  const [city, setCity] = useState("");
   const [password, setPassword] = useState("");
   const [confirm, setConfirm] = useState("");
   const [agreed, setAgreed] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
-  const [mobileFocus, setMobileFocus] = useState(false);
   const [otpStep, setOtpStep] = useState(false);
   const [otpCode, setOtpCode] = useState("");
   const [pending, setPending] = useState<PendingAuth | null>(null);
@@ -115,12 +111,14 @@ function RegisterBusinessPage() {
 
   const handleSubmit = async (e: FormEvent) => {
     e.preventDefault();
+    const name = fullName.trim();
+    const shop = shopName.trim();
+    const addr = address.trim();
     const em = email.trim();
-    const company = businessName.trim();
     const phone = toE164(dial, national);
     const vat = `${country.code}${vatDigits.replace(/\D/g, "")}`;
 
-    if (!em || !company || !street.trim() || !postal.trim() || !city.trim() || !vatDigits.trim() || !businessType) {
+    if (!name || !shop || !addr || !vatDigits.trim() || !em) {
       setError(t("reg_required_fields"));
       return;
     }
@@ -144,38 +142,34 @@ function RegisterBusinessPage() {
     setBusy(true);
     setError(null);
     try {
-      const companyAddress = `${street.trim()}, ${postal.trim()} ${city.trim()}, ${country.name}`;
       const result = await registerWithSharedIdentity({
         email: em,
         password,
-        name: company,
+        name,
         fields: {
           account_type: "b2b",
           phone,
           country: country.code,
-          address: street.trim(),
-          city: city.trim(),
-          postal_code: postal.trim(),
-          business_name: company,
+          address: addr,
+          business_name: shop,
+          shop_name: shop,
           vat_number: vat,
           nif: vat,
           vat,
-          business_type: businessType,
-          company_address: companyAddress,
+          business_type: "repair_shop",
+          company_address: addr,
         },
       });
       await patchCloudProfile({
-        name: company,
+        name,
         phone,
-        address: street.trim(),
-        city: city.trim(),
-        postal_code: postal.trim(),
+        address: addr,
         country: country.code,
         account_type: "b2b",
-        business_name: company,
+        business_name: shop,
         vat_number: vat,
-        business_type: businessType,
-        company_address: street.trim(),
+        business_type: "repair_shop",
+        company_address: addr,
       }).catch(() => null);
       setPending({ result, email: em });
       setOtpStep(true);
@@ -214,39 +208,77 @@ function RegisterBusinessPage() {
   return (
     <RegisterShell title={t("reg_b2b_title")} accountType="business">
       <form onSubmit={handleSubmit} className="space-y-4">
+        {/* 1. Name */}
         <div className="space-y-1.5">
-          <Label htmlFor="reg-country" className="typo-form-label text-[#111111]">
-            {t("reg_country")} <span className="text-red-500">*</span>
+          <Label htmlFor="reg-name" className="typo-form-label text-[#111111]">
+            {t("reg_contact_name")} <span className="text-red-500">*</span>
           </Label>
-          <select
-            id="reg-country"
+          <Input
+            id="reg-name"
             required
-            value={countryCode}
-            onChange={(e) => {
-              const c = PHONE_COUNTRIES.find((x) => x.code === e.target.value) ?? PHONE_COUNTRIES[0];
-              setCountryCode(c.code);
-              setDial(c.dial);
-            }}
-            className="h-11 w-full rounded-md border border-black/[0.14] bg-white px-3 text-sm"
-          >
-            {PHONE_COUNTRIES.map((c) => (
-              <option key={c.code} value={c.code}>
-                {c.flag} {c.name}
-              </option>
-            ))}
-          </select>
+            value={fullName}
+            onChange={(e) => setFullName(e.target.value)}
+            placeholder={t("reg_fullname_placeholder")}
+            autoComplete="name"
+            className="h-11 rounded-md border-black/[0.14] bg-white shadow-none"
+          />
         </div>
 
+        {/* 2. Shop name */}
         <div className="space-y-1.5">
-          <Label htmlFor="reg-nif" className="typo-form-label text-[#111111]">
-            {t("reg_nif")} <span className="text-red-500">*</span>
+          <Label htmlFor="reg-shop" className="typo-form-label text-[#111111]">
+            {t("reg_shop_name")} <span className="text-red-500">*</span>
+          </Label>
+          <Input
+            id="reg-shop"
+            required
+            value={shopName}
+            onChange={(e) => setShopName(e.target.value)}
+            placeholder={t("reg_shop_name_placeholder")}
+            className="h-11 rounded-md border-black/[0.14] bg-white shadow-none"
+          />
+        </div>
+
+        {/* 3. Address */}
+        <div className="space-y-1.5">
+          <Label htmlFor="reg-address" className="typo-form-label text-[#111111]">
+            {t("reg_shop_address")} <span className="text-red-500">*</span>
+          </Label>
+          <Input
+            id="reg-address"
+            required
+            value={address}
+            onChange={(e) => setAddress(e.target.value)}
+            placeholder={t("reg_address_placeholder")}
+            autoComplete="street-address"
+            className="h-11 rounded-md border-black/[0.14] bg-white shadow-none"
+          />
+        </div>
+
+        {/* 4. VAT number */}
+        <div className="space-y-1.5">
+          <Label htmlFor="reg-vat" className="typo-form-label text-[#111111]">
+            {t("register_vat")} <span className="text-red-500">*</span>
           </Label>
           <div className="flex gap-2">
-            <span className="inline-flex h-11 w-16 shrink-0 items-center justify-center rounded-md border border-black/[0.14] bg-neutral-50 text-sm font-semibold">
-              {country.code}
-            </span>
+            <select
+              aria-label={t("reg_country")}
+              value={countryCode}
+              onChange={(e) => {
+                const c = PHONE_COUNTRIES.find((x) => x.code === e.target.value) ?? PHONE_COUNTRIES[0];
+                setCountryCode(c.code);
+                setDial(c.dial);
+              }}
+              className="h-11 w-[7.5rem] shrink-0 rounded-md border border-black/[0.14] bg-white px-2 text-sm"
+            >
+              {PHONE_COUNTRIES.map((c) => (
+                <option key={c.code} value={c.code}>
+                  {c.code}
+                </option>
+              ))}
+            </select>
             <Input
-              id="reg-nif"
+              id="reg-vat"
               required
               value={vatDigits}
               onChange={(e) => setVatDigits(e.target.value)}
@@ -256,110 +288,36 @@ function RegisterBusinessPage() {
           </div>
         </div>
 
+        {/* 5. Email */}
         <div className="space-y-1.5">
-          <Label htmlFor="reg-company" className="typo-form-label text-[#111111]">
-            {t("register_company")} <span className="text-red-500">*</span>
+          <Label htmlFor="reg-email" className="typo-form-label text-[#111111]">
+            {t("reg_user_email")} <span className="text-red-500">*</span>
           </Label>
           <Input
-            id="reg-company"
-            required
-            value={businessName}
-            onChange={(e) => setBusinessName(e.target.value)}
-            placeholder={t("reg_business_name_placeholder")}
-            className="h-11 rounded-md border-black/[0.14] bg-white shadow-none"
-          />
-        </div>
-
-        <div className="space-y-1.5">
-          <Label htmlFor="reg-biz-email" className="typo-form-label text-[#111111]">
-            {t("reg_business_email")} <span className="text-red-500">*</span>
-          </Label>
-          <Input
-            id="reg-biz-email"
+            id="reg-email"
             type="email"
             required
             value={email}
             onChange={(e) => setEmail(e.target.value)}
-            placeholder={t("reg_business_email_placeholder")}
+            placeholder={t("reg_email_placeholder")}
             autoComplete="email"
             className="h-11 rounded-md border-black/[0.14] bg-white shadow-none"
           />
         </div>
 
-        <div className={cn(mobileFocus && "rounded-md ring-2 ring-sam/40")}>
-          <PhoneField
-            dialCode={dial}
-            onDialChange={(d, code) => {
-              setDial(d);
-              setCountryCode(code);
-            }}
-            national={national}
-            onNationalChange={setNational}
-          />
-        </div>
+        {/* 6. Contact */}
+        <PhoneField
+          dialCode={dial}
+          onDialChange={(d, code) => {
+            setDial(d);
+            setCountryCode(code);
+          }}
+          national={national}
+          onNationalChange={setNational}
+          label={t("reg_contact")}
+        />
 
-        <div className="space-y-1.5">
-          <Label htmlFor="reg-category" className="typo-form-label text-[#111111]">
-            {t("register_business_type")} <span className="text-red-500">*</span>
-          </Label>
-          <select
-            id="reg-category"
-            required
-            value={businessType}
-            onChange={(e) => setBusinessType(e.target.value)}
-            className="h-11 w-full rounded-md border border-black/[0.14] bg-white px-3 text-sm"
-          >
-            <option value="">{t("reg_category_placeholder")}</option>
-            <option value="repair_shop">{t("register_type_repair")}</option>
-            <option value="reseller">{t("register_type_reseller")}</option>
-            <option value="distributor">{t("register_type_distributor")}</option>
-            <option value="other">{t("register_type_other")}</option>
-          </select>
-        </div>
-
-        <div className="space-y-1.5">
-          <Label htmlFor="reg-street" className="typo-form-label text-[#111111]">
-            {t("reg_street")} <span className="text-red-500">*</span>
-          </Label>
-          <Input
-            id="reg-street"
-            required
-            value={street}
-            onChange={(e) => setStreet(e.target.value)}
-            placeholder={t("reg_street_placeholder")}
-            className="h-11 rounded-md border-black/[0.14] bg-white shadow-none"
-          />
-        </div>
-
-        <div className="grid grid-cols-2 gap-3">
-          <div className="space-y-1.5">
-            <Label htmlFor="reg-postal" className="typo-form-label text-[#111111]">
-              {t("reg_postal")} <span className="text-red-500">*</span>
-            </Label>
-            <Input
-              id="reg-postal"
-              required
-              value={postal}
-              onChange={(e) => setPostal(e.target.value)}
-              placeholder={t("reg_postal_placeholder")}
-              className="h-11 rounded-md border-black/[0.14] bg-white shadow-none"
-            />
-          </div>
-          <div className="space-y-1.5">
-            <Label htmlFor="reg-city" className="typo-form-label text-[#111111]">
-              {t("reg_city")} <span className="text-red-500">*</span>
-            </Label>
-            <Input
-              id="reg-city"
-              required
-              value={city}
-              onChange={(e) => setCity(e.target.value)}
-              placeholder={t("reg_city_placeholder")}
-              className="h-11 rounded-md border-black/[0.14] bg-white shadow-none"
-            />
-          </div>
-        </div>
-
+        {/* 7. Password */}
         <PasswordField
           id="reg-password"
           label={t("reg_user_password")}

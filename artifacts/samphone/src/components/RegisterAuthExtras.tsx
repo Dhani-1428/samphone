@@ -221,19 +221,21 @@ export function PhoneField({
   national,
   onNationalChange,
   id = "reg-mobile",
+  label,
 }: {
   dialCode: string;
   onDialChange: (dial: string, countryCode: string) => void;
   national: string;
   onNationalChange: (v: string) => void;
   id?: string;
+  label?: string;
 }) {
   const { t } = useLang();
   const selected = PHONE_COUNTRIES.find((c) => c.dial === dialCode) ?? PHONE_COUNTRIES[0];
   return (
     <div className="space-y-1.5">
       <label htmlFor={id} className="typo-form-label text-[#111111]">
-        {t("reg_mobile")} <span className="text-red-500">*</span>
+        {label || t("reg_mobile")} <span className="text-red-500">*</span>
       </label>
       <div className="flex gap-2">
         <select
