@@ -19,6 +19,16 @@ import {
   createNewArrivalsRequestState,
   fetchNewArrivalsShared,
 } from "./new-arrivals-request";
+import { createRequestCoalescer } from "./request-coalesce";
+
+const productListCoalescer = createRequestCoalescer<{
+  items: WooProduct[];
+  total: number;
+  hasMore: boolean;
+  rawCount: number;
+}>(5_000);
+const categoriesCoalescer = createRequestCoalescer<WooCategory[]>(30_000);
+const homeReadCoalescer = createRequestCoalescer<unknown>(15_000);
 
 export { catalogImageReferrerPolicy };
 
@@ -523,11 +533,15 @@ export async function fetchCloudNewArrivals(limit = 200): Promise<WooProduct[]> 
         await cloudFetchJson<ListEnvelope<CloudProduct>>(`/new-arrivals?limit=${want}`),
       );
       return sortNewest(items).slice(0, want);
-    });
+    }, getStoredApiJwt() ? "auth" : "guest");
   } catch {
     // Allow a later caller to retry after a failed attempt (no sticky empty cache).
     return [];
   }
+}
+
+function catalogAudienceKey(): string {
+  return getStoredApiJwt() ? "auth" : "guest";
 }
 
 function takeGuestPrefetch(key: "rails" | "banners" | "featured"): Promise<unknown> | null {
@@ -535,25 +549,38 @@ function takeGuestPrefetch(key: "rails" | "banners" | "featured"): Promise<unkno
   const bag = window.__SAMPHONE_PREFETCH__;
   const pending = bag?.[key];
   if (!bag || !pending) return null;
-  delete bag[key];
   return pending;
 }
 
-export async function fetchCloudFeatured(limit = 24): Promise<WooProduct[]> {
+async function readGuestPrefetch(key: "rails" | "banners" | "featured"): Promise<unknown | null> {
+  const pending = takeGuestPrefetch(key);
+  if (!pending) return null;
   try {
-    let data: ListEnvelope<CloudProduct> | null = null;
-    if (limit === 18) {
-      const prefetched = await takeGuestPrefetch("featured");
-      if (prefetched && typeof prefetched === "object") data = prefetched as ListEnvelope<CloudProduct>;
-    }
-    if (!data) data = await cloudFetchJson<ListEnvelope<CloudProduct>>(`/featured?limit=${limit}`);
-    const items = mapItems(data);
-    if (items.length) return items;
+    const value = await pending;
+    return value && typeof value === "object" ? value : null;
   } catch {
-    /* /products still has the catalog when this route is 503 */
+    return null;
   }
-  const page = await fetchCloudProductList({ best_seller: "true" }, limit);
-  return page.items;
+}
+
+export async function fetchCloudFeatured(limit = 24): Promise<WooProduct[]> {
+  const cached = await homeReadCoalescer.run(`featured:${catalogAudienceKey()}:${limit}`, async () => {
+    try {
+      let data: ListEnvelope<CloudProduct> | null = null;
+      if (limit === 18) {
+        const prefetched = await readGuestPrefetch("featured");
+        if (prefetched && typeof prefetched === "object") data = prefetched as ListEnvelope<CloudProduct>;
+      }
+      if (!data) data = await cloudFetchJson<ListEnvelope<CloudProduct>>(`/featured?limit=${limit}`);
+      const items = mapItems(data);
+      if (items.length) return items;
+    } catch {
+      /* /products still has the catalog when this route is 503 */
+    }
+    const page = await fetchCloudProductList({ best_seller: "true" }, limit);
+    return page.items;
+  });
+  return cached as WooProduct[];
 }
 
 export async function fetchCloudHomeSeed(limit = 24): Promise<WooProduct[]> {
@@ -577,6 +604,7 @@ export async function fetchCloudHomeSeed(limit = 24): Promise<WooProduct[]> {
 }
 
 export async function fetchCloudCategories(): Promise<WooCategory[]> {
+  return categoriesCoalescer.run("categories", async () => {
   const data = await cloudFetchJson<ListEnvelope<CloudCategory>>("/categories");
   const items = data.items ?? [];
   return items
@@ -588,6 +616,7 @@ export async function fetchCloudCategories(): Promise<WooCategory[]> {
       parent: typeof c.parent === "number" ? c.parent : 0,
       count: typeof c.count === "number" ? c.count : 0,
     }));
+  });
 }
 
 
@@ -652,12 +681,15 @@ export async function fetchCloudBrandModels(brand: string): Promise<{ name: stri
 
 export async function fetchCloudBanners(): Promise<{ id: number; src: string; alt: string }[]> {
   type BannerRow = { id?: string | number; wc_id?: number; src?: string; image?: string; image_url?: string; title?: string };
-  let data: ListEnvelope<BannerRow> | null = null;
-  const prefetched = await takeGuestPrefetch("banners");
-  if (prefetched && typeof prefetched === "object") data = prefetched as ListEnvelope<BannerRow>;
-  if (!data) {
-    data = await cloudFetchJson<ListEnvelope<BannerRow>>("/banners");
-  }
+  const data = (await homeReadCoalescer.run(`banners:${catalogAudienceKey()}`, async () => {
+    let payload: ListEnvelope<BannerRow> | null = null;
+    const prefetched = await readGuestPrefetch("banners");
+    if (prefetched && typeof prefetched === "object") payload = prefetched as ListEnvelope<BannerRow>;
+    if (!payload) {
+      payload = await cloudFetchJson<ListEnvelope<BannerRow>>("/banners");
+    }
+    return payload;
+  })) as ListEnvelope<BannerRow>;
   const items = data.items ?? [];
   const out: { id: number; src: string; alt: string }[] = [];
   const seen = new Set<string>();
@@ -688,6 +720,7 @@ export async function fetchCloudProductList(
   query: Record<string, string>,
   limit = 16,
   init?: RequestInit,
+  opts?: { fresh?: boolean },
 ): Promise<{ items: WooProduct[]; total: number; hasMore: boolean; rawCount: number }> {
   const offset = query.offset ?? "0";
   const params = new URLSearchParams();
@@ -697,14 +730,23 @@ export async function fetchCloudProductList(
     if (k === "limit" || k === "offset") continue;
     if (v != null && v !== "") params.set(k, v);
   }
-  const data = await cloudFetchJson<ListEnvelope<CloudProduct>>(`/products?${params.toString()}`, init);
-  const rawCount = Array.isArray(data.items) ? data.items.length : 0;
-  const items = mapItems(data);
-  const total = typeof data.total === "number" ? data.total : items.length;
-  const offsetNum = Number.parseInt(offset, 10) || 0;
-  const hasMore =
-    data.has_more === true || (total > 0 && offsetNum + rawCount < total);
-  return { items, total, hasMore, rawCount };
+  const load = async () => {
+    const data = await cloudFetchJson<ListEnvelope<CloudProduct>>(`/products?${params.toString()}`, init);
+    const rawCount = Array.isArray(data.items) ? data.items.length : 0;
+    const items = mapItems(data);
+    const total = typeof data.total === "number" ? data.total : items.length;
+    const offsetNum = Number.parseInt(offset, 10) || 0;
+    const hasMore =
+      data.has_more === true || (total > 0 && offsetNum + rawCount < total);
+    return { items, total, hasMore, rawCount };
+  };
+  // Abortable callers keep their own request. Shared reads coalesce identical queries.
+  if (init) return load();
+  return productListCoalescer.run(
+    `${catalogAudienceKey()}:${params.toString()}`,
+    load,
+    opts?.fresh ? { fresh: true } : undefined,
+  );
 }
 
 export async function searchCloudProductsPage(
@@ -870,13 +912,15 @@ export async function cloudAuth(
   const cleaned = Object.fromEntries(Object.entries(body).filter(([, v]) => v !== undefined && v !== ""));
   const email = typeof body.email === "string" ? body.email : "";
   const name = typeof body.name === "string" ? body.name : undefined;
+  const { getRecaptchaToken } = await import("@/lib/recaptcha");
+  const recaptcha_token = await getRecaptchaToken(path === "/auth/register" ? "register" : "login");
 
   let data: Record<string, unknown>;
   try {
     data = await cloudFetchJson<Record<string, unknown>>(path, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(cleaned),
+      body: JSON.stringify({ ...cleaned, recaptcha_token }),
     });
   } catch (error) {
     const pendingEmail = emailFromVerificationError(error, email);
@@ -979,11 +1023,17 @@ export async function revokeApiSession(): Promise<ServerLogoutResult> {
       "Content-Type": "application/json",
       Authorization: `Bearer ${jwt}`,
     };
-    await cloudFetchJson("/auth/logout", {
+    const data = await cloudFetchJson<{ ok?: boolean; revoked?: boolean }>("/auth/logout", {
       method: "POST",
       headers,
       body: JSON.stringify({}),
     });
+    if (data && data.revoked === false) {
+      return {
+        serverRevoked: false,
+        error: "Server did not confirm session revocation",
+      };
+    }
     return { serverRevoked: true };
   } catch (e) {
     const message =
@@ -1059,11 +1109,13 @@ export function mapCloudHomeRails(data: HomeRailsJson): CloudHomeRails {
 }
 
 export async function fetchCloudHomeRails(limit = 10, part: "all" | "priority" | "sections" = "all"): Promise<CloudHomeRails> {
-  if (part === "all" && limit === 18) {
-    const prefetched = await takeGuestPrefetch("rails");
-    if (prefetched && typeof prefetched === "object") return mapCloudHomeRails(prefetched as HomeRailsJson);
-  }
-  const data = await cloudFetchJson<HomeRailsJson>(`/home-rails?part=${part}&limit=${limit}`);
+  const data = (await homeReadCoalescer.run(`rails:${catalogAudienceKey()}:${part}:${limit}`, async () => {
+    if (part === "all" && limit === 18) {
+      const prefetched = await readGuestPrefetch("rails");
+      if (prefetched && typeof prefetched === "object") return prefetched;
+    }
+    return cloudFetchJson<HomeRailsJson>(`/home-rails?part=${part}&limit=${limit}`);
+  })) as HomeRailsJson;
   return mapCloudHomeRails(data);
 }
 
@@ -1124,39 +1176,103 @@ export async function fetchCloudAllProducts(
   return all;
 }
 
+const mergedProductInflight = new Map<string, Promise<WooProduct[]>>();
+const mergedProductListeners = new Map<string, Set<(items: WooProduct[], total: number) => void>>();
+const mergedProductLatest = new Map<string, { items: WooProduct[]; total: number }>();
+
+function mergedQueryKey(queries: Record<string, string>[]): string {
+  return `${catalogAudienceKey()}:${JSON.stringify(queries)}`;
+}
+
 /** Load every query (category_group + Woo categories) and merge unique products. */
 export async function fetchCloudMergedProducts(
   queries: Record<string, string>[],
   onProgress?: (items: WooProduct[], total: number) => void,
 ): Promise<WooProduct[]> {
-  const unique = queries.filter((q) => Object.keys(q).length > 0);
-  if (unique.length === 0) return [];
-  if (unique.length === 1) {
-    return fetchCloudAllProducts(unique[0], CLOUD_LIST_MAX_PAGES, onProgress);
+  const unique: Record<string, string>[] = [];
+  const seen = new Set<string>();
+  for (const query of queries) {
+    if (Object.keys(query).length === 0) continue;
+    const sig = JSON.stringify(query);
+    if (seen.has(sig)) continue;
+    seen.add(sig);
+    unique.push(query);
   }
-  const bags: WooProduct[][] = unique.map(() => []);
-  const totals = unique.map(() => 0);
-  const emit = () => {
-    const merged = mergeWooProducts(bags);
-    onProgress?.(merged, Math.max(merged.length, ...totals));
+  if (unique.length === 0) return [];
+
+  const key = mergedQueryKey(unique);
+  if (onProgress) {
+    const listeners = mergedProductListeners.get(key) ?? new Set();
+    listeners.add(onProgress);
+    mergedProductListeners.set(key, listeners);
+  }
+  const emit = (items: WooProduct[], total: number) => {
+    mergedProductLatest.set(key, { items, total });
+    for (const listener of mergedProductListeners.get(key) ?? []) listener(items, total);
   };
-  await Promise.all(
-    unique.map(async (query, i) => {
+
+  const pending = mergedProductInflight.get(key);
+  if (pending) {
+    const latest = mergedProductLatest.get(key);
+    if (latest && onProgress) onProgress(latest.items, latest.total);
+    try {
+      return await pending;
+    } finally {
+      if (onProgress) mergedProductListeners.get(key)?.delete(onProgress);
+    }
+  }
+
+  const run = (async () => {
+    if (unique.length === 1) {
+      return fetchCloudAllProducts(unique[0], CLOUD_LIST_MAX_PAGES, emit);
+    }
+    const bags: WooProduct[][] = unique.map(() => []);
+    const totals = unique.map(() => 0);
+    const publish = () => {
+      const merged = mergeWooProducts(bags);
+      emit(merged, Math.max(merged.length, ...totals));
+    };
+    const loadQuery = async (query: Record<string, string>, i: number) => {
       try {
         const list = await fetchCloudAllProducts(query, CLOUD_LIST_MAX_PAGES, (items, total) => {
           bags[i] = items;
           totals[i] = total;
-          emit();
+          publish();
         });
         bags[i] = list;
         totals[i] = Math.max(totals[i], list.length);
-        emit();
+        publish();
       } catch {
-        emit();
+        publish();
       }
-    }),
-  );
-  return mergeWooProducts(bags);
+    };
+
+    // Show the primary category page first, then fill any Woo fallbacks that add missing products.
+    try {
+      bags[0] = await fetchCloudAllProducts(unique[0], CLOUD_LIST_MAX_PAGES, (items, total) => {
+        bags[0] = items;
+        totals[0] = total;
+        if (items.length > 0) publish();
+      });
+      totals[0] = Math.max(totals[0], bags[0].length);
+      if (bags[0].length > 0) publish();
+    } catch {
+      publish();
+    }
+
+    await Promise.all(unique.slice(1).map((query, index) => loadQuery(query, index + 1)));
+    publish();
+    return mergeWooProducts(bags);
+  })();
+
+  mergedProductInflight.set(key, run);
+  try {
+    return await run;
+  } finally {
+    if (mergedProductInflight.get(key) === run) mergedProductInflight.delete(key);
+    if (onProgress) mergedProductListeners.get(key)?.delete(onProgress);
+    if ((mergedProductListeners.get(key)?.size ?? 0) === 0) mergedProductListeners.delete(key);
+  }
 }
 
 export async function fetchCloudProductsByGroup(group: string, limit = 48): Promise<WooProduct[]> {
@@ -1194,7 +1310,7 @@ type ModelCatalogCacheEntry = { items: WooProduct[]; savedAt: number };
 const modelCatalogMemory = new Map<string, ModelCatalogCacheEntry>();
 /** Keep model lists warm briefly; admin catalog edits must not stick for a whole tab session. */
 const MODEL_CATALOG_TTL_MS = 60_000;
-const MODEL_CACHE_PREFIX = "samphone-model-catalog-v8:";
+const MODEL_CACHE_PREFIX = "samphone-model-catalog-v9-lens:";
 const MODEL_CACHE_LEGACY_PREFIXES = [
   "samphone-model-catalog-v1:",
   "samphone-model-catalog-v2:",
