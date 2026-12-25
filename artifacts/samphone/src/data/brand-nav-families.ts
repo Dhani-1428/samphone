@@ -95,7 +95,7 @@ const SAMSUNG_FAMILIES: BrandNavFamily[] = [
 
 const XIAOMI_FAMILIES: BrandNavFamily[] = [
   { id: "redmi-series", label: "Redmi Series", test: (h) => /\bredmi\b/.test(h) && !/\bnote\b/.test(h) && !/\bpad\b/.test(h) && !/\bpoco\b/.test(h), models: modelsFrom(XIAOMI_REDMI_SERIES_MODELS, /^Xiaomi\s+/i) },
-  { id: "poco-series", label: "Poco Series", test: (h) => /\bpoco\b/.test(h), models: modelsFrom(XIAOMI_POCO_SERIES_MODELS) },
+  { id: "poco-series", label: "Poco Series", test: (h) => /\bpoco\b/.test(h), models: modelsFrom(XIAOMI_POCO_SERIES_MODELS, /^Xiaomi\s+/i) },
   { id: "redmi-note-series", label: "Redmi Note Series", test: (h) => /\bredmi\s*note\b/.test(h), models: modelsFrom(XIAOMI_REDMI_NOTE_SERIES_MODELS, /^Xiaomi\s+/i) },
   { id: "mi-series", label: "Mi Series", test: (h) => /\b(\bmi\s+\d|xiaomi\s+\d|xiaomi\s+mi)\b/.test(h) && !/\bredmi\b/.test(h) && !/\bpoco\b/.test(h), models: modelsFrom(XIAOMI_MI_SERIES_MODELS) },
 ];

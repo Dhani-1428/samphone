@@ -71,9 +71,9 @@ function catalogBrandForModelRoutes(partsSlug: string): string {
 function makeFamilyChildren(brandPartsSlug: string, family: string, labels: string[]) {
   const brand = catalogBrandForModelRoutes(brandPartsSlug);
   const isJSeries = family === "j-series";
-  // Strip "Xiaomi " only for Redmi + Redmi Note (Poco / Mi keep the brand prefix).
+  // Strip "Xiaomi " for Redmi, Redmi Note, and Poco (Mi keeps the brand prefix).
   const stripPrefix =
-    family === "redmi-series" || family === "redmi-note-series"
+    family === "redmi-series" || family === "redmi-note-series" || family === "poco-series"
       ? /^Xiaomi\s+/i
       : family === "honor-series" || family === "nova-series"
         ? /^Huawei\s+/i

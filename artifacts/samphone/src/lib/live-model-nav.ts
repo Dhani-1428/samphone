@@ -1,6 +1,7 @@
 import { familiesForBrandSlug, type BrandNavFamily, type BrandNavModel } from "@/data/brand-nav-families";
 import type { NavOtherBrand } from "@/data/nav-others";
 import { comparePhoneModelLabels, modelIdentityKey, slugifyModelLabel } from "@/lib/model-aliases";
+import { stripXiaomiFromRedmiPocoLabel } from "@/lib/nav-model-menu";
 import type { NavBrandGroup } from "@/lib/woo-category-nav";
 import type { WooCategory } from "@/lib/woocommerce";
 
@@ -267,7 +268,11 @@ export function mergeLiveModelsIntoGroups(groups: NavBrandGroup[], categories: W
       known.add(idKey);
       const slug = slugifyModelLabel(model.name);
       const list = additions.get(family) ?? [];
-      list.push({ label: model.name, slug, href: `/model/${brand}/${family}/${slug}` });
+      list.push({
+        label: stripXiaomiFromRedmiPocoLabel(model.name),
+        slug,
+        href: `/model/${brand}/${family}/${slug}`,
+      });
       additions.set(family, list);
     }
 
@@ -324,7 +329,10 @@ export function familiesWithLiveModels(slug: string, categories: WooCategory[]):
     if (!family || family.models.length === 0) continue;
     known.add(idKey);
     const list = extras.get(familyId) ?? [];
-    list.push({ id: slugifyModelLabel(model.name), label: model.name });
+    list.push({
+      id: slugifyModelLabel(model.name),
+      label: stripXiaomiFromRedmiPocoLabel(model.name),
+    });
     extras.set(familyId, list);
   }
   return families.map((family) => {

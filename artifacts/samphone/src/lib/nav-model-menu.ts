@@ -28,9 +28,17 @@ export function isCatalogDeviceModel(name: string): boolean {
   return true;
 }
 
+/**
+ * Redmi / Redmi Note / Poco dropdowns: drop leading "Xiaomi " (Mi series keeps it).
+ * Safe for any label — only strips when followed by Redmi or Poco.
+ */
+export function stripXiaomiFromRedmiPocoLabel(name: string): string {
+  return name.trim().replace(/\s+/g, " ").replace(/^Xiaomi\s+(?=(Redmi|Poco)\b)/i, "");
+}
+
 /** "I PHONE 13 PRO MAX", "13 PRO MAX", and "iPhone 18 Pro MAx" all become one menu label. */
 export function canonicalMenuLabel(name: string, brand = ""): string {
-  const original = name.trim().replace(/\s+/g, " ");
+  const original = stripXiaomiFromRedmiPocoLabel(name);
   const key = brand.trim().toLowerCase();
   const looksIphone = /\bi\s*phones?\b/i.test(original) || /^(?:iphone\s+)?\d{1,2}s?(?:\s|$)/i.test(original);
   if (!looksIphone || (key && key !== "iphone" && key !== "apple" && !/\bi\s*phones?\b/i.test(original))) {

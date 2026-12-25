@@ -29,7 +29,14 @@ import {
 } from "@/lib/model-catalog";
 import { compareModelSerial } from "@/lib/model-sort";
 import { fetchCloudAllModels } from "@/lib/samphone-cloud";
-import { assignNavFamily, canonicalMenuLabel, isCatalogDeviceModel, menuBrandsForModel, menuLabelKey } from "@/lib/nav-model-menu";
+import {
+  assignNavFamily,
+  canonicalMenuLabel,
+  isCatalogDeviceModel,
+  menuBrandsForModel,
+  menuLabelKey,
+  stripXiaomiFromRedmiPocoLabel,
+} from "@/lib/nav-model-menu";
 import { filterCatalogForCustomer, pricingAudience, type PriceUser } from "@/lib/customer-price";
 import { borrowPlaceholderImages } from "@/lib/placeholder-image-borrow";
 import {
@@ -116,11 +123,12 @@ const EMPTY_FILTERS: Filters = {
 function modelsFromProducts(products: WooProduct[], family: BrandNavFamily | null): BrandNavModel[] {
   const counts = new Map<string, string>();
   for (const p of products) {
-    const label = (p.modelLabel || p.specs?.Model || "").trim();
-    if (!label) continue;
-    if (family && !family.test(productSearchHaystack(p)) && !family.test(label.toLowerCase())) continue;
-    if (/\b(cover|jelly|magsafe|glass|cable|charger|case|protector|tempered|holder)\b/i.test(label)) continue;
-    const id = label.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "");
+    const raw = (p.modelLabel || p.specs?.Model || "").trim();
+    if (!raw) continue;
+    if (family && !family.test(productSearchHaystack(p)) && !family.test(raw.toLowerCase())) continue;
+    if (/\b(cover|jelly|magsafe|glass|cable|charger|case|protector|tempered|holder)\b/i.test(raw)) continue;
+    const label = stripXiaomiFromRedmiPocoLabel(raw);
+    const id = raw.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "");
     if (!id) continue;
     if (!counts.has(id)) counts.set(id, label);
   }
