@@ -70,7 +70,8 @@ export default class AppErrorBoundary extends Component<Props, State> {
       /* ignore quota / private mode */
     }
     console.error("Samphone UI crashed", safe, info.componentStack);
-    if (!this.props.fallback) this.recoverSilently(raw);
+    // Always recover silently — never paint "could not be shown" for shoppers.
+    this.recoverSilently(raw);
   }
 
   componentDidMount() {
@@ -86,15 +87,15 @@ export default class AppErrorBoundary extends Component<Props, State> {
   }
 
   componentDidUpdate(_prev: Props, prevState: State) {
-    if (this.state.hasError && !prevState.hasError && !this.props.fallback) {
+    if (this.state.hasError && !prevState.hasError) {
       this.recoverSilently(this.state.safeMessage);
     }
   }
 
   render() {
     if (!this.state.hasError) return this.props.children;
-    if (this.props.fallback) return this.props.fallback;
-    // Blank while soft-reload / home redirect runs — never show a dead-end page.
+    // Blank while soft-reload / home redirect runs — never show a dead-end page,
+    // even if a route passed a custom fallback.
     return null;
   }
 }
