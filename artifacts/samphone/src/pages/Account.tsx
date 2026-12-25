@@ -74,34 +74,20 @@ function cloudToStoredOrder(o: CloudOrder): StoredOrder {
 }
 
 function AccountRouteFallback() {
-  return (
-    <div className="mx-auto max-w-lg px-6 py-24 text-center">
-      <p className="text-lg font-medium text-neutral-900">This page could not be shown.</p>
-      <p className="mt-2 text-sm text-neutral-500">Reload to fetch the latest version of this page.</p>
-      <div className="mt-4 flex flex-wrap items-center justify-center gap-4">
-        <button
-          type="button"
-          className="font-medium text-blue-700 underline"
-          onClick={() => {
-            try {
-              sessionStorage.removeItem("samphone-reload-once");
-              sessionStorage.removeItem("samphone-chunk-reload");
-              sessionStorage.removeItem("samphone-reload-account");
-              sessionStorage.removeItem("samphone-debug-error");
-            } catch {
-              /* ignore */
-            }
-            window.location.replace(`/account?_r=${Date.now()}`);
-          }}
-        >
-          Try again
-        </button>
-        <Link href="/" className="font-medium text-blue-700 underline">
-          Back to the shop
-        </Link>
-      </div>
-    </div>
-  );
+  useEffect(() => {
+    try {
+      if (sessionStorage.getItem("samphone-reload-account") !== "1") {
+        sessionStorage.setItem("samphone-reload-account", "1");
+        window.location.replace(`/account?_r=${Date.now()}`);
+      } else {
+        sessionStorage.removeItem("samphone-reload-account");
+        window.location.replace("/");
+      }
+    } catch {
+      window.location.replace("/");
+    }
+  }, []);
+  return null;
 }
 
 export default function Account() {

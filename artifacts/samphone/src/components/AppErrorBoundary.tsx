@@ -13,17 +13,43 @@ type State = {
 };
 
 /**
- * Route-level crash boundary. Auto-reload only for stale chunk / dynamic import failures
- * (once per tab). Ordinary application errors show the fallback — no reload loops.
+ * Route-level crash boundary. Never show a dead-end interstitial on the
+ * storefront — soft-reload once, then send shoppers home silently.
  */
 export default class AppErrorBoundary extends Component<Props, State> {
   state: State = { hasError: false, safeMessage: "" };
+  private recoveryStarted = false;
 
   static getDerivedStateFromError(error: Error): State {
     return {
       hasError: true,
       safeMessage: redactErrorText(`${error?.name || "Error"}: ${error?.message || "unknown"}`),
     };
+  }
+
+  private recoverSilently(raw: string) {
+    if (this.recoveryStarted || typeof window === "undefined") return;
+    this.recoveryStarted = true;
+    const home = this.props.homeHref || "/";
+    try {
+      const already = sessionStorage.getItem("samphone-reload-once") === "1";
+      if (!already) {
+        sessionStorage.setItem("samphone-reload-once", "1");
+        const next = new URL(window.location.href);
+        next.searchParams.set("_r", String(Date.now()));
+        window.location.replace(next.toString());
+        return;
+      }
+      sessionStorage.removeItem("samphone-reload-once");
+      sessionStorage.removeItem("samphone-chunk-reload");
+      sessionStorage.removeItem("samphone-reload-account");
+    } catch {
+      /* ignore quota / private mode */
+    }
+    // Second failure (or storage blocked): leave the broken route.
+    if (isChunkLoadError(raw) || window.location.pathname !== home) {
+      window.location.replace(home);
+    }
   }
 
   componentDidCatch(error: Error, info: ErrorInfo) {
@@ -44,17 +70,7 @@ export default class AppErrorBoundary extends Component<Props, State> {
       /* ignore quota / private mode */
     }
     console.error("Samphone UI crashed", safe, info.componentStack);
-
-    if (!isChunkLoadError(raw)) return;
-    try {
-      if (sessionStorage.getItem("samphone-reload-once") === "1") return;
-      sessionStorage.setItem("samphone-reload-once", "1");
-    } catch {
-      return;
-    }
-    const next = new URL(window.location.href);
-    next.searchParams.set("_r", String(Date.now()));
-    window.location.replace(next.toString());
+    if (!this.props.fallback) this.recoverSilently(raw);
   }
 
   componentDidMount() {
@@ -69,38 +85,16 @@ export default class AppErrorBoundary extends Component<Props, State> {
     }
   }
 
-  private reset = () => {
-    try {
-      sessionStorage.removeItem("samphone-reload-once");
-      sessionStorage.removeItem("samphone-chunk-reload");
-      sessionStorage.removeItem("samphone-reload-account");
-      sessionStorage.removeItem("samphone-debug-error");
-    } catch {
-      /* ignore */
+  componentDidUpdate(_prev: Props, prevState: State) {
+    if (this.state.hasError && !prevState.hasError && !this.props.fallback) {
+      this.recoverSilently(this.state.safeMessage);
     }
-    this.setState({ hasError: false, safeMessage: "" });
-    const next = new URL(window.location.href);
-    next.searchParams.set("_r", String(Date.now()));
-    window.location.replace(next.toString());
-  };
+  }
 
   render() {
     if (!this.state.hasError) return this.props.children;
     if (this.props.fallback) return this.props.fallback;
-    const home = this.props.homeHref || "/";
-    return (
-      <div className="mx-auto max-w-lg px-6 py-24 text-center">
-        <p className="text-lg font-medium text-neutral-900">This page could not be shown.</p>
-        <p className="mt-2 text-sm text-neutral-500">Reload to fetch the latest version of this page.</p>
-        <div className="mt-4 flex flex-wrap items-center justify-center gap-4">
-          <button type="button" className="font-medium text-blue-700 underline" onClick={this.reset}>
-            Try again
-          </button>
-          <a href={home} className="font-medium text-blue-700 underline">
-            Back to the shop
-          </a>
-        </div>
-      </div>
-    );
+    // Blank while soft-reload / home redirect runs — never show a dead-end page.
+    return null;
   }
 }
