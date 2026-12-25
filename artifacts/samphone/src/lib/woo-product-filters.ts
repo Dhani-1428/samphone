@@ -517,7 +517,8 @@ const TITLE_TO_RAIL: Record<string, HomeRailKey> = {
 
 /** True when a product belongs on a homepage accessory rail (never LCD/display parts in glass). */
 export function productMatchesHomeRail(p: WooProduct, key: HomeRailKey): boolean {
-  if (isRepairPartProduct(p)) return false;
+  // Repair-tools rail includes shop tools even if a few SKUs are mis-tagged as parts.
+  if (key !== "repair-tools" && isRepairPartProduct(p)) return false;
   const hay = productSearchHaystack(p);
   switch (key) {
     case "screen-protectors":
@@ -579,12 +580,20 @@ export function productMatchesHomeRail(p: WooProduct, key: HomeRailKey): boolean
       return /\b(car\s*(support|mount|holder|stand|charger)|dashboard\s*mount|vent\s*mount)\b/i.test(hay);
     case "memory-cards":
       return /\b(memory\s*card|micro\s*sd|microsd|sd\s*card|tf\s*card|sdhc|sdxc|sim\s*card|nano\s*sim)\b/i.test(hay);
-    case "repair-tools":
-      return (
-        /\b(repair(ing)?\s*tool|screwdriver|spudger|opening\s*tool|suction\s*cup|tweezer|pry\s*tool|iflx|mechanic\s*tool)\b/i.test(
+    case "repair-tools": {
+      if (LCD_DISPLAY_PART.test(hay)) return false;
+      const groupHay = `${p.catalogGroup ?? ""} ${p.subcategory ?? ""} ${p.taxonomyTop ?? ""} ${(p.categories ?? [])
+        .map((c) => `${c.name} ${c.slug}`)
+        .join(" ")}`;
+      const fromGroup =
+        /\b(repair(ing)?\s*tools?|tools)\b/i.test(groupHay) ||
+        String(p.taxonomyTop || "").toLowerCase() === "tools";
+      const fromTitle =
+        /\b(repair(ing)?\s*tools?|screwdriver|spudger|opening\s*tool|suction\s*cup|tweezer|pry\s*tool|iflx|mechanic|relife|jakemy|sanda|bst-|2uul|soldering|solder|flux|blade|screw\s*set|precision\s*(tool|screwdriver)|disassembl|desassembl|screen\s*repair|tip\s*doctor|cleanroom|wiper|rosin|tweezers?|suction|heat\s*gun|uv\s*lamp|glue\s*remover)\b/i.test(
           hay,
-        ) && !LCD_DISPLAY_PART.test(hay)
-      );
+        );
+      return fromGroup || fromTitle;
+    }
     default:
       return false;
   }
@@ -599,9 +608,12 @@ export function pickHomeRailItems(products: WooProduct[], key: HomeRailKey, limi
     seen.add(p.id);
     matched.push(p);
   }
-  if (matched.length < Math.min(4, products.length)) {
+  // Fill from the already-scoped pool when keyword match is thin (e.g. Repair Tools
+  // titles like "MECHANIC … BLADE" that omit the word "tool").
+  if (matched.length < Math.min(limit, products.length)) {
     for (const p of products) {
       if (seen.has(p.id)) continue;
+      if (key !== "repair-tools" && isRepairPartProduct(p)) continue;
       const hay = productSearchHaystack(p);
       if (LCD_DISPLAY_PART.test(hay) && (key === "screen-protectors" || key === "cables" || key === "chargers")) continue;
       seen.add(p.id);
