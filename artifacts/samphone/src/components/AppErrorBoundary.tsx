@@ -13,8 +13,9 @@ type State = {
 };
 
 /**
- * Route-level crash boundary. Never show a dead-end interstitial on the
- * storefront — soft-reload once, then send shoppers home silently.
+ * Route-level crash boundary. Never show a dead-end interstitial and never
+ * auto-reload (that caused continuous blinking for shoppers). Chunk misses
+ * soft-reload once; everything else stays blank until the user navigates.
  */
 export default class AppErrorBoundary extends Component<Props, State> {
   state: State = { hasError: false, safeMessage: "" };
@@ -27,29 +28,19 @@ export default class AppErrorBoundary extends Component<Props, State> {
     };
   }
 
-  private recoverSilently(raw: string) {
+  private recoverChunkOnce(raw: string) {
     if (this.recoveryStarted || typeof window === "undefined") return;
+    if (!isChunkLoadError(raw)) return;
     this.recoveryStarted = true;
-    const home = this.props.homeHref || "/";
     try {
-      const already = sessionStorage.getItem("samphone-reload-once") === "1";
-      if (!already) {
-        sessionStorage.setItem("samphone-reload-once", "1");
-        const next = new URL(window.location.href);
-        next.searchParams.set("_r", String(Date.now()));
-        window.location.replace(next.toString());
-        return;
-      }
-      sessionStorage.removeItem("samphone-reload-once");
-      sessionStorage.removeItem("samphone-chunk-reload");
-      sessionStorage.removeItem("samphone-reload-account");
+      if (sessionStorage.getItem("samphone-reload-once") === "1") return;
+      sessionStorage.setItem("samphone-reload-once", "1");
     } catch {
-      /* ignore quota / private mode */
+      return;
     }
-    // Second failure (or storage blocked): leave the broken route.
-    if (isChunkLoadError(raw) || window.location.pathname !== home) {
-      window.location.replace(home);
-    }
+    const next = new URL(window.location.href);
+    next.searchParams.set("_r", String(Date.now()));
+    window.location.replace(next.toString());
   }
 
   componentDidCatch(error: Error, info: ErrorInfo) {
@@ -62,7 +53,6 @@ export default class AppErrorBoundary extends Component<Props, State> {
           message: safe,
           path: typeof location !== "undefined" ? location.pathname : "",
           at: Date.now(),
-          // Component stack is structural only (no PII).
           stack: String(info.componentStack || "").slice(0, 800),
         }),
       );
@@ -70,8 +60,7 @@ export default class AppErrorBoundary extends Component<Props, State> {
       /* ignore quota / private mode */
     }
     console.error("Samphone UI crashed", safe, info.componentStack);
-    // Always recover silently — never paint "could not be shown" for shoppers.
-    this.recoverSilently(raw);
+    this.recoverChunkOnce(raw);
   }
 
   componentDidMount() {
@@ -80,22 +69,16 @@ export default class AppErrorBoundary extends Component<Props, State> {
         sessionStorage.removeItem("samphone-reload-once");
         sessionStorage.removeItem("samphone-reload-account");
         sessionStorage.removeItem("samphone-chunk-reload");
+        sessionStorage.removeItem("samphone-silent-reload");
       }
     } catch {
       /* ignore */
     }
   }
 
-  componentDidUpdate(_prev: Props, prevState: State) {
-    if (this.state.hasError && !prevState.hasError) {
-      this.recoverSilently(this.state.safeMessage);
-    }
-  }
-
   render() {
     if (!this.state.hasError) return this.props.children;
-    // Blank while soft-reload / home redirect runs — never show a dead-end page,
-    // even if a route passed a custom fallback.
+    // Never paint the interstitial; never loop-reload the whole shop.
     return null;
   }
 }
