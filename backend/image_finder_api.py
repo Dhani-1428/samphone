@@ -30,6 +30,9 @@ _LOGS: list[dict[str, Any]] = []
 _NEXT_JOB = 1
 _NEXT_ITEM = 1
 _NEXT_CAND = 1
+# Short TTL cache so pagination does not re-scan the whole catalogue each page.
+_MISSING_CACHE: dict[str, tuple[float, list[dict]]] = {}
+_MISSING_CACHE_TTL_SEC = 45.0
 
 
 class AutoFindBody(BaseModel):
@@ -86,18 +89,23 @@ def _public_base() -> str:
     return public_base
 
 
-def _list_missing_products(
-    woo: Any, *, q: str = "", limit: int = 40, offset: int = 0
-) -> tuple[list[dict], Optional[int], bool]:
-    """Scan admin product pages for rows without a real image."""
-    page_size = 100
+def _scan_missing_products(woo: Any, *, q: str = "") -> list[dict]:
+    """Scan the full admin catalog for rows without a real image."""
+    cache_key = (q or "").strip().lower()
+    cached = _MISSING_CACHE.get(cache_key)
+    now = time.time()
+    if cached and now - cached[0] < _MISSING_CACHE_TTL_SEC:
+        return list(cached[1])
+
+    page_size = 200
     collected: list[dict] = []
     scanned = 0
     items: list = []
-    need = offset + limit
     page_offset = 0
     catalog_total = 0
-    while len(collected) < need and scanned < 5000:
+    # Hard ceiling guards runaway scans; real catalogues are well under this.
+    scan_cap = 100_000
+    while scanned < scan_cap:
         if hasattr(woo, "list_admin_products"):
             page = woo.list_admin_products(q=q or "", limit=page_size, offset=page_offset) or {}
             items = page.get("items") or page.get("products") or []
@@ -143,10 +151,22 @@ def _list_missing_products(
             break
         if catalog_total and page_offset >= catalog_total:
             break
+
+    _MISSING_CACHE[cache_key] = (now, collected)
+    return list(collected)
+
+
+def _list_missing_products(
+    woo: Any, *, q: str = "", limit: int = 40, offset: int = 0
+) -> tuple[list[dict], Optional[int], bool]:
+    collected = _scan_missing_products(woo, q=q)
     page = collected[offset : offset + limit]
-    has_more = len(collected) > offset + limit or len(items) >= page_size
-    total: Optional[int] = len(collected) if not has_more and offset == 0 else None
-    return page, total, has_more
+    has_more = len(collected) > offset + limit
+    return page, len(collected), has_more
+
+
+def invalidate_missing_image_cache() -> None:
+    _MISSING_CACHE.clear()
 
 
 def _attach_partob_image(woo: Any, product_id: str, image_url: str, *, root_dir: Path) -> dict[str, Any]:
@@ -177,6 +197,7 @@ def _attach_partob_image(woo: Any, product_id: str, image_url: str, *, root_dir:
     dest.write_bytes(raw)
     public_url = f"{_public_base()}/uploads/products/{fname}"
     woo.update_product_admin(product_id, image_url=public_url)
+    invalidate_missing_image_cache()
     return {"ok": True, "image_url": public_url, "wc_id": wc_id, "bytes": len(raw), "source_image": image_url}
 
 
@@ -223,7 +244,9 @@ def register_image_finder_routes(
             raise HTTPException(status_code=501, detail="Catalog MySQL required")
         woo = get_woo_db()
         try:
-            items, total, has_more = _list_missing_products(woo, q=q, limit=min(limit, 100), offset=max(offset, 0))
+            items, total, has_more = _list_missing_products(
+                woo, q=q, limit=min(max(limit, 1), 500), offset=max(offset, 0)
+            )
         except Exception as exc:
             raise HTTPException(status_code=502, detail=str(exc)[:300]) from exc
         return {"items": items, "total": total, "has_more": has_more}

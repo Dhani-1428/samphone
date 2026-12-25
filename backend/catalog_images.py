@@ -42,7 +42,8 @@ def real_image_urls(values: Any) -> list[str]:
 def product_has_real_image(product: dict[str, Any] | None) -> bool:
     if not product:
         return False
-    img = str(product.get("image") or "").strip()
-    if img and not is_placeholder_image(img):
-        return True
-    return bool(real_image_urls(product.get("images") or []))
+    for key in ("image", "override_image_url", "image_url"):
+        img = image_src(product.get(key))
+        if img and not is_placeholder_image(img):
+            return True
+    return bool(real_image_urls(product.get("images") or product.get("image_urls") or []))

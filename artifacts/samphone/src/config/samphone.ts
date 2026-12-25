@@ -168,7 +168,9 @@ export function setStoredApiJwt(token: string | null): void {
 }
 
 export function isPlaceholderImage(src: string): boolean {
-  return /woocommerce-placeholder|display-banner-samphone/i.test(src);
+  return /woocommerce-placeholder|display-banner-samphone|placeholder\.(jpe?g|png|webp|gif)/i.test(
+    src,
+  );
 }
 
 export type { CatalogImageSize } from "@/lib/catalog-image-url";
@@ -251,7 +253,11 @@ export function normalizeCatalogImageUrl(
   const size = opts?.size ?? "original";
   try {
     const u = new URL(raw, SITE_PUBLIC_ORIGIN);
-    if (u.hostname === "samphone.pt") u.hostname = "www.samphone.pt";
+    if (u.hostname === "samphone.pt" || u.hostname === "www.samphone.pt") {
+      const upload = u.pathname.match(/\/wp-content\/uploads\/(.+)$/i);
+      if (upload) return preferSizedUploadImpl(`${SITE_PUBLIC_ORIGIN}/media/wp-content/uploads/${upload[1]}`, size);
+      return null;
+    }
     if (u.hostname === "www.samphone.eu") u.hostname = "samphone.eu";
     return preferSizedUploadImpl(u.toString(), size);
   } catch {
@@ -266,6 +272,6 @@ export function normalizeCatalogImageUrl(
  */
 export function catalogImageReferrerPolicy(src: string): "no-referrer" | "strict-origin-when-cross-origin" {
   if (/tudo4mobile|woocommerce-placeholder/i.test(src)) return "no-referrer";
-  if (/samphone\.(pt|eu)/i.test(src) || src.startsWith("/banners/")) return "strict-origin-when-cross-origin";
+  if (/samphone\.eu/i.test(src) || src.startsWith("/banners/") || src.startsWith("/media/")) return "strict-origin-when-cross-origin";
   return "no-referrer";
 }

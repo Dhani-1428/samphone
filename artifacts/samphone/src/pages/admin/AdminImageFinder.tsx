@@ -29,7 +29,9 @@ export default function AdminImageFinder() {
   const token = adminBearerToken(user?.token);
   const [q, setQ] = useState("");
   const [rows, setRows] = useState<Row[]>([]);
+  const [missingTotal, setMissingTotal] = useState<number | null>(null);
   const [busy, setBusy] = useState(false);
+  const [loadingList, setLoadingList] = useState(false);
   const [err, setErr] = useState<string | null>(null);
   const [permission, setPermission] = useState(false);
   const [summary, setSummary] = useState<string | null>(null);
@@ -38,17 +40,34 @@ export default function AdminImageFinder() {
   const loadMissing = useCallback(async () => {
     if (!token) return;
     setErr(null);
+    setLoadingList(true);
     try {
-      const miss = await fetchImageFinderMissing({ q, limit: 80, token });
-      setRows(
-        (miss.items || []).map((m) => ({
-          productId: String(m.id || ""),
-          title: String(m.title || m.id || ""),
-          sku: String(m.sku || ""),
-        })),
-      );
+      const pageSize = 200;
+      const all: Row[] = [];
+      let offset = 0;
+      let reportedTotal: number | null = null;
+      for (let page = 0; page < 500; page += 1) {
+        const miss = await fetchImageFinderMissing({ q, limit: pageSize, offset, token });
+        const batch = miss.items || [];
+        for (const m of batch) {
+          all.push({
+            productId: String(m.id || ""),
+            title: String(m.title || m.id || ""),
+            sku: String(m.sku || ""),
+          });
+        }
+        if (typeof miss.total === "number") reportedTotal = miss.total;
+        setRows([...all]);
+        setMissingTotal(reportedTotal ?? all.length);
+        const more = Boolean(miss.has_more) || (reportedTotal != null && all.length < reportedTotal);
+        if (!batch.length || !more) break;
+        offset += batch.length;
+      }
+      setMissingTotal(reportedTotal ?? all.length);
     } catch (e) {
       setErr(e instanceof Error ? e.message : "Could not load products missing images.");
+    } finally {
+      setLoadingList(false);
     }
   }, [token, q]);
 
@@ -190,11 +209,14 @@ export default function AdminImageFinder() {
               if (e.key === "Enter") void loadMissing();
             }}
           />
-          <Button type="button" variant="outline" className="h-10" disabled={busy} onClick={() => void loadMissing()}>
+          <Button type="button" variant="outline" className="h-10" disabled={busy || loadingList} onClick={() => void loadMissing()}>
             Reload missing
           </Button>
           <Button type="button" variant="outline" className="h-10" disabled={busy} onClick={() => void previewMatches()}>
             Preview matches
+          </Button>
+          <Button type="button" variant="outline" className="h-10" disabled={busy} onClick={() => void refreshPartob()}>
+            Refresh Partob index
           </Button>
         </div>
 
@@ -222,12 +244,17 @@ export default function AdminImageFinder() {
 
         {summary ? <p className="text-sm font-medium text-navy">{summary}</p> : null}
         {err ? <p className="text-sm text-red-600">{err}</p> : null}
-        {busy ? <p className="text-sm text-neutral-500">Working — downloading and attaching Partob images…</p> : null}
+        {busy || loadingList ? (
+          <p className="text-sm text-neutral-500">
+            {busy ? "Working — downloading and attaching Partob images…" : "Loading products missing images…"}
+          </p>
+        ) : null}
 
         <div className="overflow-hidden rounded-2xl border border-black/[0.06] bg-white shadow-sm">
           <div className="border-b border-black/[0.06] px-4 py-3">
             <p className="text-sm font-semibold text-navy">
               Missing on our site
+              {missingTotal != null ? ` · ${missingTotal} without image` : ""}
               {matched ? ` · ${matched} Partob matches` : ""}
               {applied ? ` · ${applied} applied` : ""}
             </p>
@@ -274,9 +301,9 @@ export default function AdminImageFinder() {
                 )}
               </li>
             ))}
-            {!rows.length ? (
+            {!rows.length && !loadingList ? (
               <li className="px-4 py-8 text-center text-sm text-neutral-500">
-                No products missing images in this sample.
+                No products missing images.
               </li>
             ) : null}
           </ul>
