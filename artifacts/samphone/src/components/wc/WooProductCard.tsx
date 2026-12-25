@@ -38,7 +38,8 @@ export default function WooProductCard({ product, priceUnavailableLabel, compact
   const { t } = useLang();
   const [loc] = useLocation();
   const { has: wishHas, toggle: wishToggle } = useWishlist();
-  const { displayFormatted, hasCustomPrice, catalogCents } = useCustomerProductPrice(product);
+  const { displayFormatted, hasCustomPrice, catalogCents, discountPercent, baseFormatted } =
+    useCustomerProductPrice(product);
   const showPrice = catalogCents > 0 || hasCustomPrice;
   const canBuyDealer = !product.dealerOnly || seesWholesalePrices(user);
   const imageUrl = getPrimaryImageUrl(product, { size: "card" });
@@ -125,7 +126,21 @@ export default function WooProductCard({ product, priceUnavailableLabel, compact
         <div className="flex h-7 shrink-0 items-center justify-between gap-1">
           {showPrice && priceLabel ? (
             <span className="product-card-price min-w-0 tabular-nums leading-none">
-              {priceLabel}
+              <span className="flex min-w-0 flex-col gap-0.5">
+                <span className="flex min-w-0 items-baseline gap-1.5">
+                  <span className="truncate">{priceLabel}</span>
+                  {hasCustomPrice && discountPercent != null && discountPercent > 0 ? (
+                    <span className="shrink-0 text-[11px] font-semibold text-emerald-700">
+                      −{discountPercent}%
+                    </span>
+                  ) : null}
+                </span>
+                {hasCustomPrice && baseFormatted ? (
+                  <span className="truncate text-[11px] font-medium text-neutral-400 line-through">
+                    {baseFormatted}
+                  </span>
+                ) : null}
+              </span>
             </span>
           ) : (
             <span className="inline-flex min-w-0 shrink items-center gap-1 truncate text-[13px] font-medium text-neutral-800">

@@ -13,6 +13,7 @@ import {
   fetchAdminUsers,
   fetchAdminWebsiteCustomers,
   fetchAdminWholesaleRequests,
+  createAdminUserDiscount,
   fetchAdminUserDiscounts,
   patchAdminProduct,
   patchAdminWholesaleUser,
@@ -336,26 +337,63 @@ export default function AdminWholesale({
     if (!selectedId) return;
     const pctRaw = discountDraft.trim() === "" ? null : Number.parseFloat(discountDraft.replace(",", "."));
     const pct = pctRaw != null && Number.isFinite(pctRaw) ? Math.max(0, Math.min(100, pctRaw)) : null;
-    await updateUser(selectedId, {
-      email: users.find((u) => u.id === selectedId)?.email || "",
-      name: nameDraft,
-      phone: phoneDraft,
-      businessName: businessDraft,
-      business_name: businessDraft,
-      vatNumber: vatDraft,
-      vat_number: vatDraft,
-      companyAddress: addressDraft,
-      company_address: addressDraft,
-      accountDiscountPercent: pct,
-      account_discount_percent: pct,
-      discountPercent: pct,
-      discount_percent: pct,
-      personalPricing: rulesDraft,
-      personal_pricing: rulesDraft,
-      // Clear legacy tiers if the API still accepts them.
-      dealerTier: "",
-      dealer_tier: "",
-    });
+    setError(null);
+    try {
+      // Profile + sync personal discounts for this user only (PATCH now persists
+      // accountDiscountPercent / personalPricing into user_discounts).
+      await updateUser(selectedId, {
+        email: users.find((u) => u.id === selectedId)?.email || "",
+        name: nameDraft,
+        phone: phoneDraft,
+        businessName: businessDraft,
+        business_name: businessDraft,
+        vatNumber: vatDraft,
+        vat_number: vatDraft,
+        companyAddress: addressDraft,
+        company_address: addressDraft,
+        accountDiscountPercent: pct,
+        account_discount_percent: pct,
+        discountPercent: pct,
+        discount_percent: pct,
+        personalPricing: rulesDraft,
+        personal_pricing: rulesDraft,
+        dealerTier: "",
+        dealer_tier: "",
+      });
+      // Fallback: if older API ignored pricing fields, write discounts directly.
+      try {
+        const existing = await fetchAdminUserDiscounts(token, selectedId);
+        if ((existing.items?.length ?? 0) === 0 && ((pct != null && pct > 0) || rulesDraft.length > 0)) {
+          if (pct != null && pct > 0) {
+            await createAdminUserDiscount(token, selectedId, {
+              discount_type: "percentage",
+              discount_value: pct,
+              applies_to: "all",
+              is_active: true,
+            });
+          }
+          for (const rule of rulesDraft) {
+            const applies = rule.wooProductId || rule.productId ? "product" : rule.categorySlug || rule.categoryId || rule.categoryName ? "category" : "all";
+            const target = String(
+              rule.wooProductId || rule.productId || rule.categorySlug || rule.categoryId || rule.categoryName || "",
+            );
+            if (rule.percent != null && rule.percent > 0) {
+              await createAdminUserDiscount(token, selectedId, {
+                discount_type: "percentage",
+                discount_value: rule.percent,
+                applies_to: applies,
+                target_ids: applies === "all" ? undefined : [target],
+                is_active: true,
+              });
+            }
+          }
+        }
+      } catch {
+        /* primary PATCH path already saved */
+      }
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Could not save account pricing.");
+    }
   };
 
   const addRule = () => {

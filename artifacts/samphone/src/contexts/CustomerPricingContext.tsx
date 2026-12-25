@@ -13,7 +13,12 @@ import {
 } from "@/lib/pricing-api";
 import type { WooProduct } from "@/lib/woocommerce";
 import { eurosToCents } from "@/lib/pricing-api";
-import { catalogUnitPrice, formatEuroTight } from "@/lib/customer-price";
+import {
+  catalogBaseUnitPrice,
+  catalogUnitPrice,
+  formatEuroTight,
+  personalDiscountPercent,
+} from "@/lib/customer-price";
 import { toDisplayedCatalogPrice } from "@/lib/vat-display";
 import { useVatDisplayCountries } from "@/hooks/useVatDisplayCountries";
 
@@ -93,12 +98,26 @@ export function useCustomerProductPrice(product: WooProduct | null, quantity = 1
     return eurosToCents(shown);
   }, [product, user, accountCountry, deliveryCountry]);
 
+  const baseCatalogCents = useMemo(() => {
+    if (!product) return 0;
+    const gross = catalogBaseUnitPrice(product, user);
+    const shown = toDisplayedCatalogPrice(gross, product, { accountCountry, deliveryCountry });
+    return eurosToCents(shown);
+  }, [product, user, accountCountry, deliveryCountry]);
+
+  const discountPercent = useMemo(
+    () => (product ? personalDiscountPercent(product, user) : null),
+    [product, user],
+  );
+
   const query = useQuery({
     queryKey: [
       "customer-pricing",
       user?.email,
       user?.isWholesale,
       user?.wholesaleStatus,
+      user?.accountDiscountPercent,
+      user?.personalPricing?.length,
       product?.id,
       catalogCents,
       quantity,
@@ -126,7 +145,9 @@ export function useCustomerProductPrice(product: WooProduct | null, quantity = 1
     return catalogCents;
   }, [rawPersonalizedCents, product, accountCountry, deliveryCountry, catalogCents]);
   const hasCustomPrice =
-    personalized != null && personalized.resolved.source !== "catalog";
+    (personalized != null && personalized.resolved.source !== "catalog") ||
+    (discountPercent != null && discountPercent > 0) ||
+    (baseCatalogCents > 0 && displayCents > 0 && displayCents < baseCatalogCents);
 
   return {
     loading: query.isLoading,
@@ -134,7 +155,16 @@ export function useCustomerProductPrice(product: WooProduct | null, quantity = 1
     displayFormatted:
       catalogCents <= 0 && !personalized ? "" : formatEuroTight(displayCents / 100),
     hasCustomPrice,
-    source: personalized?.resolved.source ?? "catalog",
+    discountPercent:
+      discountPercent ??
+      (hasCustomPrice && baseCatalogCents > displayCents
+        ? Math.round(((baseCatalogCents - displayCents) / baseCatalogCents) * 100)
+        : null),
+    baseFormatted:
+      hasCustomPrice && baseCatalogCents > displayCents
+        ? formatEuroTight(baseCatalogCents / 100)
+        : null,
+    source: personalized?.resolved.source ?? (hasCustomPrice ? "personal_discount" : "catalog"),
     catalogCents,
   };
 }

@@ -8,7 +8,10 @@ export type PersonalPricingRule = {
   categorySlug?: string;
   categoryName?: string;
   percent?: number;
+  /** Absolute unit price in EUR (admin Wholesale UI target price). */
   fixedEur?: number;
+  /** Euro amount off catalog (API discount_type=fixed). */
+  amountOffEur?: number;
 };
 
 export type PriceUser = {
@@ -112,14 +115,34 @@ function applyAccountDiscount(unit: number | null, user: PriceUser): number | nu
 
 export function catalogUnitPrice(product: WooProduct, user: PriceUser): number | null {
   const base = seesWholesalePrices(user) ? wholesaleAmount(product) : retailAmount(product);
-  const withAccount = applyAccountDiscount(base, user);
-  return applyPersonalPricing(withAccount, product, user);
+  // personalPricing from /auth/me already includes account-wide ("all") rules.
+  // Do not also apply accountDiscountPercent or the same % is taken twice.
+  if (user?.personalPricing?.length) {
+    return applyPersonalPricing(base, product, user);
+  }
+  return applyAccountDiscount(base, user);
+}
+
+/** Catalog base (retail/wholesale) before this shopper's personal discount. */
+export function catalogBaseUnitPrice(product: WooProduct, user: PriceUser): number | null {
+  return seesWholesalePrices(user) ? wholesaleAmount(product) : retailAmount(product);
+}
+
+/** Visible −% for this shopper only (0 when no personal discount on this product). */
+export function personalDiscountPercent(product: WooProduct, user: PriceUser): number | null {
+  if (!user) return null;
+  const base = catalogBaseUnitPrice(product, user);
+  const final = catalogUnitPrice(product, user);
+  if (base == null || final == null || final >= base - 0.001) return null;
+  const pct = Math.round(((base - final) / base) * 100);
+  return pct > 0 ? pct : null;
 }
 
 export function catalogCompareAtPrice(product: WooProduct, user: PriceUser): number | null {
   if (seesWholesalePrices(user)) return null;
   const current = catalogUnitPrice(product, user);
-  const compare = parseMoney(product.compareAtPrice);
+  const base = catalogBaseUnitPrice(product, user);
+  const compare = parseMoney(product.compareAtPrice) ?? (base != null && current != null && base > current ? base : null);
   if (current == null || compare == null || compare <= current) return null;
   return compare;
 }
@@ -135,6 +158,10 @@ export function applyPersonalPricing(
     if (!ruleMatchesProduct(rule, product)) continue;
     if (rule.fixedEur != null && rule.fixedEur > 0) {
       next = rule.fixedEur;
+      continue;
+    }
+    if (rule.amountOffEur != null && rule.amountOffEur > 0) {
+      next = Math.max(0, next - rule.amountOffEur);
       continue;
     }
     if (rule.percent != null && Number.isFinite(rule.percent)) {
@@ -215,16 +242,21 @@ export function parsePersonalPricing(raw: unknown): PersonalPricingRule[] {
     if (typeof percentRaw === "number" && Number.isFinite(percentRaw)) {
       percent = percentRaw > 100 ? percentRaw / 100 : percentRaw;
     }
+    const dtype = String(o.discountType || o.discount_type || "").toLowerCase();
     const fixedRaw =
       o.fixedEur ??
       o.fixed_eur ??
       o.amount ??
       o.fixedPrice ??
       o.fixed_price ??
-      o.price ??
-      (o.discountType === "fixed" || o.discount_type === "fixed" ? o.discountValue ?? o.discount_value : undefined);
+      o.price;
     const fixedEur =
       parseMoney(typeof fixedRaw === "number" || typeof fixedRaw === "string" ? fixedRaw : null) ?? undefined;
+    const amountOffRaw =
+      dtype === "fixed" ? o.discountValue ?? o.discount_value ?? o.amountOffEur ?? o.amount_off_eur : o.amountOffEur ?? o.amount_off_eur;
+    const amountOffEur =
+      parseMoney(typeof amountOffRaw === "number" || typeof amountOffRaw === "string" ? amountOffRaw : null) ??
+      undefined;
     if (
       !productId &&
       !Number.isFinite(wooProductId) &&
@@ -232,7 +264,8 @@ export function parsePersonalPricing(raw: unknown): PersonalPricingRule[] {
       !categorySlug &&
       !categoryName &&
       percent == null &&
-      fixedEur == null
+      fixedEur == null &&
+      amountOffEur == null
     ) {
       continue;
     }
@@ -244,6 +277,7 @@ export function parsePersonalPricing(raw: unknown): PersonalPricingRule[] {
       categoryName,
       percent,
       fixedEur,
+      amountOffEur,
     });
   }
   return out;

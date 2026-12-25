@@ -61,6 +61,11 @@ const ProductCatalogContext = createContext<ProductCatalogValue>(DEFAULT_PRODUCT
 export function ProductCatalogProvider({ children }: { children: ReactNode }) {
   const { isAuthenticated, user } = useAuth();
   const audience = pricingAudience(user);
+  // Personal discounts must never sit in a shared audience cache (other shoppers
+  // on the same browser would see that user's prices). Key by email when signed in.
+  const catalogCacheAudience = user?.email
+    ? `${audience}:${user.email.trim().toLowerCase()}`
+    : audience;
   const [products, setProducts] = useState<WooProduct[]>([]);
   const [categories, setCategories] = useState<WooCategory[]>([]);
   /** True until first catalog paint when Woo is configured (avoids empty flash before effect). */
@@ -78,8 +83,8 @@ export function ProductCatalogProvider({ children }: { children: ReactNode }) {
 
   const readCache = useCallback((): WooProduct[] | null => {
     try {
-      const key = `${CACHE_KEY}-${audience}`;
-      const metaKey = `${CACHE_META_KEY}-${audience}`;
+      const key = `${CACHE_KEY}-${catalogCacheAudience}`;
+      const metaKey = `${CACHE_META_KEY}-${catalogCacheAudience}`;
       const raw = sessionStorage.getItem(key) ?? localStorage.getItem(key);
       const metaRaw = sessionStorage.getItem(metaKey) ?? localStorage.getItem(metaKey);
       if (!raw || !metaRaw) return null;
@@ -90,14 +95,14 @@ export function ProductCatalogProvider({ children }: { children: ReactNode }) {
     } catch {
       return null;
     }
-  }, [audience]);
+  }, [catalogCacheAudience]);
 
   const writeCache = useCallback((items: WooProduct[]) => {
     const at = Date.now();
     const json = JSON.stringify(items);
     const meta = JSON.stringify({ at });
-    const key = `${CACHE_KEY}-${audience}`;
-    const metaKey = `${CACHE_META_KEY}-${audience}`;
+    const key = `${CACHE_KEY}-${catalogCacheAudience}`;
+    const metaKey = `${CACHE_META_KEY}-${catalogCacheAudience}`;
     try {
       sessionStorage.setItem(key, json);
       sessionStorage.setItem(metaKey, meta);
@@ -107,7 +112,7 @@ export function ProductCatalogProvider({ children }: { children: ReactNode }) {
       /* ignore quota */
     }
     setLastUpdated(at);
-  }, [audience]);
+  }, [catalogCacheAudience]);
 
   const readCategoryCache = useCallback((): WooCategory[] | null => {
     try {
@@ -238,7 +243,7 @@ export function ProductCatalogProvider({ children }: { children: ReactNode }) {
         if (refreshInflightRef.current === run) refreshInflightRef.current = null;
       });
     },
-    [writeCache, writeCategoryCache, audience],
+    [writeCache, writeCategoryCache, catalogCacheAudience],
   );
 
   const ensureCatalog = useCallback(
@@ -269,7 +274,7 @@ export function ProductCatalogProvider({ children }: { children: ReactNode }) {
       mounted.current = false;
       fetchAbortRef.current?.abort();
     };
-  }, [readCache, readCategoryCache, ensureCatalog, isAuthenticated, audience]);
+  }, [readCache, readCategoryCache, ensureCatalog, isAuthenticated, catalogCacheAudience]);
 
   const searchProducts = useCallback(
     (q: string, limit = 10): WooProduct[] => {

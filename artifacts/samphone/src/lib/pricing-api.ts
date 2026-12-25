@@ -15,7 +15,7 @@ export interface ResolvedPriceApiResponse {
   grossCents: number;
 }
 
-import { SAMPHONE_API_BASE } from "@/config/samphone";
+import { getStoredApiJwt, SAMPHONE_API_BASE } from "@/config/samphone";
 
 const API_BASE = SAMPHONE_API_BASE.replace(/\/$/, "");
 
@@ -27,9 +27,14 @@ export async function resolveCustomerPrice(params: {
   quantity?: number;
 }): Promise<ResolvedPriceApiResponse | null> {
   try {
+    const jwt = getStoredApiJwt();
+    if (!jwt) return null;
     const res = await fetch(`${API_BASE}/pricing/resolve`, {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: `Bearer ${jwt}`,
+      },
       credentials: "include",
       body: JSON.stringify(params),
     });
