@@ -334,11 +334,11 @@ export default function MobileNavDrawer({
                     onClick={onClose}
                     className={cn(
                       "flex h-11 items-center gap-2 px-4 text-[13px] font-bold uppercase tracking-normal text-black dark:text-white",
-                      isNew && "nav-new-highlight--drawer",
+                      isNew && "samphone-new-btn nav-new-highlight--drawer",
                     )}
                   >
                     {isNew ? (
-                      <span className="nav-new-highlight__icon inline-flex text-[#E59A2E]" aria-hidden>
+                      <span className="nav-new-highlight__icon inline-flex text-white" aria-hidden>
                         <Sparkles className="h-4 w-4" strokeWidth={2.2} />
                       </span>
                     ) : null}

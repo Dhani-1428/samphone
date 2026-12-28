@@ -683,7 +683,7 @@ export default function Navbar() {
               </Link>
               <Link
                 href="/new"
-                className={`${navItemClass(location.startsWith("/new"))} nav-new-highlight gap-1.5 ${
+                className={`${navItemClass(location.startsWith("/new"))} samphone-new-btn nav-new-highlight gap-1.5 ${
                   location.startsWith("/new") ? "nav-new-highlight--active" : ""
                 }`}
                 onClick={closeMenu}

@@ -560,73 +560,59 @@ img.catalog-photo {
   animation: catalog-spin 0.7s linear infinite;
 }
 
-/* Navbar NEW: highlight + soft flicker to draw attention */
-@keyframes nav-new-flicker {
+/* Navbar NEW: orange pill + soft pulse */
+@keyframes samphoneSoftPulse {
   0%,
   100% {
-    opacity: 1;
-    filter: brightness(1);
-    box-shadow: 0 0 0 0 rgba(242, 170, 62, 0);
+    box-shadow: 0 0 0 0 rgba(249, 115, 22, 0.55);
   }
-  18% {
-    opacity: 0.72;
-    filter: brightness(1.35);
-    box-shadow: 0 0 14px 2px rgba(242, 170, 62, 0.55);
-  }
-  28% {
-    opacity: 1;
-    filter: brightness(1.15);
-    box-shadow: 0 0 10px 1px rgba(242, 170, 62, 0.4);
-  }
-  42% {
-    opacity: 0.85;
-    filter: brightness(1.4);
-    box-shadow: 0 0 16px 3px rgba(242, 170, 62, 0.6);
-  }
-  55% {
-    opacity: 1;
-    filter: brightness(1);
-    box-shadow: 0 0 8px 0 rgba(242, 170, 62, 0.25);
-  }
-  70% {
-    opacity: 0.9;
-    filter: brightness(1.25);
-    box-shadow: 0 0 12px 2px rgba(242, 170, 62, 0.45);
+  50% {
+    box-shadow: 0 0 0 9px rgba(249, 115, 22, 0);
   }
 }
 
+.samphone-new-btn,
 .nav-new-highlight {
   position: relative;
-  color: #111111 !important;
-  background-color: #f2aa3e !important;
-  border-bottom-color: #e59a2e !important;
+  border-radius: 9999px;
+  background: linear-gradient(135deg, #ea580c, #f97316) !important;
+  color: #ffffff !important;
+  border-bottom-color: transparent !important;
   font-weight: 700;
   letter-spacing: 0.04em;
+  animation: samphoneSoftPulse 2.2s ease-in-out infinite;
 }
 
-.nav-new-highlight:hover {
-  background-color: #e59a2e !important;
-  border-bottom-color: #ffffff !important;
+.samphone-new-btn:hover,
+.nav-new-highlight:hover,
+.nav-new-highlight.nav-new-highlight--active {
+  background: linear-gradient(135deg, #c2410c, #ea580c) !important;
+  color: #ffffff !important;
+  border-bottom-color: transparent !important;
 }
 
 .nav-new-highlight__icon {
   display: inline-flex;
-  animation: nav-new-flicker 2.4s ease-in-out infinite;
-}
-
-.nav-new-highlight.nav-new-highlight--active {
-  background-color: #e59a2e !important;
-  border-bottom-color: #ffffff !important;
+  color: #ffffff !important;
 }
 
 .nav-new-highlight--drawer {
-  background: linear-gradient(90deg, rgba(242, 170, 62, 0.35), rgba(242, 170, 62, 0.12));
-  color: #111111;
+  border-radius: 9999px;
+  margin: 4px 8px;
+  background: linear-gradient(135deg, #ea580c, #f97316) !important;
+  color: #ffffff !important;
   font-weight: 800;
+  animation: samphoneSoftPulse 2.2s ease-in-out infinite;
+}
+
+.nav-new-highlight--drawer .nav-new-highlight__icon {
+  color: #ffffff !important;
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .nav-new-highlight__icon {
+  .samphone-new-btn,
+  .nav-new-highlight,
+  .nav-new-highlight--drawer {
     animation: none;
   }
 }
