@@ -1,0 +1,90 @@
+/* Compact sun/moon theme toggle — samphone.eu overlay */
+#samphone-theme-bulb {
+  position: fixed !important;
+  top: 12px !important;
+  right: max(12px, env(safe-area-inset-right)) !important;
+  left: auto !important;
+  bottom: auto !important;
+  width: auto !important;
+  height: auto !important;
+  margin: 0 !important;
+  padding: 0 !important;
+  z-index: 2147483000 !important;
+  pointer-events: none !important;
+  background: transparent !important;
+  border: none !important;
+  box-shadow: none !important;
+  transform: none !important;
+}
+
+#samphone-theme-bulb * {
+  box-sizing: border-box;
+}
+
+#samphone-theme-bulb .stb-cord,
+#samphone-theme-bulb .stb-string,
+#samphone-theme-bulb .stb-pull,
+#samphone-theme-bulb .stb-housing,
+#samphone-theme-bulb .stb-hint {
+  display: none !important;
+}
+
+#samphone-theme-bulb .stb-btn {
+  pointer-events: auto !important;
+  display: inline-flex !important;
+  align-items: center !important;
+  justify-content: center !important;
+  width: 36px !important;
+  height: 36px !important;
+  min-width: 36px !important;
+  min-height: 36px !important;
+  max-width: 36px !important;
+  max-height: 36px !important;
+  margin: 0 !important;
+  padding: 0 !important;
+  border: 1px solid rgba(0, 0, 0, 0.12) !important;
+  border-radius: 8px !important;
+  background: #ffffff !important;
+  color: #333333 !important;
+  cursor: pointer !important;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.08) !important;
+  line-height: 1 !important;
+}
+
+#samphone-theme-bulb .stb-btn:hover {
+  background: #f5f5f5 !important;
+}
+
+#samphone-theme-bulb .stb-btn:focus-visible {
+  outline: 2px solid rgba(27, 107, 255, 0.45) !important;
+  outline-offset: 2px !important;
+}
+
+html.dark #samphone-theme-bulb .stb-btn {
+  border-color: rgba(255, 255, 255, 0.18) !important;
+  background: #1b2436 !important;
+  color: #e8eefc !important;
+}
+
+html.dark #samphone-theme-bulb .stb-btn:hover {
+  background: #243049 !important;
+}
+
+#samphone-theme-bulb .stb-icon {
+  display: block !important;
+  width: 18px !important;
+  height: 18px !important;
+  flex-shrink: 0 !important;
+}
+
+#samphone-theme-bulb .stb-sun { display: none !important; }
+#samphone-theme-bulb .stb-moon { display: block !important; }
+#samphone-theme-bulb.is-dark .stb-sun { display: block !important; }
+#samphone-theme-bulb.is-dark .stb-moon { display: none !important; }
+
+@media (max-width: 640px) {
+  #samphone-theme-bulb {
+    top: 8px !important;
+    right: 8px !important;
+  }
+}

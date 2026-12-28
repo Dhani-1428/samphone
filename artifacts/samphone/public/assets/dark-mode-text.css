@@ -185,72 +185,41 @@ html.dark .text-black {
 
 /* Theme toggle: simple sun/moon control (styles live in theme-bulb.css) */
 
-/* PDP Condition/Brand/SKU/Type — Samphone logo yellow */
+
+/* PDP Condition/Brand/SKU/Type — black in light, logo yellow in dark */
 .product-spec-excerpt,
 .product-spec-label {
-  color: #F2AA3E !important;
+  color: #111111 !important;
 }
 html.dark .product-spec-excerpt,
 html.dark .product-spec-label {
   color: #F2AA3E !important;
 }
 
-/* Admin segmented buttons (Products/Customers, All/Approved/Pending, stock) */
-html.dark .admin-seg {
-  background-color: #1a2233 !important;
-  border: 1px solid rgba(255, 255, 255, 0.12) !important;
-}
-html.dark .admin-seg > button {
-  color: #a8b3c7 !important;
-  background-color: transparent !important;
-}
-html.dark .admin-seg > button svg {
-  color: inherit !important;
-  stroke: currentColor !important;
-}
-/* Active pill stays white — force black/navy text (beats html.dark button { color:white }) */
-html.dark .admin-seg > button[class*="bg-white"],
-html.dark .admin-seg > button[class*="shadow-sm"] {
-  background-color: #ffffff !important;
-  color: #111111 !important;
-  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.2) !important;
-}
-html.dark .admin-seg > button[class*="bg-white"] svg,
-html.dark .admin-seg > button[class*="shadow-sm"] svg,
-html.dark .admin-seg > button[class*="bg-white"] .text-navy,
-html.dark .admin-seg > button[class*="shadow-sm"] .text-navy {
-  color: #243f9f !important;
-  stroke: currentColor !important;
-}
-html.dark .admin-seg > button[class*="bg-brand"] {
-  background-color: #1d3485 !important;
-  color: #ffffff !important;
-}
-html.dark .admin-seg .bg-sam,
-html.dark .admin-seg [class*="bg-sam"] {
-  background-color: #f2aa3e !important;
-  color: #ffffff !important;
-}
-
-/* Description: bullets + detail labels (Condition/For/Type) — logo yellow */
+/* Description: bullets + detail labels — black in light, logo yellow in dark */
 .product-desc-copy li::marker,
 .product-desc-copy ul > li::marker,
 .product-desc-copy ol > li::marker,
 .product-page-copy.prose li::marker,
 .product-page-copy.prose ul > li::marker {
-  color: #F2AA3E !important;
+  color: #111111 !important;
 }
 .product-desc-copy strong,
 .product-desc-copy b,
 .product-page-copy.prose strong,
 .product-page-copy.prose b,
-.product-page-copy.prose .prose-strong\:text-black,
+.product-page-copy.prose .prose-strong\:text-black {
+  color: #111111 !important;
+}
 html.dark .product-desc-copy strong,
 html.dark .product-desc-copy b,
 html.dark .product-page-copy.prose strong,
 html.dark .product-page-copy.prose b,
 html.dark .product-page-copy.prose li::marker,
-html.dark .product-desc-copy li::marker {
+html.dark .product-desc-copy li::marker,
+html.dark .product-desc-copy ul > li::marker,
+html.dark .product-desc-copy ol > li::marker,
+html.dark .product-page-copy.prose ul > li::marker {
   color: #F2AA3E !important;
 }
 
@@ -334,6 +303,77 @@ html.dark article[class*="FAFBFC"] .text-amber-400 {
 }
 
 /*
+  LAST WINS: white admin toggle pills → black text (readable).
+  Covers Products/Customers, All/Approved/Pending, stock & new-arrival toggles.
+*/
+html.dark .admin-seg {
+  background-color: #1a2233 !important;
+  border: 1px solid rgba(255, 255, 255, 0.14) !important;
+}
+html.dark .admin-seg button {
+  color: #c5d0e8 !important;
+  background-color: transparent !important;
+  -webkit-text-fill-color: #c5d0e8 !important;
+}
+html.dark .admin-seg button svg {
+  color: #c5d0e8 !important;
+  stroke: currentColor !important;
+}
+html.dark .admin-seg button.admin-seg-on,
+html.dark .admin-seg button.bg-white,
+html.dark .admin-seg button[class*="bg-white"],
+html.dark .admin-seg button[class*="shadow-sm"] {
+  background: #ffffff !important;
+  background-color: #ffffff !important;
+  color: #111111 !important;
+  -webkit-text-fill-color: #111111 !important;
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.2) !important;
+}
+html.dark .admin-seg button.admin-seg-on *,
+html.dark .admin-seg button.bg-white *,
+html.dark .admin-seg button[class*="bg-white"] *,
+html.dark .admin-seg button[class*="shadow-sm"] * {
+  color: #111111 !important;
+  -webkit-text-fill-color: #111111 !important;
+}
+html.dark .admin-seg button.admin-seg-on svg,
+html.dark .admin-seg button[class*="bg-white"] svg,
+html.dark .admin-seg button[class*="shadow-sm"] svg {
+  color: #243f9f !important;
+  stroke: currentColor !important;
+  -webkit-text-fill-color: #243f9f !important;
+}
+html.dark .admin-seg button .bg-sam,
+html.dark .admin-seg button [class*="bg-sam"] {
+  background-color: #f2aa3e !important;
+  color: #ffffff !important;
+  -webkit-text-fill-color: #ffffff !important;
+}
+
+/* admin5: active toggles use .admin-seg-on only — white bg, black text */
+html.dark .admin-seg button.admin-seg-on {
+  background: #ffffff !important;
+  background-color: #ffffff !important;
+  color: #111111 !important;
+  -webkit-text-fill-color: #111111 !important;
+}
+html.dark .admin-seg button.admin-seg-on * {
+  color: #111111 !important;
+  -webkit-text-fill-color: #111111 !important;
+}
+html.dark .admin-seg button.admin-seg-on svg {
+  color: #243f9f !important;
+  -webkit-text-fill-color: #243f9f !important;
+  stroke: currentColor !important;
+}
+html.dark .admin-seg button.admin-seg-on .bg-sam,
+html.dark .admin-seg button.admin-seg-on [class*="bg-sam"] {
+  background-color: #f2aa3e !important;
+  color: #ffffff !important;
+  -webkit-text-fill-color: #ffffff !important;
+}
+
+/*
   admin6 — white toggle pills MUST show black text (stock / new-arrival / lane tabs).
   Uses aria-labels so it works even if .admin-seg class is missing.
 */
@@ -375,7 +415,6 @@ html.dark .admin-seg > button.admin-seg-on * {
   color: #000000 !important;
   -webkit-text-fill-color: #000000 !important;
 }
-/* Keep badge readable on white active Customers tab */
 html.dark .admin-seg > button[class*="bg-white"] .bg-sam,
 html.dark .admin-seg > button[class*="shadow-sm"] .bg-sam,
 html.dark .admin-seg > button.admin-seg-on .bg-sam,
@@ -385,3 +424,14 @@ html.dark .admin-seg > button[class*="shadow-sm"] [class*="bg-sam"] {
   color: #ffffff !important;
   -webkit-text-fill-color: #ffffff !important;
 }
+
+/* OPEN25-SCROLL-REVEAL-FIX — emergency visibility restore (2026-12-28)
+   Homepage sections were stuck at opacity:0 when IntersectionObserver missed them,
+   leaving only header + footer visible. Keep motion off; force content visible. */
+.scroll-reveal,
+.scroll-reveal.is-revealed {
+  opacity: 1 !important;
+  transform: none !important;
+  will-change: auto !important;
+}
+/* END OPEN25-SCROLL-REVEAL-FIX */

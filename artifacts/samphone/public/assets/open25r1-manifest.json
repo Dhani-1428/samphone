@@ -1,0 +1,439 @@
+{
+  "release": "open25r1",
+  "timestamp_utc": "20261225T182626Z",
+  "entry": "index-C0r9tieV-open25r1.js",
+  "account": "account-open20.js",
+  "admin": "admin-open18.js",
+  "shared_identity": "shared-identity-open25.js",
+  "created": [
+    {
+      "src": "About-bTEoOeqR-o24.js",
+      "dst": "About-bTEoOeqR-o25.js",
+      "size": 4325,
+      "sha256": "8feccd53c2dcd271fc5f2009565a67d3df158811f251e4d7c783d3c61bd6920d",
+      "generation": "open25r1"
+    },
+    {
+      "src": "Accessories-ChPV6Gpx-live4.js",
+      "dst": "Accessories-ChPV6Gpx-o25.js",
+      "size": 6038,
+      "sha256": "e0003d15f7c6ff4061f7c1b15db1722c2a632e3439179810e86934971c347bf9",
+      "generation": "open25r1"
+    },
+    {
+      "src": "AccessoryFilterChip-BZtjOqw-.js",
+      "dst": "AccessoryFilterChip-BZtjOqw--o25.js",
+      "size": 2205,
+      "sha256": "ec8c7199cae079452615fa9383f9675d0e373e855a498ba94b8d5262511c5b60",
+      "generation": "open25r1"
+    },
+    {
+      "src": "AppFeatures-CKSiyVo--o24.js",
+      "dst": "AppFeatures-CKSiyVo--o25.js",
+      "size": 12471,
+      "sha256": "b149d682db6df7111b27132ec33c16f8f7f15f75840128b17c7bc8507b28023f",
+      "generation": "open25r1"
+    },
+    {
+      "src": "BookRepair-DFDPbqlx-live4.js",
+      "dst": "BookRepair-DFDPbqlx-o25.js",
+      "size": 5007,
+      "sha256": "116e41da131790db9efe610ef28183692ab89a394c52d1aafc577f0d566b37a4",
+      "generation": "open25r1"
+    },
+    {
+      "src": "BrandPage-CPYUSFoW-live5.js",
+      "dst": "BrandPage-CPYUSFoW-o25.js",
+      "size": 13850,
+      "sha256": "50625cbeae2bb7c3c5e2d47f9d60ecce97c1411626067efe74c43aed0ac42ff6",
+      "generation": "open25r1"
+    },
+    {
+      "src": "Cards-CtYvBgxs-live4.js",
+      "dst": "Cards-CtYvBgxs-o25.js",
+      "size": 558,
+      "sha256": "57b8878b33412e0ebafe52ffc04da44cf250c61919a3db935602c6134966f0be",
+      "generation": "open25r1"
+    },
+    {
+      "src": "CartPage-CmicSMtD-live4.js",
+      "dst": "CartPage-CmicSMtD-o25.js",
+      "size": 15968,
+      "sha256": "6102d32b0a820c27ed32a132e862644d590677b9ade780305d9adc17cade06b5",
+      "generation": "open25r1"
+    },
+    {
+      "src": "CatalogPageChrome-B-1jzUnt-live4.js",
+      "dst": "CatalogPageChrome-B-1jzUnt-o25.js",
+      "size": 1523,
+      "sha256": "05d331b2f80f5e5b3585ef45de4e4d584efb16f33ca4ea9d62e355404d356286",
+      "generation": "open25r1"
+    },
+    {
+      "src": "CategoryPage-DTT3vjpi-live4.js",
+      "dst": "CategoryPage-DTT3vjpi-o25.js",
+      "size": 3830,
+      "sha256": "ef6aa04a4b3c8d6c7bbdf521fb1a337c19ec83045914f81b432b48733f9b267c",
+      "generation": "open25r1"
+    },
+    {
+      "src": "CheckoutPage-BSlbaTSd-live4.js",
+      "dst": "CheckoutPage-BSlbaTSd-o25.js",
+      "size": 22568,
+      "sha256": "7f25c7a93016fa85f3ddd531115c1322d4ab1b30ddaa506bf22b9a4c70171791",
+      "generation": "open25r1"
+    },
+    {
+      "src": "ClerkCloudBridge-CQCW6B-2-live4.js",
+      "dst": "ClerkCloudBridge-CQCW6B-2-o25.js",
+      "size": 3459,
+      "sha256": "07b340557c6af2807950503bc4e5004a421cc13a6cbfb9b8b4684aaaecc8e951",
+      "generation": "open25r1"
+    },
+    {
+      "src": "Compare-CEee8hSP-live4.js",
+      "dst": "Compare-CEee8hSP-o25.js",
+      "size": 6291,
+      "sha256": "8e04bb65e4dd9820f8e2cc50810998abeead2ef92ba32ea418e17d6bb3680c82",
+      "generation": "open25r1"
+    },
+    {
+      "src": "Contact-BhuvQutu-live4.js",
+      "dst": "Contact-BhuvQutu-o25.js",
+      "size": 9036,
+      "sha256": "a6b8badb54dd6c25fb6260f2203e23764f4158c5c8ffb6bafd1d229176525b12",
+      "generation": "open25r1"
+    },
+    {
+      "src": "DeviceDiagnostics-B1RQl229-live4.js",
+      "dst": "DeviceDiagnostics-B1RQl229-o25.js",
+      "size": 4512,
+      "sha256": "8044d6d207a201efd4005c0f7fd5d7b4a77d3df5aeed09bcc8c670a20c80cf28",
+      "generation": "open25r1"
+    },
+    {
+      "src": "DownloadAndroid-ONPuM7iV-o24.js",
+      "dst": "DownloadAndroid-ONPuM7iV-o25.js",
+      "size": 3597,
+      "sha256": "14853ff2801b013b215f432682081f5f2efd687385f17fb729157d92873e3e7d",
+      "generation": "open25r1"
+    },
+    {
+      "src": "FaqAccordion-CXNetcp0.js",
+      "dst": "FaqAccordion-CXNetcp0-o25.js",
+      "size": 2163,
+      "sha256": "c9c7ddc9efe6a39c8c98f1270800401a6d661cdadbd078432ecc476f55a572d0",
+      "generation": "open25r1"
+    },
+    {
+      "src": "FaqPage-sje0heop-o24.js",
+      "dst": "FaqPage-sje0heop-o25.js",
+      "size": 2246,
+      "sha256": "a5b8de45be10bca64b5f861dffcbe38778db8faf981d1a737ab83f0506b55946",
+      "generation": "open25r1"
+    },
+    {
+      "src": "ForgotPassword-CxHFct8D-o24.js",
+      "dst": "ForgotPassword-CxHFct8D-o25.js",
+      "size": 6659,
+      "sha256": "93954d1fbc8799440c9ea0e3d51b40b6f6f2fd6c56d929cde5c2bed064074c62",
+      "generation": "open25r1"
+    },
+    {
+      "src": "LegalPage-CqH3tMie-live4.js",
+      "dst": "LegalPage-CqH3tMie-o25.js",
+      "size": 45368,
+      "sha256": "c1d9fc88e7c4e478efb3bf33301f712be76f0b6f314cf5638ffaaf7583c125ff",
+      "generation": "open25r1"
+    },
+    {
+      "src": "Login-open10b.js",
+      "dst": "Login-o25.js",
+      "size": 5958,
+      "sha256": "705f0e2879d118b50a847ad269fabb7652f9318614d7d8609145179496d3b2a7",
+      "generation": "open25r1"
+    },
+    {
+      "src": "ModelCatalogPage-stable21.js",
+      "dst": "ModelCatalogPage-o25.js",
+      "size": 6111,
+      "sha256": "8c86bed9d98a0354c4eec715b0a0f149f0709a9f4fc41a253620fe411b82a22f",
+      "generation": "open25r1"
+    },
+    {
+      "src": "ModelHeroBanner-BKpAvtYA.js",
+      "dst": "ModelHeroBanner-BKpAvtYA-o25.js",
+      "size": 42,
+      "sha256": "b83384a597f6d1dac46d7b941ef75ca266c98fd68ca10b305659a2006e58d1c2",
+      "generation": "open25r1"
+    },
+    {
+      "src": "NewArrivals-BKf4JlLc-live4.js",
+      "dst": "NewArrivals-BKf4JlLc-o25.js",
+      "size": 2030,
+      "sha256": "cfc0bda58d5176ca74d237ac9f1b7a86c6f488938c8876f3b6ccd7e43685cf02",
+      "generation": "open25r1"
+    },
+    {
+      "src": "PageVideoHero--oyumUHt.js",
+      "dst": "PageVideoHero--oyumUHt-o25.js",
+      "size": 42,
+      "sha256": "896d6e99fcd6137f705575e94cabe2902f425a30dde363f9af1827aa8e07e930",
+      "generation": "open25r1"
+    },
+    {
+      "src": "ProductPage-aq_7G5I_-live4.js",
+      "dst": "ProductPage-aq_7G5I_-o25.js",
+      "size": 94891,
+      "sha256": "2f1f3de3007fe55e609e32351fd30c9b97a2c0ce421a202a26b9e38aa9710da7",
+      "generation": "open25r1"
+    },
+    {
+      "src": "RecentlyViewedSection-open15.js",
+      "dst": "RecentlyViewedSection-o25.js",
+      "size": 87,
+      "sha256": "c1d8b6df9d3f24ecd08374d9cc829d4d6717d051036a7ebe6fc87ab8e77016b8",
+      "generation": "open25r1"
+    },
+    {
+      "src": "Register-yQbKvT8a-live4.js",
+      "dst": "Register-yQbKvT8a-o25.js",
+      "size": 5621,
+      "sha256": "05a0af803ac7fe3cd1921b0d50792a78ce7bffe40b5b77f61af930b3a766e670",
+      "generation": "open25r1"
+    },
+    {
+      "src": "RegisterBusiness-8RmXfsH--live4.js",
+      "dst": "RegisterBusiness-8RmXfsH--o25.js",
+      "size": 7904,
+      "sha256": "2e2cc9e231f1342a830a34162f7e699145fe86f579aed96061ee6dbda8582fd2",
+      "generation": "open25r1"
+    },
+    {
+      "src": "Reviews-BZy5lX7g-o24.js",
+      "dst": "Reviews-BZy5lX7g-o25.js",
+      "size": 3277,
+      "sha256": "e8cebfac4767bdf7bd2750feb4f3620c5c59b4b241e3998e5c9302af4bd056d5",
+      "generation": "open25r1"
+    },
+    {
+      "src": "SearchPage-CQFlA_Hl-live4.js",
+      "dst": "SearchPage-CQFlA_Hl-o25.js",
+      "size": 1945,
+      "sha256": "9f226503618e3dad8a94cde15d2725503fdd6da7bc59f51f4794ece843938fdd",
+      "generation": "open25r1"
+    },
+    {
+      "src": "ShopGroupPage-CmbJfnvz-live4.js",
+      "dst": "ShopGroupPage-CmbJfnvz-o25.js",
+      "size": 4041,
+      "sha256": "74044f222e7c102a7258c703c55b50b7c452898b737c10d7f216090dd2d1aa64",
+      "generation": "open25r1"
+    },
+    {
+      "src": "Smartphones-C6lrIUkQ-live4.js",
+      "dst": "Smartphones-C6lrIUkQ-o25.js",
+      "size": 5358,
+      "sha256": "8f056cc88b5570e40046231bac7d586b73f2b4c85ec0a93c9140d93c68190e0b",
+      "generation": "open25r1"
+    },
+    {
+      "src": "Tools-C0CvWibY-live4.js",
+      "dst": "Tools-C0CvWibY-o25.js",
+      "size": 568,
+      "sha256": "3eb1727cc178aaee9845c119d32df0aca79ceed30acd63bfa9573a7c998a02d1",
+      "generation": "open25r1"
+    },
+    {
+      "src": "TrackOrder-re0pOV8X.js",
+      "dst": "TrackOrder-re0pOV8X-o25.js",
+      "size": 6936,
+      "sha256": "c1c5e513dedefb7c55769d39bf84bdfc1f259abcf081d4893d6ce84f72c1114f",
+      "generation": "open25r1"
+    },
+    {
+      "src": "TranslatedText-Pj7OOsmY-live4.js",
+      "dst": "TranslatedText-Pj7OOsmY-o25.js",
+      "size": 169,
+      "sha256": "91625eb40ca55bd3a0c870d6f58b442851cecac3e513381b299ec42e2c72cc7d",
+      "generation": "open25r1"
+    },
+    {
+      "src": "WholesalePage-DgnHVR3Y-o24.js",
+      "dst": "WholesalePage-DgnHVR3Y-o25.js",
+      "size": 3653,
+      "sha256": "dd0bcc929ce68047fbf2503008ca209f2f70884ac60bf97586f5502c3ab9158f",
+      "generation": "open25r1"
+    },
+    {
+      "src": "WishlistPage-BLwaT53L-live4.js",
+      "dst": "WishlistPage-BLwaT53L-o25.js",
+      "size": 3416,
+      "sha256": "c3dc79fefd4bfb712ad06dec8c31658f8826842e43008ba7aea8899c6c3ad8f7",
+      "generation": "open25r1"
+    },
+    {
+      "src": "WooStore-Bu4O2p-b-live4.js",
+      "dst": "WooStore-Bu4O2p-b-o25.js",
+      "size": 2404,
+      "sha256": "1c46746339a862bc23361672d0d34eae5913e0f076e78854544a949a0e8fb99d",
+      "generation": "open25r1"
+    },
+    {
+      "src": "account-17efix3.js",
+      "dst": "account-17efix3-o25.js",
+      "size": 41,
+      "sha256": "19c1d17c99e21da864ceb15863c375074636857529141631cac38e87b9cb90df",
+      "generation": "open25r1"
+    },
+    {
+      "src": "account-open18.js",
+      "dst": "account-open18-o25.js",
+      "size": 37,
+      "sha256": "5a8a919b31a245aa484e683c85b02c4f565fd39ccf8d847f4e9cd40b3c73ccab",
+      "generation": "open25r1"
+    },
+    {
+      "src": "account-open19.js",
+      "dst": "account-open20.js",
+      "size": 564132,
+      "sha256": "e3007fad52292b9131ac4d3fd94af05c28617d7156b6704238dbc56fd6cdaa00",
+      "generation": "open25r1"
+    },
+    {
+      "src": "admin-open17.js",
+      "dst": "admin-open18.js",
+      "size": 143344,
+      "sha256": "e8b6f7d61a490e805db82d00cba5c8032d6d7e72f0194fb3705bd91baac00acf",
+      "generation": "open25r1"
+    },
+    {
+      "src": "engagement-sync-open11.js",
+      "dst": "engagement-sync-o25.js",
+      "size": 774,
+      "sha256": "ca7490b21a091c762d47faf2274d60aad85e2ed0eb17dd3d7f09ef40d1ab10bf",
+      "generation": "open25r1"
+    },
+    {
+      "src": "index-C0r9tieV-open24.js",
+      "dst": "index-C0r9tieV-open24-o25.js",
+      "size": 39,
+      "sha256": "c35a94b537fc5419f359aedbd88fc5130fbb75ae5bff4339d93f268c6b490cac",
+      "generation": "open25r1"
+    },
+    {
+      "src": "index-C0r9tieV-open25.js",
+      "dst": "index-C0r9tieV-open25r1.js",
+      "size": 305317,
+      "sha256": "b689ea5751af04c938d384cde34f136c116d8b62a30892c4d61f22d7d56c94d9",
+      "generation": "open25r1"
+    },
+    {
+      "src": "nav-brand-fallback-open10b.js",
+      "dst": "nav-brand-fallback-o25.js",
+      "size": 7220,
+      "sha256": "de62a12e678fbcfc9c03012993499c36ce3acbef15172688917dab5d538625d5",
+      "generation": "open25r1"
+    },
+    {
+      "src": "not-found-DnTIxYMw-o24.js",
+      "dst": "not-found-DnTIxYMw-o25.js",
+      "size": 1181,
+      "sha256": "14aa6587ff19247437ebdebae879f0beb326000252d83d3900b3a9cba4580876",
+      "generation": "open25r1"
+    },
+    {
+      "src": "not-found-DnTIxYMw.js",
+      "dst": "not-found-DnTIxYMw-o25.js",
+      "size": 1181,
+      "sha256": "14aa6587ff19247437ebdebae879f0beb326000252d83d3900b3a9cba4580876",
+      "generation": "open25r1"
+    },
+    {
+      "src": "shared-identity-open10.js",
+      "dst": "shared-identity-open25.js",
+      "size": 870,
+      "sha256": "b5155fbfeb127aeea5735de4777302e4a3ecf318160bbb2c09e6d1e370e04548",
+      "generation": "open25r1"
+    },
+    {
+      "src": "shared-identity-open18.js",
+      "dst": "shared-identity-open25.js",
+      "size": 870,
+      "sha256": "b5155fbfeb127aeea5735de4777302e4a3ecf318160bbb2c09e6d1e370e04548",
+      "generation": "open25r1"
+    },
+    {
+      "src": "textarea-JqPGKE5L.js",
+      "dst": "textarea-JqPGKE5L-o25.js",
+      "size": 493,
+      "sha256": "656da8df75fe27870b521eb7a1a57a75dfd61a657ae4e80d9816c19029eb198d",
+      "generation": "open25r1"
+    }
+  ],
+  "sealed_node_count": 59,
+  "sealed_nodes": [
+    "About-bTEoOeqR-o25.js",
+    "Accessories-ChPV6Gpx-o25.js",
+    "AccessoryFilterChip-BZtjOqw--o25.js",
+    "AppFeatures-CKSiyVo--o25.js",
+    "BookRepair-DFDPbqlx-o25.js",
+    "BrandPage-CPYUSFoW-o25.js",
+    "Cards-CtYvBgxs-o25.js",
+    "CartPage-CmicSMtD-o25.js",
+    "CatalogPageChrome-B-1jzUnt-o25.js",
+    "CategoryPage-DTT3vjpi-o25.js",
+    "CheckoutPage-BSlbaTSd-o25.js",
+    "ClerkCloudBridge-CQCW6B-2-o25.js",
+    "Compare-CEee8hSP-o25.js",
+    "Contact-BhuvQutu-o25.js",
+    "DeviceDiagnostics-B1RQl229-o25.js",
+    "DownloadAndroid-ONPuM7iV-o25.js",
+    "FaqAccordion-CXNetcp0-o25.js",
+    "FaqPage-sje0heop-o25.js",
+    "ForgotPassword-CxHFct8D-o25.js",
+    "LegalPage-CqH3tMie-o25.js",
+    "Login-o25.js",
+    "ModelCatalogPage-o25.js",
+    "ModelHeroBanner-BKpAvtYA-o25.js",
+    "NewArrivals-BKf4JlLc-o25.js",
+    "PageVideoHero--oyumUHt-o25.js",
+    "ProductPage-aq_7G5I_-o25.js",
+    "RecentlyViewedSection-o25.js",
+    "Register-yQbKvT8a-o25.js",
+    "RegisterBusiness-8RmXfsH--o25.js",
+    "Reviews-BZy5lX7g-o25.js",
+    "SearchPage-CQFlA_Hl-o25.js",
+    "ShopGroupPage-CmbJfnvz-o25.js",
+    "Smartphones-C6lrIUkQ-o25.js",
+    "Tools-C0CvWibY-o25.js",
+    "TrackOrder-re0pOV8X-o25.js",
+    "TranslatedText-Pj7OOsmY-o25.js",
+    "WholesalePage-DgnHVR3Y-o25.js",
+    "WishlistPage-BLwaT53L-o25.js",
+    "WooStore-Bu4O2p-b-o25.js",
+    "account-17efix3-o25.js",
+    "account-open18-o25.js",
+    "account-open20.js",
+    "admin-open18.js",
+    "clerk-FYieCw1L.js",
+    "clerk.browser.js",
+    "engagement-sync-o25.js",
+    "icons-B9_8PME7.js",
+    "index-C0r9tieV-open24-o25.js",
+    "index-C0r9tieV-open25r1.js",
+    "motion-BtKoHOlg.js",
+    "nav-brand-fallback-o25.js",
+    "not-found-DnTIxYMw-o25.js",
+    "query-hxYgdSR9.js",
+    "radix-umKkUU-Y.js",
+    "react-dom-h-RguuhH.js",
+    "react-sVsCwg5q.js",
+    "shared-identity-open25.js",
+    "textarea-JqPGKE5L-o25.js",
+    "ui.browser.js"
+  ],
+  "backup": "/root/samphone-frontend-backups/pre-open25r1-seal-20261225T182626Z",
+  "golden": "/root/samphone-frontend-backups/GOLDEN-LIVE-UI-DO-NOT-OVERWRITE",
+  "note": "account-open20/admin-open18/open25r1 used because open25/account-open19/admin-open17 were already published immutable mid-seal"
+}
