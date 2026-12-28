@@ -560,6 +560,77 @@ img.catalog-photo {
   animation: catalog-spin 0.7s linear infinite;
 }
 
+/* Navbar NEW: highlight + soft flicker to draw attention */
+@keyframes nav-new-flicker {
+  0%,
+  100% {
+    opacity: 1;
+    filter: brightness(1);
+    box-shadow: 0 0 0 0 rgba(242, 170, 62, 0);
+  }
+  18% {
+    opacity: 0.72;
+    filter: brightness(1.35);
+    box-shadow: 0 0 14px 2px rgba(242, 170, 62, 0.55);
+  }
+  28% {
+    opacity: 1;
+    filter: brightness(1.15);
+    box-shadow: 0 0 10px 1px rgba(242, 170, 62, 0.4);
+  }
+  42% {
+    opacity: 0.85;
+    filter: brightness(1.4);
+    box-shadow: 0 0 16px 3px rgba(242, 170, 62, 0.6);
+  }
+  55% {
+    opacity: 1;
+    filter: brightness(1);
+    box-shadow: 0 0 8px 0 rgba(242, 170, 62, 0.25);
+  }
+  70% {
+    opacity: 0.9;
+    filter: brightness(1.25);
+    box-shadow: 0 0 12px 2px rgba(242, 170, 62, 0.45);
+  }
+}
+
+.nav-new-highlight {
+  position: relative;
+  color: #111111 !important;
+  background-color: #f2aa3e !important;
+  border-bottom-color: #e59a2e !important;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+}
+
+.nav-new-highlight:hover {
+  background-color: #e59a2e !important;
+  border-bottom-color: #ffffff !important;
+}
+
+.nav-new-highlight__icon {
+  display: inline-flex;
+  animation: nav-new-flicker 2.4s ease-in-out infinite;
+}
+
+.nav-new-highlight.nav-new-highlight--active {
+  background-color: #e59a2e !important;
+  border-bottom-color: #ffffff !important;
+}
+
+.nav-new-highlight--drawer {
+  background: linear-gradient(90deg, rgba(242, 170, 62, 0.35), rgba(242, 170, 62, 0.12));
+  color: #111111;
+  font-weight: 800;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .nav-new-highlight__icon {
+    animation: none;
+  }
+}
+
 /*
   Dark mode text: base layer hardcodes navy/#4A4A4A which beat utilities.
   ThemeContext sets class "dark" on <html> — force readable light text.

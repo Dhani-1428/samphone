@@ -10,6 +10,7 @@ import {
   Phone,
   ShieldCheck,
   ShoppingBag,
+  Sparkles,
   User,
   Wrench,
   X,
@@ -324,17 +325,28 @@ export default function MobileNavDrawer({
                 { href: "/cards", label: "Cards" },
                 { href: "/tools", label: "Tools" },
               ] as const
-            ).map((item) => (
-              <li key={item.href} className="border-b border-black/[0.06] last:border-b-0 dark:border-white/10">
-                <Link
-                  href={item.href}
-                  onClick={onClose}
-                  className="flex h-11 items-center px-4 text-[13px] font-bold uppercase tracking-normal text-black dark:text-white"
-                >
-                  {item.label}
-                </Link>
-              </li>
-            ))}
+            ).map((item) => {
+              const isNew = item.href === "/new";
+              return (
+                <li key={item.href} className="border-b border-black/[0.06] last:border-b-0 dark:border-white/10">
+                  <Link
+                    href={item.href}
+                    onClick={onClose}
+                    className={cn(
+                      "flex h-11 items-center gap-2 px-4 text-[13px] font-bold uppercase tracking-normal text-black dark:text-white",
+                      isNew && "nav-new-highlight--drawer",
+                    )}
+                  >
+                    {isNew ? (
+                      <span className="nav-new-highlight__icon inline-flex text-[#E59A2E]" aria-hidden>
+                        <Sparkles className="h-4 w-4" strokeWidth={2.2} />
+                      </span>
+                    ) : null}
+                    {item.label}
+                  </Link>
+                </li>
+              );
+            })}
           </ul>
         </div>
 

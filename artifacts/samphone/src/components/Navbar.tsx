@@ -1,6 +1,6 @@
 import { useState, useEffect, useMemo, type CSSProperties, type ReactNode } from "react";
 import { Link, useLocation } from "wouter";
-import { Menu, X, Heart, Phone, ChevronDown, Gift, Globe, ShoppingBag, User, Shield, Wrench, Package } from "lucide-react";
+import { Menu, X, Heart, Phone, ChevronDown, Gift, Globe, ShoppingBag, Sparkles, User, Shield, Wrench, Package } from "lucide-react";
 import MobileNavDrawer from "@/components/MobileNavDrawer";
 import { motion, AnimatePresence } from "framer-motion";
 import AccessoryPageButtons from "@/components/AccessoryPageButtons";
@@ -683,9 +683,14 @@ export default function Navbar() {
               </Link>
               <Link
                 href="/new"
-                className={navItemClass(location.startsWith("/new"))}
+                className={`${navItemClass(location.startsWith("/new"))} nav-new-highlight gap-1.5 ${
+                  location.startsWith("/new") ? "nav-new-highlight--active" : ""
+                }`}
                 onClick={closeMenu}
               >
+                <span className="nav-new-highlight__icon" aria-hidden>
+                  <Sparkles className="h-3.5 w-3.5" strokeWidth={2.2} />
+                </span>
                 {t("nav_new")}
               </Link>
               {(
