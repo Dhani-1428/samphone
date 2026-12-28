@@ -17,9 +17,9 @@ import { useCart } from "@/contexts/CartContext";
 import { useLang } from "@/contexts/LanguageContext";
 import { useAuth } from "@/contexts/AuthContext";
 import { useProductCatalog } from "@/contexts/ProductCatalogContext";
-import GuestPriceGate from "@/components/GuestPriceGate";
 import { buildCartLinePreview, buildWooProductMap } from "@/lib/cart-line-preview";
 import { getStockLevel, isInStock } from "@/data/inventory";
+import { loginHref } from "@/lib/safeRedirect";
 import { cn } from "@/lib/utils";
 
 const PLACEHOLDER =
@@ -37,7 +37,8 @@ export default function CartSider() {
     useCart();
   const [location] = useLocation();
   const { t } = useLang();
-  const { user } = useAuth();
+  const { user, authReady } = useAuth();
+  const checkoutHref = user?.email || !authReady ? "/checkout" : loginHref("/checkout");
   const { products: wooProducts } = useProductCatalog();
   const wooById = useMemo(() => buildWooProductMap(wooProducts), [wooProducts]);
 
@@ -189,35 +190,27 @@ export default function CartSider() {
                 </span>
               </div>
               <p className="mt-1 text-[11px] text-slate-400">{t("cart_sider_taxes")}</p>
-              {!user ? (
-                <div className="mt-3">
-                  <GuestPriceGate variant="card" />
-                </div>
-              ) : (
-                <>
-                  <Link
-                    href="/checkout"
-                    className="mt-3 flex h-11 w-full items-center justify-between rounded-xl bg-sam px-2 text-white transition-opacity hover:opacity-90"
-                  >
-                    <span className="flex h-7 w-7 items-center justify-center rounded-full bg-white/20">
-                      <Lock className="h-3.5 w-3.5" />
-                    </span>
-                    <span className="text-[13px] font-bold tracking-wide">{t("cart_checkout_cta")}</span>
-                    <span className="flex h-7 w-7 items-center justify-center rounded-full bg-white text-[#111111]">
-                      <ArrowRight className="h-3.5 w-3.5" />
-                    </span>
-                  </Link>
+              <Link
+                href={checkoutHref}
+                className="mt-3 flex h-11 w-full items-center justify-between rounded-xl bg-sam px-2 text-white transition-opacity hover:opacity-90"
+              >
+                <span className="flex h-7 w-7 items-center justify-center rounded-full bg-white/20">
+                  <Lock className="h-3.5 w-3.5" />
+                </span>
+                <span className="text-[13px] font-bold tracking-wide">{t("cart_checkout_cta")}</span>
+                <span className="flex h-7 w-7 items-center justify-center rounded-full bg-white text-[#111111]">
+                  <ArrowRight className="h-3.5 w-3.5" />
+                </span>
+              </Link>
 
-                  <Link
-                    href="/cart"
-                    className="mt-2 flex h-10 w-full items-center justify-between rounded-xl border-2 border-[#111111] px-3 text-[#111111] transition-colors hover:bg-[#f5f5f5]"
-                  >
-                    <Eye className="h-4 w-4" />
-                    <span className="text-[13px] font-bold">{t("cart_sider_review")}</span>
-                    <ChevronRight className="h-4 w-4" />
-                  </Link>
-                </>
-              )}
+              <Link
+                href="/cart"
+                className="mt-2 flex h-10 w-full items-center justify-between rounded-xl border-2 border-[#111111] px-3 text-[#111111] transition-colors hover:bg-[#f5f5f5]"
+              >
+                <Eye className="h-4 w-4" />
+                <span className="text-[13px] font-bold">{t("cart_sider_review")}</span>
+                <ChevronRight className="h-4 w-4" />
+              </Link>
             </div>
         </div>
 

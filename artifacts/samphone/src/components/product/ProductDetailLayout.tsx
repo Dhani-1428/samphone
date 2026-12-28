@@ -1,6 +1,6 @@
 import type { ReactNode } from "react";
 import { useEffect, useState } from "react";
-import { Link, useLocation } from "wouter";
+import { Link } from "wouter";
 import {
   BadgeCheck,
   Clock,
@@ -17,7 +17,6 @@ import ProductReviews, { ProductRatingRow } from "@/components/product/ProductRe
 import { CardQtyStepper } from "@/components/ProductCartControls";
 import NotifyMeButton from "@/components/NotifyMeButton";
 import AdminStockToggle from "@/components/AdminStockToggle";
-import { Button } from "@/components/ui/button";
 import { useAuth } from "@/contexts/AuthContext";
 import { useLang } from "@/contexts/LanguageContext";
 import { hideStoreCart } from "@/lib/storefront-preview";
@@ -87,7 +86,6 @@ export default function ProductDetailLayout({
   const displayHtml = descriptionHtml || null;
   const { user } = useAuth();
   const { toggle: wishToggle, has: wishHas } = useWishlist();
-  const [loc] = useLocation();
   const [tab, setTab] = useState<"desc" | "info" | "reviews">("desc");
   const [ship, setShip] = useState("portugal");
   const [stockOn, setStockOn] = useState(inStock);
@@ -112,7 +110,6 @@ export default function ProductDetailLayout({
       document.title = prev;
     };
   }, [displayTitle]);
-  const loginHref = `/login?next=${encodeURIComponent(loc)}`;
   const wished = wishHas(cartKey);
 
   const eta =
@@ -225,29 +222,12 @@ export default function ProductDetailLayout({
                 <CardQtyStepper cartKey={cartKey} inStock={stockOn} maxQty={maxQty} productId={restockProductId} />
               ) : !stockOn && restockProductId ? (
                 <NotifyMeButton productId={restockProductId} size="page" />
-              ) : user ? (
-                stockOn ? (
-                  <CardQtyStepper cartKey={cartKey} inStock={stockOn} maxQty={maxQty} productId={restockProductId} />
-                ) : (
-                  <p className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-800">
-                    {t("notify_stock")}
-                  </p>
-                )
+              ) : stockOn ? (
+                <CardQtyStepper cartKey={cartKey} inStock={stockOn} maxQty={maxQty} productId={restockProductId} />
               ) : (
-                <>
-                  <Button asChild className="product-card-add h-12 w-full hover:bg-[#1a4499]">
-                    <Link href={loginHref} className="inline-flex items-center justify-center gap-2">
-                      <Lock className="h-4 w-4" />
-                      {t("login_to_buy")}
-                    </Link>
-                  </Button>
-                  <p className="text-center text-sm text-[#5B6B86]">
-                    {t("pdp_no_account")}{" "}
-                    <Link href={`/register?next=${encodeURIComponent(loc)}`} className="font-semibold text-[#111111] hover:underline">
-                      {t("pdp_create_account")}
-                    </Link>
-                  </p>
-                </>
+                <p className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-800">
+                  {t("notify_stock")}
+                </p>
               )}
 
               <div className="space-y-3 border-t border-black/[0.06] pt-4 text-sm">
@@ -282,7 +262,7 @@ export default function ProductDetailLayout({
               {!user && stockOn && !hideStoreCart() ? (
                 <div className="flex items-start gap-2.5 border border-black/[0.08] bg-neutral-100 p-3 text-sm text-[#5B6B86]">
                   <Lock className="mt-0.5 h-4 w-4 shrink-0 text-[#111111]" />
-                  <span>{t("pdp_login_cart_hint")}</span>
+                  <span>{t("pdp_login_checkout_hint")}</span>
                 </div>
               ) : null}
 

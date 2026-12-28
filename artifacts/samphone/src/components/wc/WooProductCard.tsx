@@ -2,9 +2,8 @@ import { useEffect, useState, type MouseEvent } from "react";
 import {
   AlertCircle,
   Heart,
-  ShoppingBag,
 } from "lucide-react";
-import { Link, useLocation } from "wouter";
+import { Link } from "wouter";
 import type { WooProduct } from "@/lib/woocommerce";
 import { catalogInStock, catalogMaxQty, getPrimaryImageUrl, wooCartKey, wooProductHref } from "@/lib/woocommerce";
 import { cn } from "@/lib/utils";
@@ -36,7 +35,6 @@ export default function WooProductCard({ product, priceUnavailableLabel, compact
   const [imgOk, setImgOk] = useState(true);
   const { user } = useAuth();
   const { t } = useLang();
-  const [loc] = useLocation();
   const { has: wishHas, toggle: wishToggle } = useWishlist();
   const { displayFormatted, hasCustomPrice, catalogCents, discountPercent, baseFormatted } =
     useCustomerProductPrice(product);
@@ -54,10 +52,9 @@ export default function WooProductCard({ product, priceUnavailableLabel, compact
     setInStock(listedInStock);
   }, [listedInStock, product.id]);
   const hideCart = hideStoreCart();
-  const canAdd = Boolean((user || hideCart) && showPrice && canBuyDealer);
-  const showLoginBuy = Boolean(!user && !hideCart && canBuyDealer);
+  // Guests can add to cart at retail; B2B/dealer-only SKUs still need approved wholesale.
+  const canAdd = Boolean(showPrice && canBuyDealer);
   const priceLabel = showPrice ? displayFormatted : null;
-  const loginHref = `/login?next=${encodeURIComponent(loc)}`;
 
   const toggleWish = (e: MouseEvent) => {
     e.preventDefault();
@@ -158,14 +155,6 @@ export default function WooProductCard({ product, priceUnavailableLabel, compact
                 maxQty={catalogMaxQty(product)}
                 productId={String(product.cloudId || product.id)}
               />
-            ) : showLoginBuy ? (
-              <Link
-                href={loginHref}
-                className="product-card-add flex h-7 w-7 shrink-0 items-center justify-center transition-colors hover:bg-[#1a4499]"
-                aria-label={t("addToCart")}
-              >
-                <ShoppingBag className="h-4 w-4" strokeWidth={2} />
-              </Link>
             ) : null
           ) : hideCart ? (
             <span className="shrink-0 text-[10px] font-bold uppercase tracking-wide text-amber-700">
