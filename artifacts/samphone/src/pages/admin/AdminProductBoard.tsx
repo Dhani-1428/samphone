@@ -1252,7 +1252,7 @@ export default function AdminProductBoard({
               <Label>Name</Label>
               <Input className="mt-1 bg-white" value={name} onChange={(e) => setName(e.target.value)} />
               <p className="mt-1 text-xs text-neutral-500">
-                Saves on samphone.eu only — nothing is pushed to samphone.pt. Title, image, prices and stock stay on this
+                Saves on this storefront only — nothing is pushed to the WordPress catalog. Title, image, prices and stock stay on this
                 catalog (PT push is off).
               </p>
             </div>
@@ -1262,7 +1262,7 @@ export default function AdminProductBoard({
                 className="mt-1 min-h-[96px] w-full rounded-md border border-input bg-white px-3 py-2 text-sm"
                 value={description}
                 onChange={(e) => setDescription(e.target.value)}
-                placeholder="Product description for samphone.eu (not pushed to samphone.pt)"
+                placeholder="Product description for this storefront (not pushed to WordPress)"
               />
             </div>
             <div>

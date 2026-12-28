@@ -17,20 +17,20 @@ logger = logging.getLogger(__name__)
 
 SITE_NAME = "Samphone"
 # Customer-facing shop links in emails (buttons, account, cart, products).
-SHOP_URL = os.environ.get("SHOP_URL", "https://samphone.eu").rstrip("/")
+SHOP_URL = os.environ.get("SHOP_URL", "https://www.samphone.pt").rstrip("/")
 SITE_URL = os.environ.get("SITE_URL", SHOP_URL).rstrip("/")
 CUSTOMER_EMAIL = "geral@samphone.pt"
 STORE_PHONE = os.environ.get("STORE_PHONE", "+351 937 119 295").strip() or "+351 937 119 295"
 STORE_WEB = (
-    os.environ.get("STORE_WEB_DISPLAY") or os.environ.get("STORE_WEB") or "www.samphone.eu"
-).strip() or "www.samphone.eu"
+    os.environ.get("STORE_WEB_DISPLAY") or os.environ.get("STORE_WEB") or "www.samphone.pt"
+).strip() or "www.samphone.pt"
 NAVY = "#1E4A8C"
 ORANGE = "#F5A21A"
 LIGHT_BLUE = "#E8F0FB"
 GREY = "#5B6470"
 LOGO_URL = (
     os.environ.get("EMAIL_LOGO_URL", "").strip()
-    or "https://www.samphone.eu/samphone-logo.png"
+    or "https://www.samphone.pt/samphone-logo.png"
 )
 # Default admin inbox for business applications / signup alerts.
 DEFAULT_ADMIN_NOTIFY_EMAIL = "samphone.pt@gmail.com"
@@ -854,6 +854,7 @@ def _payment_method_label(method: str, lang: str = "en") -> str:
     val = {
         "card": {"en": "Credit Card", "pt": "Cartao de credito"},
         "store": {"en": "Store pickup", "pt": "Levantamento em loja"},
+        "pay_in_store": {"en": "Store pickup", "pt": "Levantamento em loja"},
         "delivery": {"en": "Cash on delivery", "pt": "Pagamento na entrega"},
         "cod": {"en": "Cash on delivery", "pt": "Pagamento na entrega"},
         "mbway": {"en": "MB WAY", "pt": "MB WAY"},
@@ -1012,12 +1013,19 @@ def _order_date_label(order: dict) -> str:
 
 def _order_paid_label(order: dict) -> tuple[str, str]:
     method = str(order.get("payment_method") or "").strip().lower()
-    paid_methods = {"card", "mbway", "multibanco"}
-    if method in paid_methods or order.get("stripe_payment_intent_id"):
+    state = str(order.get("payment_state") or "").strip().lower()
+    paid_methods = {"card", "mbway", "mb_way", "multibanco", "bank"}
+    if state == "awaiting_payment":
+        if method in {"delivery", "cod"}:
+            return "Pay on delivery", "#CA8A04"
+        if method in {"store", "pay_in_store"}:
+            return "Pay in store", "#CA8A04"
+        return "Awaiting payment", "#CA8A04"
+    if state == "paid" or (not state and (method in paid_methods or order.get("stripe_payment_intent_id"))):
         return "Paid", "#16A34A"
     if method in {"delivery", "cod"}:
         return "Pay on delivery", "#CA8A04"
-    if method in {"store"}:
+    if method in {"store", "pay_in_store"}:
         return "Pay in store", "#CA8A04"
     return "Pending", "#CA8A04"
 

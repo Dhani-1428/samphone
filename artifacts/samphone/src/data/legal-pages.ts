@@ -503,7 +503,7 @@ export const LEGAL_PAGES: LegalDoc[] = [
     blocks: [
       {
         type: "p",
-        text: "This website is a React storefront (samphone.eu) that talks to Samphone Cloud / WooCommerce APIs. We did not find Google Analytics, Google Tag Manager, Meta Pixel, Google Ads, or similar advertising pixels in this codebase. Optional analytics/marketing categories in the consent banner are stored for a future tool — they do not currently load extra tracking scripts.",
+        text: "This website is a React storefront (samphone.pt) that talks to Samphone Cloud / WooCommerce APIs. We did not find Google Analytics, Google Tag Manager, Meta Pixel, Google Ads, or similar advertising pixels in this codebase. Optional analytics/marketing categories in the consent banner are stored for a future tool — they do not currently load extra tracking scripts.",
       },
       { type: "h", text: "Necessary" },
       {

@@ -85,7 +85,16 @@ class ProductRepository:
                     "WHERE option_name IN ('siteurl','home') ORDER BY FIELD(option_name,'siteurl','home') LIMIT 1"
                 )
                 row = cur.fetchone()
-                self._site_url = (row["option_value"] if row else "https://www.samphone.pt").rstrip("/")
+                fallback = (
+                    __import__("os").environ.get("PUBLIC_SITE_URL")
+                    or __import__("os").environ.get("SITE_URL")
+                    or "https://www.samphone.pt"
+                ).rstrip("/")
+                self._site_url = (row["option_value"] if row else fallback).rstrip("/")
+                from independent_media import is_pt_hosted_url
+
+                if is_pt_hosted_url(self._site_url):
+                    self._site_url = fallback
         return self._site_url
 
     def _slides_from_elementor(self, raw: str) -> list[dict]:
@@ -155,24 +164,7 @@ class ProductRepository:
         return self._slides_from_elementor(str(meta.get("meta_value") or ""))
 
     def _fetch_site_banners(self) -> list[dict]:
-        """Banners exactly as the live WooCommerce homepage carousel."""
-        try:
-            from live_mysql import connect_live, live_configured
-
-            if live_configured():
-                import os
-
-                prefix = os.environ.get("WP_TABLE_PREFIX", "wp_") or "wp_"
-                conn = connect_live(read_only=True)
-                try:
-                    slides = self._homepage_elementor_slides(conn, prefix)
-                    if slides:
-                        return slides
-                finally:
-                    conn.close()
-        except Exception:
-            logger.warning("Live homepage banners failed — using catalog clone", exc_info=True)
-
+        """Homepage slides from this platform's catalog clone only. Never live PT."""
         try:
             with self.db.connect() as conn:
                 slides = self._homepage_elementor_slides(conn, table_prefix())
@@ -183,32 +175,33 @@ class ProductRepository:
         return []
 
     def list_home_banners(self, *, limit: int = 8) -> list[dict]:
-        """Same header images, same order as https://www.samphone.pt/."""
+        """Independent homepage banners. Never fetches samphone.pt."""
+        from independent_media import independent_banner_urls, rewrite_banner_item
+
         now = time.time()
         cap = max(1, min(int(limit or 8), 12))
         if self._banner_cache and now - self._banner_cache[0] < self._banner_cache_ttl:
             return list(self._banner_cache[1][:cap])
 
-        items = self._fetch_site_banners()
+        items: list[dict] = []
+        for i, raw in enumerate(independent_banner_urls()[:cap], start=1):
+            url = self._normalize_url(raw)
+            if not url:
+                continue
+            items.append(
+                {
+                    "id": f"local-{i}",
+                    "wc_id": 0,
+                    "title": "SAMPHONE",
+                    "image": url,
+                    "image_url": url,
+                    "src": url,
+                    "url": "",
+                    "link": "",
+                }
+            )
         if not items:
-            from seed_data import BANNERS
-
-            for i, raw in enumerate(BANNERS[:cap], start=1):
-                url = self._normalize_url(raw)
-                if not url:
-                    continue
-                items.append(
-                    {
-                        "id": f"seed-{i}",
-                        "wc_id": 0,
-                        "title": "",
-                        "image": url,
-                        "image_url": url,
-                        "src": url,
-                        "url": "",
-                        "link": "",
-                    }
-                )
+            items = [rewrite_banner_item(row) for row in self._fetch_site_banners()]
 
         self._banner_cache = (now, items)
         return list(items[:cap])
@@ -241,6 +234,48 @@ class ProductRepository:
                 )
                 row = cur.fetchone()
                 return int(row["wc_id"]) if row else None
+
+    def wc_ids_for_uuids(self, product_uuids: list[str]) -> dict[str, int]:
+        """Resolve many catalog UUIDs in one query. Missing ids are omitted."""
+        wanted: list[str] = []
+        seen: set[str] = set()
+        for product_uuid in product_uuids:
+            raw = str(product_uuid or "").strip()
+            if not raw or raw in seen:
+                continue
+            seen.add(raw)
+            wanted.append(raw)
+        if not wanted:
+            return {}
+        found: dict[str, int] = {}
+        missing: list[str] = []
+        if self._uuid_index is not None:
+            for raw in wanted:
+                hit = self._uuid_index.get(raw)
+                if hit is not None:
+                    found[raw] = int(hit)
+                else:
+                    missing.append(raw)
+        else:
+            missing = wanted
+        if not missing:
+            return found
+        chunk = 400
+        with self.db.connect() as conn:
+            with conn.cursor() as cur:
+                for start in range(0, len(missing), chunk):
+                    batch = missing[start : start + chunk]
+                    placeholders = ",".join(["%s"] * len(batch))
+                    cur.execute(
+                        f"SELECT product_uuid, wc_id FROM samphone_id_map WHERE product_uuid IN ({placeholders})",
+                        batch,
+                    )
+                    for row in cur.fetchall() or []:
+                        key = str((row or {}).get("product_uuid") or "").strip()
+                        if not key or row.get("wc_id") is None:
+                            continue
+                        found[key] = int(row["wc_id"])
+        return found
 
     def dashboard_counts(self, *, ttl: float = 60) -> dict[str, int]:
         """Published product / low-stock / out-of-stock totals for the admin dashboard."""
@@ -1419,7 +1454,9 @@ class ProductRepository:
             u = "https:" + u
         u = re.sub(r"^http://", "https://", u, flags=re.I)
         u = re.sub(r"^https://samphone\.pt/", "https://www.samphone.pt/", u, flags=re.I)
-        return u
+        from independent_media import rewrite_media_url
+
+        return rewrite_media_url(u)
 
     def list_categories(self) -> list[dict]:
         now = time.time()

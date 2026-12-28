@@ -80,10 +80,10 @@ def _public_base() -> str:
         os.environ.get("PUBLIC_SITE_URL")
         or os.environ.get("SITE_URL")
         or os.environ.get("WC_SITE_URL")
-        or "https://www.samphone.eu"
+        or "https://www.samphone.pt"
     ).strip().rstrip("/")
     if "127.0.0.1" in public_base or "localhost" in public_base:
-        public_base = "https://www.samphone.eu"
+        public_base = "https://www.samphone.pt"
     if public_base.startswith("http://"):
         public_base = "https://" + public_base[len("http://") :]
     return public_base

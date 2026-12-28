@@ -1921,7 +1921,7 @@ async def security_public_config():
     return {
         "recaptcha_enabled": recaptcha_enabled(),
         "recaptcha_site_key": site_key_public() if recaptcha_enabled() else "",
-        "site_lock_enabled": lock_on or True,
+        "site_lock_enabled": lock_on,
     }
 
 
@@ -1987,6 +1987,7 @@ async def preview_unlock(body: PreviewUnlockBody, request: Request):
 
 @api_router.post("/auth/register")
 async def register(body: UserCreate, request: Request, background_tasks: BackgroundTasks):
+    from password_policy import validate_password_strength
     from recaptcha import verify_recaptcha
 
     reject_honeypot(body.website)
@@ -1997,6 +1998,9 @@ async def register(body: UserCreate, request: Request, background_tasks: Backgro
     register_reject = "Unable to register with this email"
     if email == ADMIN_EMAIL:
         raise HTTPException(status_code=400, detail=register_reject)
+    pw_err = validate_password_strength(body.password or "")
+    if pw_err:
+        raise HTTPException(status_code=400, detail=pw_err)
     existing = await data_store.find_user(email, db)
     if existing:
         # Never overwrite password for an existing account (account-takeover vector).
@@ -2964,8 +2968,11 @@ async def password_reset_confirm(body: PasswordResetConfirmBody, request: Reques
     password = (body.password or "").strip()
     rate_limit(request, "auth_pwreset_confirm_ip", limit=30, window_sec=60)
     auth_attempt_limit(request, email, bucket="auth_pwreset_confirm", per_account=10, per_ip=30)
-    if len(password) < 8:
-        raise HTTPException(status_code=400, detail="Password must be at least 8 characters")
+    from password_policy import validate_password_strength
+
+    pw_err = validate_password_strength(password)
+    if pw_err:
+        raise HTTPException(status_code=400, detail=pw_err)
     verified = pwreset.verify_and_consume(email, body.code)
     user = await data_store.find_user(verified, db)
     if not user:
@@ -3618,7 +3625,11 @@ async def cover_recolor_image(src: str, color: str):
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     except Exception as exc:
         raise HTTPException(status_code=502, detail="Could not recolor cover image") from exc
-    return FileResponse(path, media_type="image/png", headers={"Cache-Control": "public, max-age=86400"})
+    return FileResponse(
+        path,
+        media_type="image/png",
+        headers={"Cache-Control": "public, max-age=604800, immutable"},
+    )
 
 
 @api_router.get("/products/{product_id}")
@@ -3783,6 +3794,14 @@ async def admin_publish_banners(_admin=Depends(get_current_admin)):
     return {"ok": True, **result, "items": _curated_banner_items(len(urls))}
 
 
+def _empty_catalog_page(*, limit: int = 0, offset: int = 0) -> dict:
+    return {"items": [], "total": 0, "limit": int(limit or 0), "offset": int(offset or 0), "has_more": False}
+
+
+def _soft_catalog_or_raise(exc: BaseException) -> bool:
+    return _is_catalog_quota_error(exc) or _is_mysql_quota_error(exc) or "paused after Hostinger" in str(exc)
+
+
 @api_router.get("/featured")
 async def featured_products(limit: int = 50, viewer=Depends(get_optional_user)):
     lim = max(1, min(int(limit or 50), 100))
@@ -3803,10 +3822,19 @@ async def featured_products(limit: int = 50, viewer=Depends(get_optional_user)):
             return page
         raise HTTPException(status_code=503, detail="Catalog MySQL not configured")
 
-    payload, redis_status = await redis_cache.get_or_set_public(
-        viewer, "featured", redis_cache.TTL_FEATURED, ("public", str(lim)), _load
-    )
-    return JSONResponse(content=payload, headers=redis_cache.cache_headers(redis_status))
+    try:
+        payload, redis_status = await redis_cache.get_or_set_public(
+            viewer, "featured", redis_cache.TTL_FEATURED, ("public", str(lim)), _load
+        )
+        return JSONResponse(content=payload, headers=redis_cache.cache_headers(redis_status))
+    except Exception as exc:
+        if _soft_catalog_or_raise(exc):
+            logger.warning("featured soft-fail during MySQL pause: %s", exc)
+            return JSONResponse(
+                content=_empty_catalog_page(limit=lim),
+                headers={"Cache-Control": "public, max-age=15"},
+            )
+        raise
 
 _new_arrivals_cache: dict[str, tuple[float, dict]] = {}
 _NEW_ARRIVALS_TTL_SEC = 120.0
@@ -3840,23 +3868,32 @@ async def new_arrivals(limit: int = 200, viewer=Depends(get_optional_user)):
             _new_arrivals_cache.pop(oldest, None)
         return payload
 
-    if bucket == "public":
-        payload, redis_status = await redis_cache.get_or_set_public(
-            viewer,
-            "new-arrivals",
-            redis_cache.TTL_NEW_ARRIVALS,
-            ("public", str(cap)),
-            _load_new_arrivals,
-        )
-        headers = redis_cache.cache_headers(redis_status)
-        return JSONResponse(content=payload, headers=headers)
+    try:
+        if bucket == "public":
+            payload, redis_status = await redis_cache.get_or_set_public(
+                viewer,
+                "new-arrivals",
+                redis_cache.TTL_NEW_ARRIVALS,
+                ("public", str(cap)),
+                _load_new_arrivals,
+            )
+            headers = redis_cache.cache_headers(redis_status)
+            return JSONResponse(content=payload, headers=headers)
 
-    payload = await _load_new_arrivals()
-    headers = {
-        "Vary": "Authorization",
-        "Cache-Control": "private, no-cache",
-    }
-    return JSONResponse(content=payload, headers=headers)
+        payload = await _load_new_arrivals()
+        headers = {
+            "Vary": "Authorization",
+            "Cache-Control": "private, no-cache",
+        }
+        return JSONResponse(content=payload, headers=headers)
+    except Exception as exc:
+        if _soft_catalog_or_raise(exc):
+            logger.warning("new-arrivals soft-fail during MySQL pause: %s", exc)
+            return JSONResponse(
+                content=_empty_catalog_page(limit=cap),
+                headers={"Cache-Control": "public, max-age=15"},
+            )
+        raise
 
 
 _home_rails_cache: dict[str, tuple[float, dict]] = {}
@@ -4651,14 +4688,14 @@ async def admin_upload_product_image(
         os.environ.get("PUBLIC_SITE_URL")
         or os.environ.get("SITE_URL")
         or os.environ.get("WC_SITE_URL")
-        or "https://www.samphone.eu"
+        or "https://www.samphone.pt"
     ).strip().rstrip("/")
     if "127.0.0.1" in public_base or "localhost" in public_base:
-        public_base = "https://www.samphone.eu"
+        public_base = "https://www.samphone.pt"
     if public_base.startswith("http://"):
         public_base = "https://" + public_base[len("http://") :]
-    if "://" in public_base and "www.samphone.eu" not in public_base and "samphone.eu" in public_base:
-        public_base = public_base.replace("://samphone.eu", "://www.samphone.eu")
+    if "://" in public_base and "www.samphone.pt" not in public_base and "samphone.pt" in public_base:
+        public_base = public_base.replace("://samphone.pt", "://www.samphone.pt")
     image_url = f"{public_base}/uploads/products/{fname}"
     try:
         await asyncio.to_thread(woo.update_product_admin, product_id, image_url=image_url)
@@ -5233,17 +5270,153 @@ async def admin_list_website_customers(
     return result
 
 
+async def _resolve_discount_owner(user_id: str, email: str = "") -> dict:
+    """
+    Map admin UI customer id (app UUID, Clerk user_*, wp-*, or email) to an app users row.
+    Special id __all__ = site-wide discount for every signed-in shopper.
+    """
+    from user_discounts import GLOBAL_DISCOUNT_USER_ID
+
+    uid = (user_id or "").strip()
+    em = (email or "").strip().lower()
+    if uid == GLOBAL_DISCOUNT_USER_ID or uid.lower() in {"all", "everyone", "*"}:
+        return {"id": GLOBAL_DISCOUNT_USER_ID, "email": "", "name": "All customers"}
+
+    is_wp = uid.startswith("wp-") or uid.startswith("wc-")
+    resolved_name = ""
+
+    def _quota_or_raise(exc: BaseException) -> None:
+        if _is_mysql_quota_error(exc) or "paused after Hostinger" in str(exc):
+            raise HTTPException(
+                status_code=503,
+                detail="Database is temporarily busy (connection limit). Try again in a few minutes.",
+            ) from exc
+
+    try:
+        user = await data_store.find_user_by_id(uid, db) if uid and not is_wp else None
+        if not user and uid.startswith("user_"):
+            user = await data_store.find_user_by_clerk_id(uid, db)
+        if not user and em and "@" in em:
+            user = await data_store.find_user(em, db)
+        if not user and uid and "@" in uid:
+            user = await data_store.find_user(uid.lower(), db)
+
+        # Admin customer list uses wp-{ID} for WordPress / WooCommerce shoppers.
+        if not user and is_wp:
+            try:
+                from wp_auth import find_wp_user_by_id
+
+                numeric = int(uid.split("-", 1)[1])
+                wp = await asyncio.to_thread(find_wp_user_by_id, numeric)
+            except Exception:
+                wp = None
+                logger.warning("WP lookup for discount owner %s failed", uid, exc_info=True)
+            if wp:
+                wp_email = (wp.get("email") or "").strip().lower()
+                resolved_name = (wp.get("name") or "").strip()
+                if wp_email and "@" in wp_email:
+                    em = em or wp_email
+                    user = await data_store.find_user(wp_email, db)
+
+        if not user and (em or uid.startswith("user_") or is_wp):
+            # Clerk/WP-only shopper: create a minimal app row so discounts have a real user_id FK.
+            import secrets
+            import uuid as _uuid
+            from datetime import datetime, timezone
+
+            from wholesale import default_wholesale_user_fields
+
+            target_email = em if em and "@" in em else ""
+            display_name = resolved_name
+            if not target_email and uid.startswith("user_"):
+                secret = os.environ.get("CLERK_SECRET_KEY", "").strip()
+                if secret:
+                    try:
+                        resp = await asyncio.to_thread(
+                            lambda: __import__("requests").get(
+                                f"https://api.clerk.com/v1/users/{uid}",
+                                headers={
+                                    "Authorization": f"Bearer {secret}",
+                                    "User-Agent": "samphone-backend/1.0",
+                                },
+                                timeout=15,
+                            )
+                        )
+                        if resp.status_code == 200:
+                            cu = resp.json() if isinstance(resp.json(), dict) else {}
+                            target_email, _ = _clerk_email_from_user(cu)
+                            display_name = (
+                                f"{cu.get('first_name') or ''} {cu.get('last_name') or ''}".strip()
+                                or (cu.get("username") or "")
+                            )
+                    except Exception:
+                        logger.warning("Clerk lookup for discount owner %s failed", uid, exc_info=True)
+            if not target_email:
+                raise HTTPException(
+                    status_code=400,
+                    detail=(
+                        "Could not resolve this website customer. Select them again or include their email."
+                        if is_wp
+                        else "Customer email is required to assign a discount to this Clerk account."
+                    ),
+                )
+            existing = await data_store.find_user(target_email, db)
+            if existing:
+                # Link Clerk id when missing so future lookups hit clerk_id.
+                if uid.startswith("user_") and not (existing.get("clerk_id") or existing.get("clerkId")):
+                    try:
+                        await data_store.update_user(
+                            target_email, {"clerk_id": uid, "clerkId": uid}, db
+                        )
+                        existing = await data_store.find_user(target_email, db) or existing
+                    except Exception:
+                        pass
+                user = existing
+            else:
+                row = {
+                    "id": str(_uuid.uuid4()),
+                    "email": target_email,
+                    "name": display_name or target_email.split("@")[0],
+                    "hashed_password": hash_password(secrets.token_urlsafe(24)),
+                    "role": "customer",
+                    "created_at": datetime.now(timezone.utc).isoformat(),
+                    **default_wholesale_user_fields(),
+                    "accountType": "b2c",
+                    "source": "website" if is_wp else "samphone.eu",
+                    "clerk_id": uid if uid.startswith("user_") else None,
+                }
+                await data_store.insert_user(row, db)
+                user = await data_store.find_user(target_email, db) or row
+
+        if not user:
+            raise HTTPException(status_code=404, detail="User not found")
+        return user
+    except HTTPException:
+        raise
+    except Exception as exc:
+        _quota_or_raise(exc)
+        raise
+
+
 @api_router.get("/admin/users/{user_id}/discounts")
-async def admin_list_user_discounts(user_id: str, _admin=Depends(get_current_admin)):
-    from user_discounts import row_to_public
+async def admin_list_user_discounts(
+    user_id: str,
+    email: str = "",
+    _admin=Depends(get_current_admin),
+):
+    from user_discounts import GLOBAL_DISCOUNT_USER_ID, row_to_public
 
     if not (USE_MEMORY or _app_mysql_enabled()):
         raise HTTPException(status_code=501, detail="User discounts require app MySQL or USE_MEMORY=1")
-    user = await data_store.find_user_by_id(user_id, db)
-    if not user:
-        raise HTTPException(status_code=404, detail="User not found")
-    rows = await data_store.list_user_discounts(user_id, db)
-    return {"items": [row_to_public(r, include_reason=True) for r in rows]}
+    owner = await _resolve_discount_owner(user_id, email)
+    owner_id = str(owner.get("id") or user_id)
+    rows = await data_store.list_user_discounts(owner_id, db)
+    if owner_id != GLOBAL_DISCOUNT_USER_ID:
+        try:
+            rows = list(rows or []) + list(await data_store.list_user_discounts(GLOBAL_DISCOUNT_USER_ID, db) or [])
+        except Exception:
+            pass
+    return {"items": [row_to_public(r, include_reason=True) for r in rows], "user_id": owner_id}
 
 
 class UserDiscountBody(BaseModel):
@@ -5262,6 +5435,7 @@ class UserDiscountBody(BaseModel):
     startsAt: Optional[str] = None
     expires_at: Optional[str] = None
     expiresAt: Optional[str] = None
+    email: Optional[str] = None
 
 
 @api_router.post("/admin/users/{user_id}/discounts")
@@ -5271,28 +5445,41 @@ async def admin_create_user_discount(
     background_tasks: BackgroundTasks,
     admin=Depends(get_current_admin),
 ):
-    from user_discounts import row_to_public, validate_discount_payload
+    from user_discounts import GLOBAL_DISCOUNT_USER_ID, row_to_public, validate_discount_payload
 
     if not (USE_MEMORY or _app_mysql_enabled()):
         raise HTTPException(status_code=501, detail="User discounts require app MySQL or USE_MEMORY=1")
-    user = await data_store.find_user_by_id(user_id, db)
-    if not user:
-        raise HTTPException(status_code=404, detail="User not found")
+    owner = await _resolve_discount_owner(user_id, body.email or "")
+    owner_id = str(owner.get("id") or user_id)
+    payload = body.model_dump(exclude_none=True)
+    payload.pop("email", None)
     try:
-        data = validate_discount_payload(body.model_dump(exclude_none=True), partial=False)
+        data = validate_discount_payload(payload, partial=False)
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
-    row = await data_store.create_user_discount(user_id, data, created_by=admin.get("id"), mongo_db=db)
+    if owner_id == GLOBAL_DISCOUNT_USER_ID and not data.get("reason"):
+        data["reason"] = "Site-wide discount (all customers)"
+    try:
+        row = await data_store.create_user_discount(owner_id, data, created_by=admin.get("id"), mongo_db=db)
+    except Exception as exc:
+        if _is_mysql_quota_error(exc) or "paused after Hostinger" in str(exc):
+            raise HTTPException(
+                status_code=503,
+                detail="Database is temporarily busy (connection limit). Try again in a few minutes.",
+            ) from exc
+        raise
     public = row_to_public(row, include_reason=True)
 
     async def _discount_push():
+        if owner_id == GLOBAL_DISCOUNT_USER_ID:
+            return
         from notify import notify_user
 
         dtype = public.get("discount_type")
         val = public.get("discount_value")
         label = f"{val}%" if dtype == "percentage" else f"€{val}"
         await notify_user(
-            user_id,
+            owner_id,
             "personal_discount",
             "Paaji, a discount just found you",
             f"You got a {label} discount. Use it before your future self complains.",
@@ -5315,13 +5502,17 @@ async def admin_update_user_discount(
 
     if not (USE_MEMORY or _app_mysql_enabled()):
         raise HTTPException(status_code=501, detail="User discounts require app MySQL or USE_MEMORY=1")
+    owner = await _resolve_discount_owner(user_id, body.email or "")
+    owner_id = str(owner.get("id") or user_id)
+    payload = body.model_dump(exclude_none=True)
+    payload.pop("email", None)
     try:
-        data = validate_discount_payload(body.model_dump(exclude_none=True), partial=True)
+        data = validate_discount_payload(payload, partial=True)
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     if not data:
         raise HTTPException(status_code=400, detail="No fields to update")
-    row = await data_store.update_user_discount(user_id, discount_id, data, mongo_db=db)
+    row = await data_store.update_user_discount(owner_id, discount_id, data, mongo_db=db)
     if not row:
         raise HTTPException(status_code=404, detail="Discount not found")
     return row_to_public(row, include_reason=True)
@@ -5331,11 +5522,14 @@ async def admin_update_user_discount(
 async def admin_delete_user_discount(
     user_id: str,
     discount_id: str,
+    email: str = "",
     _admin=Depends(get_current_admin),
 ):
     if not (USE_MEMORY or _app_mysql_enabled()):
         raise HTTPException(status_code=501, detail="User discounts require app MySQL or USE_MEMORY=1")
-    ok = await data_store.delete_user_discount(user_id, discount_id, mongo_db=db)
+    owner = await _resolve_discount_owner(user_id, email)
+    owner_id = str(owner.get("id") or user_id)
+    ok = await data_store.delete_user_discount(owner_id, discount_id, mongo_db=db)
     if not ok:
         raise HTTPException(status_code=404, detail="Discount not found")
     return {"ok": True}

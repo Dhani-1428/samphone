@@ -6,7 +6,7 @@ export const SAMPHONE_CLOUD_ORIGIN = (
 
 /** Absolute origin for shared hero images (website + Android app via /banners API). */
 export const SITE_PUBLIC_ORIGIN = (
-  import.meta.env.VITE_SITE_PUBLIC_ORIGIN ?? "https://samphone.eu"
+  import.meta.env.VITE_SITE_PUBLIC_ORIGIN ?? "https://www.samphone.pt"
 ).replace(/\/$/, "");
 
 function resolveSamphoneApiBase(): string {
@@ -46,7 +46,7 @@ export const LEGAL_LINKS = {
   livro: "https://www.livroreclamacoes.pt/Inicio",
 } as const;
 
-export const SITE_URL = (import.meta.env.VITE_SITE_URL ?? "https://samphone.eu").replace(/\/$/, "");
+export const SITE_URL = (import.meta.env.VITE_SITE_URL ?? "https://www.samphone.pt").replace(/\/$/, "");
 /** App Store / Play listing page — no public APK sideload. */
 export const ANDROID_APP_VERSION = import.meta.env.VITE_ANDROID_APP_VERSION ?? "2.1.0";
 export const ANDROID_DOWNLOAD_PAGE = "/download/android";
