@@ -15,6 +15,7 @@ import { useLang } from "@/contexts/LanguageContext";
 import { nextPathFromSearch } from "@/lib/safeRedirect";
 import { registerWithSharedIdentity } from "@/lib/shared-identity-auth";
 import { patchCloudProfile, type CloudAuthSession } from "@/lib/samphone-cloud";
+import { validatePasswordStrength } from "@/lib/password-policy";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 
@@ -64,6 +65,27 @@ function PasswordField({
   );
 }
 
+/** Light country-aware postal checks; empty handled by required validation. */
+function isPlausiblePostal(code: string, countryIso: string): boolean {
+  const c = code.trim();
+  if (!c) return false;
+  switch (countryIso) {
+    case "PT":
+      return /^\d{4}(-\d{3})?$/.test(c);
+    case "ES":
+    case "FR":
+    case "DE":
+    case "IT":
+      return /^\d{5}$/.test(c);
+    case "NL":
+      return /^\d{4}\s?[A-Za-z]{2}$/.test(c);
+    case "IE":
+      return /^[A-Za-z0-9]{3,8}$/.test(c.replace(/\s/g, ""));
+    default:
+      return c.length >= 3 && c.length <= 12;
+  }
+}
+
 type PendingAuth = {
   result: CloudAuthSession;
   email: string;
@@ -78,7 +100,9 @@ function RegisterBusinessPage() {
 
   const [fullName, setFullName] = useState("");
   const [shopName, setShopName] = useState("");
-  const [address, setAddress] = useState("");
+  const [street, setStreet] = useState("");
+  const [postalCode, setPostalCode] = useState("");
+  const [city, setCity] = useState("");
   const [countryCode, setCountryCode] = useState("PT");
   const [vatDigits, setVatDigits] = useState("");
   const [email, setEmail] = useState("");
@@ -88,6 +112,7 @@ function RegisterBusinessPage() {
   const [confirm, setConfirm] = useState("");
   const [agreed, setAgreed] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [fieldError, setFieldError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [otpStep, setOtpStep] = useState(false);
   const [otpCode, setOtpCode] = useState("");
@@ -113,20 +138,32 @@ function RegisterBusinessPage() {
     e.preventDefault();
     const name = fullName.trim();
     const shop = shopName.trim();
-    const addr = address.trim();
+    const streetAddr = street.trim();
+    const postal = postalCode.trim();
+    const cityName = city.trim();
     const em = email.trim();
     const phone = toE164(dial, national);
     const vat = `${country.code}${vatDigits.replace(/\D/g, "")}`;
+    // Backward-compatible single-line address for legacy companyAddress readers.
+    const combinedAddress = [streetAddr, `${postal} ${cityName}`.trim(), country.name]
+      .filter(Boolean)
+      .join(", ");
 
-    if (!name || !shop || !addr || !vatDigits.trim() || !em) {
+    setFieldError(null);
+    if (!name || !shop || !streetAddr || !postal || !cityName || !vatDigits.trim() || !em) {
       setError(t("reg_required_fields"));
+      return;
+    }
+    if (!isPlausiblePostal(postal, country.code)) {
+      setError(t("reg_invalid_postal"));
+      setFieldError("postal");
       return;
     }
     if (!phone || !isValidE164(phone)) {
       setError(t("reg_invalid_phone"));
       return;
     }
-    if (password.length < 8) {
+    if (validatePasswordStrength(password)) {
       setError(t("reg_password_min"));
       return;
     }
@@ -150,26 +187,30 @@ function RegisterBusinessPage() {
           account_type: "b2b",
           phone,
           country: country.code,
-          address: addr,
+          address: streetAddr,
+          city: cityName,
+          postal_code: postal,
           business_name: shop,
           shop_name: shop,
           vat_number: vat,
           nif: vat,
           vat,
           business_type: "repair_shop",
-          company_address: addr,
+          company_address: combinedAddress,
         },
       });
       await patchCloudProfile({
         name,
         phone,
-        address: addr,
+        address: streetAddr,
+        city: cityName,
+        postal_code: postal,
         country: country.code,
         account_type: "b2b",
         business_name: shop,
         vat_number: vat,
         business_type: "repair_shop",
-        company_address: addr,
+        company_address: combinedAddress,
       }).catch(() => null);
       setPending({ result, email: em });
       setOtpStep(true);
@@ -239,21 +280,88 @@ function RegisterBusinessPage() {
           />
         </div>
 
-        {/* 3. Address */}
-        <div className="space-y-1.5">
-          <Label htmlFor="reg-address" className="typo-form-label text-[#111111]">
+        {/* 3. Address — street, postal + city, country (separate inputs) */}
+        <fieldset className="space-y-3 rounded-md border border-black/[0.08] bg-white/60 p-3 sm:p-4">
+          <legend className="typo-form-label px-1 text-[#111111]">
             {t("reg_shop_address")} <span className="text-red-500">*</span>
-          </Label>
-          <Input
-            id="reg-address"
-            required
-            value={address}
-            onChange={(e) => setAddress(e.target.value)}
-            placeholder={t("reg_address_placeholder")}
-            autoComplete="street-address"
-            className="h-11 rounded-md border-black/[0.14] bg-white shadow-none"
-          />
-        </div>
+          </legend>
+
+          <div className="space-y-1.5">
+            <Label htmlFor="reg-street" className="typo-form-label text-[#111111]">
+              {t("reg_street")} <span className="text-red-500">*</span>
+            </Label>
+            <Input
+              id="reg-street"
+              required
+              value={street}
+              onChange={(e) => setStreet(e.target.value)}
+              placeholder={t("reg_street_placeholder")}
+              autoComplete="street-address"
+              className="h-11 rounded-md border-black/[0.14] bg-white shadow-none"
+            />
+          </div>
+
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+            <div className="space-y-1.5">
+              <Label htmlFor="reg-postal" className="typo-form-label text-[#111111]">
+                {t("reg_postal")} <span className="text-red-500">*</span>
+              </Label>
+              <Input
+                id="reg-postal"
+                required
+                value={postalCode}
+                onChange={(e) => {
+                  setPostalCode(e.target.value);
+                  if (fieldError === "postal") setFieldError(null);
+                }}
+                placeholder={t("reg_postal_placeholder")}
+                autoComplete="postal-code"
+                aria-invalid={fieldError === "postal"}
+                className="h-11 rounded-md border-black/[0.14] bg-white shadow-none"
+              />
+              {fieldError === "postal" ? (
+                <p className="text-xs text-red-600">{t("reg_invalid_postal")}</p>
+              ) : null}
+            </div>
+            <div className="space-y-1.5">
+              <Label htmlFor="reg-city" className="typo-form-label text-[#111111]">
+                {t("reg_city")} <span className="text-red-500">*</span>
+              </Label>
+              <Input
+                id="reg-city"
+                required
+                value={city}
+                onChange={(e) => setCity(e.target.value)}
+                placeholder={t("reg_city_placeholder")}
+                autoComplete="address-level2"
+                className="h-11 rounded-md border-black/[0.14] bg-white shadow-none"
+              />
+            </div>
+          </div>
+
+          <div className="space-y-1.5">
+            <Label htmlFor="reg-country" className="typo-form-label text-[#111111]">
+              {t("reg_country")} <span className="text-red-500">*</span>
+            </Label>
+            <select
+              id="reg-country"
+              required
+              value={countryCode}
+              onChange={(e) => {
+                const c = PHONE_COUNTRIES.find((x) => x.code === e.target.value) ?? PHONE_COUNTRIES[0];
+                setCountryCode(c.code);
+                setDial(c.dial);
+              }}
+              className="h-11 w-full rounded-md border border-black/[0.14] bg-white px-3 text-sm"
+            >
+              {PHONE_COUNTRIES.map((c) => (
+                <option key={c.code} value={c.code}>
+                  {c.flag} {c.name}
+                </option>
+              ))}
+            </select>
+          </div>
+        </fieldset>
 
         {/* 4. VAT number */}
         <div className="space-y-1.5">
@@ -261,22 +369,12 @@ function RegisterBusinessPage() {
             {t("register_vat")} <span className="text-red-500">*</span>
           </Label>
           <div className="flex gap-2">
-            <select
-              aria-label={t("reg_country")}
-              value={countryCode}
-              onChange={(e) => {
-                const c = PHONE_COUNTRIES.find((x) => x.code === e.target.value) ?? PHONE_COUNTRIES[0];
-                setCountryCode(c.code);
-                setDial(c.dial);
-              }}
-              className="h-11 w-[7.5rem] shrink-0 rounded-md border border-black/[0.14] bg-white px-2 text-sm"
+            <span
+              className="flex h-11 w-[4.5rem] shrink-0 items-center justify-center rounded-md border border-black/[0.14] bg-neutral-50 text-sm font-semibold text-[#111111]"
+              aria-hidden
             >
-              {PHONE_COUNTRIES.map((c) => (
-                <option key={c.code} value={c.code}>
-                  {c.code}
-                </option>
-              ))}
-            </select>
+              {country.code}
+            </span>
             <Input
               id="reg-vat"
               required
@@ -286,6 +384,7 @@ function RegisterBusinessPage() {
               className="h-11 rounded-md border-black/[0.14] bg-white shadow-none"
             />
           </div>
+          <p className="text-[11px] text-muted-foreground">{t("reg_vat_country_hint")}</p>
         </div>
 
         {/* 5. Email */}
