@@ -120,7 +120,7 @@ export default function WooProductCard({ product, priceUnavailableLabel, compact
           compact ? "px-1.5 pb-1.5 pt-1" : "px-2 pb-1.5 pt-1 sm:px-2.5",
         )}
       >
-        <div className="flex h-7 shrink-0 items-center justify-between gap-1">
+        <div className="flex min-h-7 shrink-0 items-center">
           {showPrice && priceLabel ? (
             <span className="product-card-price min-w-0 tabular-nums leading-none">
               <span className="flex min-w-0 flex-col gap-0.5">
@@ -145,25 +145,25 @@ export default function WooProductCard({ product, priceUnavailableLabel, compact
               <span className="truncate">{priceUnavailableLabel}</span>
             </span>
           )}
-          {hideCart || inStock ? (
-            canAdd || hideCart ? (
-              <CardQtyStepper
-                cartKey={cartKey}
-                minQty={product.minOrderQty ?? 1}
-                iconOnly
-                inStock={inStock}
-                maxQty={catalogMaxQty(product)}
-                productId={String(product.cloudId || product.id)}
-              />
-            ) : null
-          ) : hideCart ? (
-            <span className="shrink-0 text-[10px] font-bold uppercase tracking-wide text-amber-700">
-              {t("pdp_out_of_stock")}
-            </span>
-          ) : (
-            <NotifyMeButton productId={String(product.cloudId || product.id)} />
-          )}
         </div>
+
+        {hideCart || inStock ? (
+          canAdd || hideCart ? (
+            <CardQtyStepper
+              cartKey={cartKey}
+              minQty={product.minOrderQty ?? 1}
+              inStock={inStock}
+              maxQty={catalogMaxQty(product)}
+              productId={String(product.cloudId || product.id)}
+            />
+          ) : null
+        ) : hideCart ? (
+          <span className="shrink-0 text-[10px] font-bold uppercase tracking-wide text-amber-700">
+            {t("pdp_out_of_stock")}
+          </span>
+        ) : (
+          <NotifyMeButton productId={String(product.cloudId || product.id)} />
+        )}
 
         <AdminStockToggle
           productId={String(product.cloudId || product.id)}

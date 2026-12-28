@@ -164,8 +164,9 @@ export function CardQtyStepper({
       <button
         type="button"
         className={cn(
-          "product-card-add flex items-center justify-center transition-colors hover:bg-brand-dark",
-          iconOnly ? "h-7 w-7 shrink-0" : "h-9 min-w-0 flex-1 px-3 text-xs",
+          "product-card-add flex w-full items-center justify-center px-2 text-center transition-colors hover:bg-brand-dark",
+          "h-9 min-h-9 text-[11px] font-semibold leading-tight sm:h-10 sm:text-xs",
+          iconOnly && "h-7 w-7 shrink-0 px-0",
         )}
         onClick={addToCart}
         data-testid={`add-cart-${cartKey}`}
@@ -174,7 +175,7 @@ export function CardQtyStepper({
         {iconOnly ? (
           <ShoppingBag className="h-4 w-4" strokeWidth={2} />
         ) : (
-          <span className="truncate">{t("addToCart")}</span>
+          <span className="max-w-full truncate px-0.5">{t("addToCart")}</span>
         )}
       </button>
     );
@@ -183,14 +184,15 @@ export function CardQtyStepper({
   return (
     <div
       className={cn(
-        "product-card-add flex items-center",
-        iconOnly ? "h-7 w-auto shrink-0" : "h-9 min-w-0 flex-1",
+        "product-card-add flex w-full items-center",
+        "h-9 min-h-9 sm:h-10",
+        iconOnly && "h-7 w-auto shrink-0",
       )}
       onClick={(e) => e.stopPropagation()}
     >
       <button
         type="button"
-        className="flex h-7 w-7 shrink-0 items-center justify-center disabled:opacity-40"
+        className="flex h-full w-9 shrink-0 items-center justify-center disabled:opacity-40 sm:w-10"
         onClick={onMinus}
         disabled={busy || (preview ? !canEditStock || stock <= 0 : qty <= 0)}
         aria-label="Decrease quantity"
@@ -212,7 +214,7 @@ export function CardQtyStepper({
       />
       <button
         type="button"
-        className="flex h-7 w-7 shrink-0 items-center justify-center disabled:opacity-40"
+        className="flex h-full w-9 shrink-0 items-center justify-center disabled:opacity-40 sm:w-10"
         onClick={addToCart}
         disabled={busy || (preview ? !canEditStock : atMax)}
         aria-label="Increase quantity"
