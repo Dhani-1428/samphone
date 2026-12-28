@@ -2,7 +2,7 @@ import { FormEvent, useEffect, useState } from "react";
 import { Link, useLocation, useSearch } from "wouter";
 import { useAuth } from "@/contexts/AuthContext";
 import { useLang } from "@/contexts/LanguageContext";
-import { postLoginPath, isAdminRole } from "@/lib/admin-access";
+import { postLoginPath, isAdminUser } from "@/lib/admin-access";
 import { nextPathFromSearch } from "@/lib/safeRedirect";
 import { loginWithSharedIdentity, MfaRequiredError } from "@/lib/shared-identity-auth";
 import type { CloudAuthSession } from "@/lib/samphone-cloud";
@@ -24,16 +24,24 @@ export default function Login() {
   const next = nextPathFromSearch(search);
 
   useEffect(() => {
-    if (!user || !isAdminRole(user.role)) return;
-    setLocation(postLoginPath(user.role, next));
-  }, [next, setLocation, user]);
+    if (!user?.email || !isAdminUser(user)) return;
+    const dest = postLoginPath(user.role, next, user.email);
+    if (!window.location.pathname.startsWith("/admin")) {
+      window.location.assign(dest.startsWith("/admin") ? dest : "/admin");
+    }
+  }, [next, user]);
 
   const applySession = (session: CloudAuthSession) => {
     login({
       ...session,
       token: session.token ?? undefined,
     });
-    setLocation(postLoginPath(session.role, next));
+    const dest = postLoginPath(session.role, next, session.email);
+    if (isAdminUser(session) || dest.startsWith("/admin")) {
+      window.location.assign(dest.startsWith("/admin") ? dest : "/admin");
+      return;
+    }
+    setLocation(dest);
   };
 
   const handleSubmit = async (e: FormEvent) => {

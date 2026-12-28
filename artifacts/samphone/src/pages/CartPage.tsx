@@ -13,7 +13,6 @@ import {
 import { FaCcMastercard, FaCcPaypal, FaCcVisa } from "react-icons/fa";
 import { useCart } from "@/contexts/CartContext";
 import { useLang } from "@/contexts/LanguageContext";
-import { useTranslatedText } from "@/hooks/useTranslatedText";
 import { useAuth } from "@/contexts/AuthContext";
 import CatalogImage from "@/components/CatalogImage";
 import { QtyInput } from "@/components/ProductCartControls";
@@ -29,8 +28,8 @@ import { pricesExcludeVat } from "@/lib/vat-display";
 import { useVatDisplayCountries } from "@/hooks/useVatDisplayCountries";
 
 function CartLineName({ name }: { name: string }) {
-  const label = useTranslatedText(name);
-  return <>{label}</>;
+  // Keep WooCommerce product titles unchanged across languages.
+  return <>{name}</>;
 }
 
 function euro(value: number): string {

@@ -40,6 +40,57 @@ function productHaystack(p: WooProduct): string {
   return `${p.name} ${p.brand ?? ""} ${p.modelLabel ?? ""} ${p.sku ?? ""} ${p.catalogGroup ?? ""} ${p.subcategory ?? ""} ${p.specs?.Model ?? ""} ${(p.categories ?? []).map((c) => c.name).join(" ")}`;
 }
 
+/** Collapse whitespace / case so duplicate SKUs with the same title merge. */
+export function normalizeCatalogTitle(name: string): string {
+  return String(name || "")
+    .normalize("NFKD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, " ")
+    .trim()
+    .replace(/\s+/g, " ");
+}
+
+function catalogRowScore(p: WooProduct): number {
+  let score = 0;
+  if (p.cloudId) score += 8;
+  if ((p.sku || "").trim()) score += 4;
+  if (getPrimaryImageUrl(p)) score += 2;
+  if (p.stock_status === "instock") score += 1;
+  return score;
+}
+
+/**
+ * Drop duplicate catalog rows that share the same id/cloudId or the same
+ * normalized title (common for re-imported CAMERA LENS colour SKUs).
+ */
+export function dedupeCatalogProducts(products: WooProduct[]): WooProduct[] {
+  const byId = new Set<string>();
+  const byTitle = new Map<string, WooProduct>();
+  const order: string[] = [];
+  for (const p of products) {
+    const idKey = String(p.cloudId || p.id || "");
+    if (idKey && byId.has(idKey)) continue;
+    if (idKey) byId.add(idKey);
+    const titleKey = normalizeCatalogTitle(p.name || "");
+    if (!titleKey) {
+      order.push(idKey || `anon:${order.length}`);
+      byTitle.set(order[order.length - 1], p);
+      continue;
+    }
+    const prev = byTitle.get(titleKey);
+    if (!prev) {
+      byTitle.set(titleKey, p);
+      order.push(titleKey);
+      continue;
+    }
+    if (catalogRowScore(p) > catalogRowScore(prev)) {
+      byTitle.set(titleKey, p);
+    }
+  }
+  return order.map((k) => byTitle.get(k)!).filter(Boolean);
+}
+
 /** Keep iPhone 15 from matching iPhone 15 Pro / Plus / Pro Max. Short Galaxy/Redmi titles still match. */
 export function productBelongsToModel(p: WooProduct, modelLabel: string, brand = ""): boolean {
   if (brand && p.brand && !brandsCompatible(brand, p.brand) && titleConflictsWithBrand(`${p.name} ${p.brand}`, brand)) {

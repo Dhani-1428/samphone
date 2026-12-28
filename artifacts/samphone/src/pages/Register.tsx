@@ -15,6 +15,7 @@ import { useLang } from "@/contexts/LanguageContext";
 import { nextPathFromSearch } from "@/lib/safeRedirect";
 import { registerWithSharedIdentity } from "@/lib/shared-identity-auth";
 import { patchCloudProfile } from "@/lib/samphone-cloud";
+import { validatePasswordStrength } from "@/lib/password-policy";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 
@@ -102,7 +103,7 @@ export default function Register() {
       setError(t("reg_invalid_phone"));
       return;
     }
-    if (password.length < 8) {
+    if (validatePasswordStrength(password)) {
       setError(t("reg_password_min"));
       return;
     }

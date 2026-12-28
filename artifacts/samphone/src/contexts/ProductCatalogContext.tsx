@@ -176,30 +176,37 @@ export function ProductCatalogProvider({ children }: { children: ReactNode }) {
           firstHasMore = first.value.hasMore;
           setProducts(firstBatch);
           writeCache(firstBatch);
+          setError(null);
         } else {
-          const e = first.reason;
-          const msg =
-            e instanceof WooCommerceFetchError
-              ? e.message
-              : e instanceof Error
+          // Keep cached products painted — never flash a fetch/network error over a working grid.
+          if (productsLenRef.current === 0) {
+            const e = first.reason;
+            const raw =
+              e instanceof WooCommerceFetchError
                 ? e.message
-                : "Unknown error";
-          setError(msg);
-          if (productsLenRef.current === 0) setProducts([]);
+                : e instanceof Error
+                  ? e.message
+                  : "Unknown error";
+            const soft =
+              /failed to fetch|network|internal server error|temporarily busy|paused after hostinger|load failed/i.test(
+                raw,
+              )
+                ? "Catalog is warming up. Retry in a moment."
+                : raw;
+            setError(soft);
+            setProducts([]);
+          } else {
+            setError(null);
+          }
         }
 
         if (cr.status === "fulfilled") {
           setCategories(cr.value);
           writeCategoryCache(cr.value);
+          setCategoriesError(null);
         } else {
-          const e = cr.reason;
-          const msg =
-            e instanceof WooCommerceFetchError
-              ? e.message
-              : e instanceof Error
-                ? e.message
-                : "Unknown error";
-          setCategoriesError(msg);
+          // Keep last good category list; never surface raw fetch failures.
+          setCategoriesError(null);
         }
       } finally {
         if (mounted.current && blocking) setLoading(false);

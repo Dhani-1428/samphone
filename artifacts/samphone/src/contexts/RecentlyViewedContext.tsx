@@ -86,7 +86,14 @@ export function RecentlyViewedProvider({ children }: { children: ReactNode }) {
 
 export function useRecentlyViewed() {
   const ctx = useContext(RecentlyViewedContext);
-  if (!ctx)
-    throw new Error("useRecentlyViewed must be used within RecentlyViewedProvider");
+  // Soft empty defaults outside provider — never throw (that blanked/blinked the shop).
+  if (!ctx) {
+    return {
+      keys: [],
+      products: [],
+      recordView: () => {},
+      clear: () => {},
+    } satisfies RecentlyViewedContextValue;
+  }
   return ctx;
 }

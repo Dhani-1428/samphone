@@ -28,6 +28,7 @@ import {
   classifyModelProduct,
   displayBrandName,
   modelSearchNames,
+  dedupeCatalogProducts,
   productBelongsToModel,
   productConflictsWithModelPage,
   splitModelCatalog,
@@ -263,12 +264,14 @@ export default function ModelCatalogPage() {
           seen.add(key);
           out.push(p);
         }
-        return out;
+        return dedupeCatalogProducts(out);
       }
-      return products.filter(
-        (p) =>
-          productBelongsToModel(p, familyLabel, brand) ||
-          productBelongsToModel(p, `${brandLabel} ${familyLabel}`, brand),
+      return dedupeCatalogProducts(
+        products.filter(
+          (p) =>
+            productBelongsToModel(p, familyLabel, brand) ||
+            productBelongsToModel(p, `${brandLabel} ${familyLabel}`, brand),
+        ),
       );
     })();
     // Keep placeholder-only SKUs — backend model membership already includes them.

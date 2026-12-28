@@ -20,7 +20,7 @@ export function preferSizedUpload(src: string, size: CatalogImageSize = "card"):
   const raw = (src || "").trim();
   if (!raw || raw.startsWith("data:") || raw.startsWith("/banners/")) return raw;
   if (size === "original") return preferOriginalUpload(raw);
-  if (!/\/wp-content\/uploads\//i.test(raw) && !/samphone\.pt/i.test(raw)) {
+  if (!/\/wp-content\/uploads\//i.test(raw) && !/\/media\//i.test(raw) && !/samphone\.pt/i.test(raw)) {
     return preferOriginalUpload(raw);
   }
   const original = preferOriginalUpload(raw);

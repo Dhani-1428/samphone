@@ -735,14 +735,14 @@ export default function Navbar() {
                 className={navItemClass(location.startsWith("/phones") || location.startsWith("/smartphones"))}
                 onClick={closeMenu}
               >
-                Smartphones
+                {t("nav_smartphones")}
               </Link>
               <Link
                 href="/cards"
                 className={navItemClass(location.startsWith("/cards") || location.startsWith("/group/Cards"))}
                 onClick={closeMenu}
               >
-                Cards
+                {t("nav_cards")}
               </Link>
               <Link
                 href="/tools"
@@ -751,7 +751,7 @@ export default function Navbar() {
                 )}
                 onClick={closeMenu}
               >
-                Tools
+                {t("nav_tools")}
               </Link>
             </div>
           </div>

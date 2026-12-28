@@ -100,6 +100,14 @@ describe("catalog taxonomy", () => {
       classifyCatalogProduct({ name: "Samsung S24 Camera Lens Cover Black" }).category,
       "accessories",
     );
+    assert.equal(
+      classifyCatalogProduct({ name: "IPHONE 16 CAMERA LENS WITH BOX" }).category,
+      "accessories",
+    );
+    assert.equal(
+      classifyCatalogProduct({ name: "SAMSUNG A56 CAMERA LENS PACKAGING BLACK" }).category,
+      "accessories",
+    );
   });
 
   it("keeps parts and accessories in their own sections even with mixed API tags", () => {

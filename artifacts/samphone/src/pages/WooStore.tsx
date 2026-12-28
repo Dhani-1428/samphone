@@ -1,4 +1,4 @@
-import { useMemo } from "react";
+import { useEffect, useMemo } from "react";
 import { AlertCircle, RefreshCw } from "lucide-react";
 import WooProductCard from "@/components/wc/WooProductCard";
 import CatalogLoading from "@/components/CatalogLoading";
@@ -13,10 +13,14 @@ import { sortStorefrontCatalog } from "@/lib/woo-product-filters";
 export default function WooStore() {
   const { t } = useLang();
   const { user } = useAuth();
-  const { products, loading, error, refreshNow, lastUpdated, hasCache, syncingMore } = useProductCatalog();
+  const { products, loading, error, refreshNow, ensureCatalog, lastUpdated, hasCache, syncingMore } = useProductCatalog();
   const configured = hasWooCommerceConfig();
   const listed = useMemo(() => sortStorefrontCatalog(products, user), [products, user]);
   const showBlockingLoader = loading && !hasCache;
+
+  useEffect(() => {
+    void ensureCatalog({ silent: hasCache });
+  }, [ensureCatalog, hasCache]);
 
   return (
     <div className="min-h-screen">
@@ -44,7 +48,7 @@ export default function WooStore() {
               variant="outline"
               size="sm"
               className="h-7 px-2.5"
-              onClick={() => void refreshNow({ silent: true })}
+              onClick={() => void refreshNow({ silent: true, force: true })}
             >
               <RefreshCw className="mr-1 h-3.5 w-3.5" />
               Sync now
@@ -63,7 +67,7 @@ export default function WooStore() {
           <CatalogLoading compact className="mb-4" />
         ) : null}
 
-        {!showBlockingLoader && error && (
+        {!showBlockingLoader && error && listed.length === 0 && (
           <div
             className="mx-auto max-w-md rounded-2xl border border-destructive/30 bg-destructive/5 px-6 py-8 text-center"
             role="alert"
@@ -71,7 +75,7 @@ export default function WooStore() {
             <AlertCircle className="mx-auto mb-3 h-10 w-10 text-destructive" />
             <p className="text-sm font-medium text-foreground">{t("woo_error")}</p>
             <p className="mt-2 text-xs text-muted-foreground">{error}</p>
-            <Button type="button" variant="outline" className="mt-6 gap-2" onClick={() => void refreshNow({ silent: true })}>
+            <Button type="button" variant="outline" className="mt-6 gap-2" onClick={() => void refreshNow({ silent: true, force: true })}>
               <RefreshCw className="h-4 w-4" />
               {t("woo_retry")}
             </Button>
@@ -82,7 +86,7 @@ export default function WooStore() {
           <p className="py-16 text-center text-sm text-muted-foreground">{t("woo_empty")}</p>
         )}
 
-        {!showBlockingLoader && !error && listed.length > 0 && (
+        {!showBlockingLoader && listed.length > 0 && (
           <>
             <ul className="catalog-product-grid">
               {listed.map((p) => (

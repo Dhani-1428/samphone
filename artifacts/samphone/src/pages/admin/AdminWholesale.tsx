@@ -221,26 +221,18 @@ export default function AdminWholesale({
       }
       const list = sortNewestFirst([...byEmail.values()]);
       setUsers(list);
-      if (selectedId) {
-        const selected = list.find((u) => u.id === selectedId);
-        if (selected) {
-          setDiscountDraft(
-            selected.accountDiscountPercent != null ? String(selected.accountDiscountPercent) : "",
-          );
-          setNameDraft(selected.name || "");
-          setPhoneDraft(selected.phone || "");
-          setBusinessDraft(selected.businessName || "");
-          setVatDraft(selected.vatNumber || "");
-          setAddressDraft(selected.companyAddress || "");
-          setRulesDraft(selected.personalPricing ?? []);
-        }
-      }
+      // Do not overwrite drafts while editing — selectUser owns form state.
     } catch (e) {
-      setError(e instanceof Error ? e.message : "Could not load wholesale accounts.");
+      const raw = e instanceof Error ? e.message : "Could not load wholesale accounts.";
+      setError(
+        /failed to fetch|network|internal server error|temporarily busy/i.test(raw)
+          ? "Accounts service is busy. Try again in a moment."
+          : raw,
+      );
     } finally {
       setBusy(false);
     }
-  }, [token, selectedId, lane, user?.token]);
+  }, [token, lane, user?.token]);
 
   useEffect(() => {
     const sync = () => {
@@ -364,12 +356,14 @@ export default function AdminWholesale({
       try {
         const existing = await fetchAdminUserDiscounts(token, selectedId);
         if ((existing.items?.length ?? 0) === 0 && ((pct != null && pct > 0) || rulesDraft.length > 0)) {
+          const ownerEmail = users.find((u) => u.id === selectedId)?.email || "";
           if (pct != null && pct > 0) {
             await createAdminUserDiscount(token, selectedId, {
               discount_type: "percentage",
               discount_value: pct,
               applies_to: "all",
               is_active: true,
+              email: ownerEmail || undefined,
             });
           }
           for (const rule of rulesDraft) {
@@ -384,6 +378,16 @@ export default function AdminWholesale({
                 applies_to: applies,
                 target_ids: applies === "all" ? undefined : [target],
                 is_active: true,
+                email: ownerEmail || undefined,
+              });
+            } else if (rule.amountOffEur != null && rule.amountOffEur > 0) {
+              await createAdminUserDiscount(token, selectedId, {
+                discount_type: "fixed",
+                discount_value: rule.amountOffEur,
+                applies_to: applies,
+                target_ids: applies === "all" ? undefined : [target],
+                is_active: true,
+                email: ownerEmail || undefined,
               });
             }
           }

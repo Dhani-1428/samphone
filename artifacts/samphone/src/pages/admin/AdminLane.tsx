@@ -58,7 +58,7 @@ export default function AdminLane({ channel }: { channel: "b2b" | "b2c" }) {
             Switch between products and customers with the buttons.
           </p>
         </div>
-        <div className="inline-flex rounded-xl bg-[#EEF1F8] p-1">
+        <div className="admin-seg inline-flex rounded-xl bg-[#EEF1F8] p-1">
           <button
             type="button"
             onClick={() => setView("products")}

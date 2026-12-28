@@ -84,11 +84,16 @@ function isLikelyAccessory(name: string): boolean {
   ) {
     return false;
   }
-  // Open camera lenses / packs are Parts; only kits/protectors/covers stay Accessories.
-  if (/\bcamera\s*lens(?:\s*pack)?\b/i.test(name) && !/\b(3[\s-]*in[\s-]*1|lens\s*complete|protector|kit|box|(?:camera|lens)\s*cover)\b/i.test(name)) {
+  // Open camera lenses / packs are Parts; only kits/protectors/covers/packaging stay Accessories.
+  if (
+    /\b(?:camera|c[aâ]mara|c[aâ]mera)\s*lens(?:\s*pack)?\b/i.test(name) &&
+    !/\b(3[\s-]*in[\s-]*1|lens\s*complete|protector|(?:camera|c[aâ]mara|c[aâ]mera)\s*lens\s*(?:kit|box|packaging|protector)|(?:camera|lens)\s*cover|lens\s*box|(?:with|in)\s*(?:box|cover|packaging)|boxed|packaging|embalagem)\b/i.test(
+      name,
+    )
+  ) {
     return false;
   }
-  return /\b(cover|case|wallet case|flip cover|silicon soft jelly|jelly|magsafe|charger|charging cable|cable|adapter|earphone|headphone|earbuds?|headset|handsfree|tempered glass|protector|screen protector|camera protector|camera\s*lens\s*(?:protector|kit|box|complete)|(?:camera|lens)\s*cover|film|power bank|holder|mount|car charger|usb-c|type-c|lightning cable)\b/i.test(
+  return /\b(cover|case|wallet case|flip cover|silicon soft jelly|jelly|magsafe|charger|charging cable|cable|adapter|earphone|headphone|earbuds?|headset|handsfree|tempered glass|protector|screen protector|camera protector|(?:camera|c[aâ]mara|c[aâ]mera)\s*lens\s*(?:protector|kit|box|complete|packaging)|(?:camera|lens)\s*cover|film|power bank|holder|mount|car charger|usb-c|type-c|lightning cable)\b/i.test(
     name,
   );
 }

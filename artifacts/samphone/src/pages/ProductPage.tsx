@@ -72,6 +72,7 @@ function formatEuro(value: string | number | null | undefined): string | null {
 function groupHref(group?: string | null, taxonomyTop?: string | null): string | undefined {
   if (taxonomyTop === "parts") return undefined;
   if (taxonomyTop === "accessories") return "/accessories";
+  if (taxonomyTop === "tools") return "/tools";
   const g = (group ?? "").toLowerCase();
   if (!g) return undefined;
   if (g.includes("accessor")) return "/accessories";

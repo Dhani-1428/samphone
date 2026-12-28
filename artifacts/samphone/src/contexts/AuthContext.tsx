@@ -159,6 +159,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       token: safeToken,
       ...profileFields({ ...next, role }),
     };
+    // Sync before React re-render so postLoginPath / AdminGate see admin email immediately.
+    setLiveAuthUser(normalized);
     setUser((prev) => {
       const merged: AuthUser = { ...normalized };
       // Partial session updates (e.g. Clerk sync) must not wipe VAT country / language.

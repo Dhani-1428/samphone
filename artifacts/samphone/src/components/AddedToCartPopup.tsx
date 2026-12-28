@@ -6,7 +6,6 @@ import CatalogImage from "@/components/CatalogImage";
 import { useAuth } from "@/contexts/AuthContext";
 import { useCart } from "@/contexts/CartContext";
 import { useLang } from "@/contexts/LanguageContext";
-import { useTranslatedText } from "@/hooks/useTranslatedText";
 import { useProductCatalog } from "@/contexts/ProductCatalogContext";
 import { buildCartLinePreview, buildWooProductMap } from "@/lib/cart-line-preview";
 import { fetchCloudProductByWcId } from "@/lib/samphone-cloud";
@@ -42,7 +41,7 @@ export default function AddedToCartPopup() {
     fetched?.name ||
     catalogLine?.name ||
     "";
-  const displayName = useTranslatedText(name);
+  const displayName = name;
   const img =
     lastAdded?.img ||
     fetched?.img ||

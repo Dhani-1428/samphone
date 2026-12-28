@@ -13,11 +13,11 @@ export function setLiveAuthUser(user: LiveAuth | null) {
   liveUser = user;
 }
 
-/** Only the store admin email with role admin. Email alone or role alone is never enough. */
+/** Store admin inbox. Role admin preferred; empty role still counts right after login sync. */
 export function isAdminUser(user?: { email?: string | null; role?: string | null } | null): boolean {
   const email = (user?.email || "").trim().toLowerCase();
   const role = (user?.role || "").trim().toLowerCase();
-  return email === STORE_ADMIN_EMAIL && role === "admin";
+  return email === STORE_ADMIN_EMAIL && (role === "admin" || role === "");
 }
 
 export function isStoreAdminSession(): boolean {

@@ -67,11 +67,17 @@ function testScreenGlass(h: string): boolean {
 function testCameraLens(h: string): boolean {
   // Accessory bucket: boxed / cover / protector / 3-in-1 kits only (open lenses are Parts).
   if (/\b(front\s*camera|rear\s*camera|back\s*camera|camera\s*module)\b/i.test(h)) return false;
-  if (/\bcamera\s*lens\s*pack\b/i.test(h)) return false;
-  if (!/\b(3[\s-]*in[\s-]*1|lens\s*complete|protector|kit|box|(?:camera|lens)\s*cover)\b/i.test(h)) {
+  if (/\b(?:camera|c[aâ]mara|c[aâ]mera)\s*lens\s*pack\b/i.test(h)) return false;
+  if (
+    !/\b(3[\s-]*in[\s-]*1|lens\s*complete|lens\s*protect|protector|(?:camera|c[aâ]mara|c[aâ]mera)\s*lens\s*(?:kit|box|packaging|protector)|(?:camera|lens)\s*cover|lens\s*box|lens\s*kit|(?:with|in)\s*(?:box|cover|packaging)|boxed|packaging|embalagem)\b/i.test(
+      h,
+    )
+  ) {
     return false;
   }
-  return /\b(camera\s*lens|lente\s*c[aâ]mara|lens\s*ring|camera\s*glass|lens\s*glass|camera\s*cover)\b/i.test(h);
+  return /\b((?:camera|c[aâ]mara|c[aâ]mera)\s*lens|lente\s*c[aâ]mara|lens\s*ring|camera\s*glass|lens\s*glass|camera\s*cover)\b/i.test(
+    h,
+  );
 }
 
 function testCables(h: string): boolean {

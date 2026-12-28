@@ -61,12 +61,13 @@ export function LanguageProvider({ children }: { children: ReactNode }) {
     localStorage.setItem("samphone-lang", l);
     if (opts?.fromUser) markLangSetByUser();
     document.documentElement.lang = l;
-    document.documentElement.dir = l === "ur" || l === "pa" ? "rtl" : "ltr";
+    // Only Urdu is RTL among supported langs (Punjabi Gurmukhi + Hindi are LTR).
+    document.documentElement.dir = l === "ur" ? "rtl" : "ltr";
   }, []);
 
   useEffect(() => {
     document.documentElement.lang = lang;
-    document.documentElement.dir = lang === "ur" || lang === "pa" ? "rtl" : "ltr";
+    document.documentElement.dir = lang === "ur" ? "rtl" : "ltr";
   }, [lang]);
 
   const t = useCallback(

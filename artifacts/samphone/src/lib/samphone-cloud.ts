@@ -93,12 +93,24 @@ type ListEnvelope<T> = { items?: T[]; total?: number; has_more?: boolean };
 function formatFastApiError(text: string, status: number): string {
   const trimmed = text.trim();
   if (status === 429) return "Too many attempts. Please wait a minute and try again.";
+  if (status === 502 || status === 503 || status === 504) {
+    return "Service is temporarily busy. Please try again in a moment.";
+  }
+  if (status >= 500 || /^internal server error$/i.test(trimmed)) {
+    return "Something went wrong on the server. Please try again.";
+  }
   if (/^<!doctype html/i.test(trimmed) || /^<html/i.test(trimmed)) {
     return "The account service is temporarily unavailable. Please try again.";
   }
   try {
     const parsed = JSON.parse(trimmed) as { detail?: unknown };
-    if (typeof parsed.detail === "string" && parsed.detail.trim()) return parsed.detail;
+    if (typeof parsed.detail === "string" && parsed.detail.trim()) {
+      const d = parsed.detail.trim();
+      if (/paused after hostinger|max_connections_per_hour|temporarily busy/i.test(d)) {
+        return "Service is temporarily busy. Please try again in a moment.";
+      }
+      return d;
+    }
     if (Array.isArray(parsed.detail)) {
       return parsed.detail
         .map((row) => {
@@ -111,6 +123,9 @@ function formatFastApiError(text: string, status: number): string {
     }
   } catch {
     /* not JSON */
+  }
+  if (/failed to fetch|networkrequestfailed|load failed|network error/i.test(trimmed)) {
+    return "Network hiccup. Please try again.";
   }
   return trimmed || `Request failed with status ${status}`;
 }
@@ -498,6 +513,16 @@ function hashString(s: string): number {
   return h === 0 ? 1 : h;
 }
 
+function normalizeTitleKey(name: string): string {
+  return String(name || "")
+    .normalize("NFKD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, " ")
+    .trim()
+    .replace(/\s+/g, " ");
+}
+
 function mapItems(raw: unknown): WooProduct[] {
   const items = Array.isArray(raw)
     ? raw
@@ -506,12 +531,16 @@ function mapItems(raw: unknown): WooProduct[] {
       : [];
   const out: WooProduct[] = [];
   const seen = new Set<string>();
+  const seenTitle = new Set<string>();
   for (const row of items) {
     const p = mapCloudProduct(row as CloudProduct);
     if (!p) continue;
     const key = p.cloudId || `wc:${p.id}:${p.slug || p.name}`;
     if (seen.has(key)) continue;
+    const titleKey = normalizeTitleKey(p.name || "");
+    if (titleKey && seenTitle.has(titleKey)) continue;
     seen.add(key);
+    if (titleKey) seenTitle.add(titleKey);
     out.push(p);
   }
   return out;
@@ -1129,12 +1158,16 @@ function productDedupeKey(p: WooProduct): string {
 
 function mergeWooProducts(lists: WooProduct[][]): WooProduct[] {
   const seen = new Set<string>();
+  const seenTitle = new Set<string>();
   const out: WooProduct[] = [];
   for (const list of lists) {
     for (const p of list) {
       const key = productDedupeKey(p);
       if (seen.has(key)) continue;
+      const titleKey = normalizeTitleKey(p.name || "");
+      if (titleKey && seenTitle.has(titleKey)) continue;
       seen.add(key);
+      if (titleKey) seenTitle.add(titleKey);
       out.push(p);
     }
   }
@@ -1152,6 +1185,7 @@ export async function fetchCloudAllProducts(
 ): Promise<WooProduct[]> {
   const all: WooProduct[] = [];
   const seen = new Set<string>();
+  const seenTitle = new Set<string>();
   let offset = 0;
   const pageSize = CLOUD_PAGE_SIZE;
   let catalogTotal = 0;
@@ -1166,7 +1200,10 @@ export async function fetchCloudAllProducts(
     for (const p of items) {
       const key = productDedupeKey(p);
       if (seen.has(key)) continue;
+      const titleKey = normalizeTitleKey(p.name || "");
+      if (titleKey && seenTitle.has(titleKey)) continue;
       seen.add(key);
+      if (titleKey) seenTitle.add(titleKey);
       all.push(p);
     }
     onProgress?.(all, catalogTotal || all.length);
@@ -1314,7 +1351,7 @@ type ModelCatalogCacheEntry = { items: WooProduct[]; savedAt: number };
 const modelCatalogMemory = new Map<string, ModelCatalogCacheEntry>();
 /** Keep model lists warm briefly; admin catalog edits must not stick for a whole tab session. */
 const MODEL_CATALOG_TTL_MS = 60_000;
-const MODEL_CACHE_PREFIX = "samphone-model-catalog-v9-lens:";
+const MODEL_CACHE_PREFIX = "samphone-model-catalog-v10-dedupe:";
 const MODEL_CACHE_LEGACY_PREFIXES = [
   "samphone-model-catalog-v1:",
   "samphone-model-catalog-v2:",
@@ -1323,6 +1360,7 @@ const MODEL_CACHE_LEGACY_PREFIXES = [
   "samphone-model-catalog-v5:",
   "samphone-model-catalog-v6:",
   "samphone-model-catalog-v7:",
+  "samphone-model-catalog-v9-lens:",
 ];
 
 function readModelSessionCache(cacheKey: string): WooProduct[] {
@@ -2476,9 +2514,14 @@ export async function fetchAdminWholesaleRequests(authToken: string): Promise<Ad
   );
 }
 
-export async function fetchAdminUserDiscounts(authToken: string, userId: string): Promise<{ items: unknown[] }> {
+export async function fetchAdminUserDiscounts(
+  authToken: string,
+  userId: string,
+  email?: string,
+): Promise<{ items: unknown[] }> {
   try {
-    const data = await cloudFetchJson<unknown>(`/admin/users/${encodeURIComponent(userId)}/discounts`, {
+    const q = email && email.includes("@") ? `?email=${encodeURIComponent(email)}` : "";
+    const data = await cloudFetchJson<unknown>(`/admin/users/${encodeURIComponent(userId)}/discounts${q}`, {
       headers: { Authorization: `Bearer ${authToken}` },
     });
     if (data && typeof data === "object" && Array.isArray((data as { items?: unknown }).items)) {
@@ -2500,6 +2543,17 @@ export async function createAdminUserDiscount(
     method: "POST",
     headers: { Authorization: `Bearer ${authToken}`, "Content-Type": "application/json" },
     body: JSON.stringify(body),
+  });
+}
+
+/** Site-wide discount for every signed-in customer (`user_id=__all__`). */
+export async function createAdminGlobalDiscount(
+  authToken: string,
+  body: Record<string, unknown>,
+): Promise<void> {
+  return createAdminUserDiscount(authToken, "__all__", {
+    ...body,
+    reason: body.reason || "Site-wide discount (all customers)",
   });
 }
 

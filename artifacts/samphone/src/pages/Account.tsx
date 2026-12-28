@@ -74,19 +74,7 @@ function cloudToStoredOrder(o: CloudOrder): StoredOrder {
 }
 
 function AccountRouteFallback() {
-  useEffect(() => {
-    try {
-      if (sessionStorage.getItem("samphone-reload-account") !== "1") {
-        sessionStorage.setItem("samphone-reload-account", "1");
-        window.location.replace(`/account?_r=${Date.now()}`);
-      } else {
-        sessionStorage.removeItem("samphone-reload-account");
-        window.location.replace("/");
-      }
-    } catch {
-      window.location.replace("/");
-    }
-  }, []);
+  // Soft empty fallback only — never auto-reload (that blinked the shop).
   return null;
 }
 

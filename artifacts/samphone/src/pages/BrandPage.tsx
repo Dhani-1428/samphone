@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState, type InputHTMLAttributes } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { useParams } from "wouter";
 import { motion } from "framer-motion";
 import { ChevronDown, ChevronUp, Search, Sparkles, Wrench } from "lucide-react";
@@ -7,8 +7,6 @@ import CatalogLoading from "@/components/CatalogLoading";
 import { CatalogSectionHeading, CatalogTypeChip } from "@/components/CatalogPageChrome";
 import { useProductCatalog } from "@/contexts/ProductCatalogContext";
 import { useLang } from "@/contexts/LanguageContext";
-import { useTranslatedText } from "@/hooks/useTranslatedText";
-import TranslatedText from "@/components/TranslatedText";
 import { useAuth } from "@/contexts/AuthContext";
 import { hasWooCommerceConfig } from "@/config/woocommerce";
 import {
@@ -23,6 +21,7 @@ import type { WooProduct } from "@/lib/woocommerce";
 import { fetchCloudProductsForModel, fetchCloudAllProducts, peekModelCatalogMemory } from "@/lib/samphone-cloud";
 import {
   modelSearchNames,
+  dedupeCatalogProducts,
   productBelongsToModel,
   productConflictsWithModelPage,
   splitModelCatalog,
@@ -78,7 +77,7 @@ function mergeProducts(...lists: WooProduct[][]): WooProduct[] {
       out.push(p);
     }
   }
-  return out;
+  return dedupeCatalogProducts(out);
 }
 
 type SortKey = "newest" | "price-asc" | "price-desc" | "name-asc";
@@ -137,11 +136,6 @@ function modelsFromProducts(products: WooProduct[], family: BrandNavFamily | nul
     .sort((a, b) => compareModelSerial(a.label, b.label));
 }
 
-function Ph({ text, ...rest }: { text: string } & InputHTMLAttributes<HTMLInputElement>) {
-  const placeholder = useTranslatedText(text);
-  return <input {...rest} placeholder={placeholder} />;
-}
-
 function FilterSection({
   title,
   children,
@@ -152,7 +146,6 @@ function FilterSection({
   defaultOpen?: boolean;
 }) {
   const [open, setOpen] = useState(defaultOpen);
-  const heading = useTranslatedText(title);
   return (
     <div className="border-b border-black/[0.07] pb-4">
       <button
@@ -160,7 +153,7 @@ function FilterSection({
         className="flex w-full items-center justify-between py-3 text-[13px] font-bold uppercase tracking-wide text-black"
         onClick={() => setOpen((v) => !v)}
       >
-        {heading}
+        {title}
         {open ? <ChevronUp className="h-4 w-4" /> : <ChevronDown className="h-4 w-4" />}
       </button>
       {open && <div className="mt-1 space-y-2">{children}</div>}
@@ -179,6 +172,7 @@ function Sidebar({
   families: BrandNavFamily[];
   models: BrandNavModel[];
 }) {
+  const { t } = useLang();
   const [modelQuery, setModelQuery] = useState("");
   const visibleModels = useMemo(() => {
     const q = modelQuery.trim().toLowerCase();
@@ -189,24 +183,24 @@ function Sidebar({
   return (
     <div className="rounded-xl border border-black/[0.08] bg-white p-4 shadow-sm">
       <div className="mb-3 flex items-center justify-between">
-        <span className="text-[15px] font-bold text-black">Filters</span>
+        <span className="text-[15px] font-bold text-black">{t("brand_filters")}</span>
         <button
           type="button"
           className="text-[12px] text-sam hover:underline"
           onClick={() => onChange({ ...EMPTY_FILTERS })}
         >
-          Clear all
+          {t("brand_clear_all")}
         </button>
       </div>
 
         {families.length > 0 && (
-          <FilterSection title="Family">
+          <FilterSection title={t("brand_family")}>
             <div className="flex flex-wrap gap-2">
               <CatalogTypeChip
                 active={filters.family == null}
                 onClick={() => onChange({ ...filters, family: null, model: null })}
               >
-                All
+                {t("brand_all")}
               </CatalogTypeChip>
               {families.map((f) => (
                 <CatalogTypeChip
@@ -228,12 +222,12 @@ function Sidebar({
         )}
 
         {models.length > 0 && (
-          <FilterSection title="Model" defaultOpen>
+          <FilterSection title={t("brand_filter_model")} defaultOpen>
             <label className="relative mb-2 block">
               <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-neutral-400" />
-              <Ph
+              <input
                 type="search"
-                text="Search models"
+                placeholder={t("brand_search_models")}
                 value={modelQuery}
                 onChange={(e) => setModelQuery(e.target.value)}
                 className="w-full rounded-md border border-black/[0.12] py-1.5 pl-8 pr-2 text-sm focus:outline-none focus:ring-1 focus:ring-sam"
@@ -248,7 +242,7 @@ function Sidebar({
                   onChange={() => onChange({ ...filters, model: null })}
                   className="accent-sam"
                 />
-                <span><TranslatedText text="All models" /></span>
+                <span>{t("brand_all_models")}</span>
               </label>
               {visibleModels.map((m) => (
                 <label key={m.id} className="flex cursor-pointer items-start gap-2 rounded-lg border border-black/[0.08] bg-white px-3 py-1.5 text-sm">
@@ -266,7 +260,7 @@ function Sidebar({
           </FilterSection>
         )}
 
-        <FilterSection title="Availability">
+        <FilterSection title={t("brand_availability")}>
           <div className="flex flex-wrap gap-4">
             <label className="flex cursor-pointer items-center gap-2 text-sm">
               <input
@@ -275,7 +269,7 @@ function Sidebar({
                 onChange={(e) => onChange({ ...filters, inStock: e.target.checked })}
                 className="accent-sam"
               />
-              <TranslatedText text="In stock only" />
+              {t("brand_in_stock_only")}
             </label>
             <label className="flex cursor-pointer items-center gap-2 text-sm">
               <input
@@ -284,16 +278,16 @@ function Sidebar({
                 onChange={(e) => onChange({ ...filters, onSale: e.target.checked })}
                 className="accent-sam"
               />
-              <TranslatedText text="On sale" />
+              {t("brand_on_sale")}
             </label>
           </div>
         </FilterSection>
 
-        <FilterSection title="Price range">
+        <FilterSection title={t("brand_price_range")}>
           <div className="flex items-center gap-2">
-            <Ph
+            <input
               type="number"
-              text="Min"
+              placeholder={t("brand_min")}
               value={filters.minPrice ?? ""}
               onChange={(e) =>
                 onChange({
@@ -304,9 +298,9 @@ function Sidebar({
               className="w-full rounded-md border border-black/[0.12] px-2 py-1.5 text-sm focus:outline-none focus:ring-1 focus:ring-sam"
             />
             <span className="text-muted-foreground">–</span>
-            <Ph
+            <input
               type="number"
-              text="Max"
+              placeholder={t("brand_max")}
               value={filters.maxPrice ?? ""}
               onChange={(e) =>
                 onChange({
@@ -320,11 +314,6 @@ function Sidebar({
         </FilterSection>
     </div>
   );
-}
-
-function Opt({ value, text }: { value: string; text: string }) {
-  const label = useTranslatedText(text);
-  return <option value={value}>{label}</option>;
 }
 
 function SortBar({
@@ -341,18 +330,16 @@ function SortBar({
     <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
       <p className="text-sm text-muted-foreground">{t("accessory_product_count", { count: total })}</p>
       <div className="flex items-center gap-2">
-        <span className="text-sm text-muted-foreground">
-          <TranslatedText text="Sort:" />
-        </span>
+        <span className="text-sm text-muted-foreground">{t("brand_sort")}</span>
         <select
           value={sort}
           onChange={(e) => onSort(e.target.value as SortKey)}
           className="rounded-md border border-black/[0.12] bg-white px-2 py-1.5 text-sm focus:outline-none focus:ring-1 focus:ring-sam"
         >
-          <Opt value="newest" text="Recommended" />
-          <Opt value="price-asc" text="Price: low → high" />
-          <Opt value="price-desc" text="Price: high → low" />
-          <Opt value="name-asc" text="Name A–Z" />
+          <option value="newest">{t("brand_sort_recommended")}</option>
+          <option value="price-asc">{t("brand_sort_price_asc")}</option>
+          <option value="price-desc">{t("brand_sort_price_desc")}</option>
+          <option value="name-asc">{t("brand_sort_name_asc")}</option>
         </select>
       </div>
     </div>
@@ -628,17 +615,17 @@ export default function BrandPage() {
           <CatalogLoading className="rounded-xl border border-black/[0.06] bg-white shadow-sm" />
         ) : !woo ? (
           <p className="py-16 text-center text-muted-foreground">
-            <TranslatedText text="No store connected yet." />
+            {t("brand_no_store")}
           </p>
         ) : displayProducts.length === 0 ? (
           <div className="py-16 text-center">
-            <p className="text-muted-foreground"><TranslatedText text="No products match your filters." /></p>
+            <p className="text-muted-foreground">{t("brand_no_match")}</p>
             <button
               type="button"
               className="mt-3 text-sm text-sam hover:underline"
               onClick={() => setFilters({ ...EMPTY_FILTERS })}
             >
-              <TranslatedText text="Clear filters" />
+              {t("brand_clear_filters")}
             </button>
           </div>
         ) : selectedModel ? (

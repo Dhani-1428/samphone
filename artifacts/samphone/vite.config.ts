@@ -37,6 +37,11 @@ export default defineConfig(async ({ mode }) => {
       target: env.VITE_PRICING_API_PROXY ?? "http://127.0.0.1:8080",
       changeOrigin: true,
     },
+    "/media": {
+      target: env.VITE_SAMPHONE_CLOUD_ORIGIN ?? "http://127.0.0.1:8006",
+      changeOrigin: true,
+      secure: false,
+    },
   };
 
   return {

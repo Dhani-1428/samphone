@@ -63,6 +63,7 @@ export default function CheckoutPage() {
   const [vatNumber, setVatNumber] = useState(user?.vatNumber ?? "");
   const [notes, setNotes] = useState("");
   const [shipping, setShipping] = useState<CheckoutShipMethod>("dpd_ponto");
+  const [pickupPay, setPickupPay] = useState<"cash" | "stripe">("cash");
   const [pontos, setPontos] = useState<DpdPonto[]>([]);
   const [pontosBusy, setPontosBusy] = useState(false);
   const [pontosError, setPontosError] = useState<string | null>(null);
@@ -232,7 +233,7 @@ export default function CheckoutPage() {
       setCheckoutError(t("checkout_dpd_ponto_required"));
       return;
     }
-    const paymentMethod = shipping === "pickup" ? "pay_in_store" : "card";
+    const paymentMethod = shipping === "pickup" && pickupPay === "cash" ? "pay_in_store" : "card";
     const draft: CheckoutDraft = {
       items: payload,
       full_name: fullName.trim(),
@@ -564,7 +565,37 @@ export default function CheckoutPage() {
                   };
                 })}
                 pontoPanel={
-                  shipping === "dpd_ponto" ? (
+                  shipping === "pickup" ? (
+                    <div className="space-y-2 rounded-2xl border border-[#D6E2F7] bg-[#F7F9FD] p-3">
+                      <p className="text-xs font-semibold text-[#121826]">{t("checkout_pickup_pay_title")}</p>
+                      <label className="flex cursor-pointer gap-2 rounded-xl border border-transparent bg-white px-2.5 py-2 text-sm hover:border-[#243f9f]/40 has-[:checked]:border-[#243f9f]">
+                        <input
+                          type="radio"
+                          name="pickup_pay"
+                          className="mt-1"
+                          checked={pickupPay === "cash"}
+                          onChange={() => setPickupPay("cash")}
+                        />
+                        <span>
+                          <span className="block font-medium text-[#111111]">{t("checkout_pickup_pay_cash")}</span>
+                          <span className="block text-xs text-[#6b7280]">{t("checkout_pickup_pay_cash_sub")}</span>
+                        </span>
+                      </label>
+                      <label className="flex cursor-pointer gap-2 rounded-xl border border-transparent bg-white px-2.5 py-2 text-sm hover:border-[#243f9f]/40 has-[:checked]:border-[#243f9f]">
+                        <input
+                          type="radio"
+                          name="pickup_pay"
+                          className="mt-1"
+                          checked={pickupPay === "stripe"}
+                          onChange={() => setPickupPay("stripe")}
+                        />
+                        <span>
+                          <span className="block font-medium text-[#111111]">{t("checkout_pickup_pay_stripe")}</span>
+                          <span className="block text-xs text-[#6b7280]">{t("checkout_pickup_pay_stripe_sub")}</span>
+                        </span>
+                      </label>
+                    </div>
+                  ) : shipping === "dpd_ponto" ? (
                     <div className="space-y-2 rounded-2xl border border-[#D6E2F7] bg-[#F7F9FD] p-3">
                       <p className="text-xs text-[#3D4A63]">{t("checkout_dpd_ponto_hint")}</p>
                       {pontosBusy ? (

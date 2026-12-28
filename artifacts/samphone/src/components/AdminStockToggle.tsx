@@ -67,7 +67,10 @@ export default function AdminStockToggle({
 
   return (
     <div
-      className={cn("inline-flex w-fit max-w-full shrink-0 self-start rounded-lg bg-[#EEF1F8] p-0.5", className)}
+      className={cn(
+        "admin-seg inline-flex w-fit max-w-full shrink-0 self-start rounded-lg bg-[#EEF1F8] p-0.5",
+        className,
+      )}
       onClick={(e) => e.stopPropagation()}
       role="group"
       aria-label="Stock status"

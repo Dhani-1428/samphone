@@ -21,7 +21,7 @@ import { Button } from "@/components/ui/button";
 import { useAuth } from "@/contexts/AuthContext";
 import { useLang } from "@/contexts/LanguageContext";
 import { hideStoreCart } from "@/lib/storefront-preview";
-import { useTranslatedHtml, useTranslatedText } from "@/hooks/useTranslatedText";
+import { displayCatalogTitle } from "@/lib/catalog-title-display";
 import { useWishlist } from "@/contexts/WishlistContext";
 import { whatsappChatHref } from "@/lib/whatsapp";
 import { cn } from "@/lib/utils";
@@ -79,10 +79,12 @@ export default function ProductDetailLayout({
   buyExtra?: ReactNode;
   maxQty?: number;
 }) {
-  const { t } = useLang();
-  const displayTitle = useTranslatedText(title);
-  const displayExcerpt = useTranslatedText(excerpt);
-  const displayHtml = useTranslatedHtml(descriptionHtml);
+  const { t, lang } = useLang();
+  // Brands/models stay Latin; hi/pa/ur phonetic descriptors only (not meaning MT).
+  const displayTitle = displayCatalogTitle(title, lang);
+  // Catalog body copy: keep source language — do not MT product descriptions.
+  const displayExcerpt = excerpt?.trim() || "";
+  const displayHtml = descriptionHtml || null;
   const { user } = useAuth();
   const { toggle: wishToggle, has: wishHas } = useWishlist();
   const [loc] = useLocation();
@@ -157,7 +159,7 @@ export default function ProductDetailLayout({
             </div>
 
             {displayExcerpt ? (
-              <p className="product-card-copy mt-4 text-[15px] uppercase leading-relaxed tracking-[0.08em] text-black">
+              <p className="product-spec-excerpt product-card-copy mt-4 text-[15px] uppercase leading-relaxed tracking-[0.08em] text-[#F2AA3E]">
                 {displayExcerpt}
               </p>
             ) : null}
@@ -175,7 +177,7 @@ export default function ProductDetailLayout({
                       key={`${idx}-${row.label}`}
                       className="grid grid-cols-[8.5rem_1fr] gap-3 border-b border-black/[0.05] px-4 py-2.5 text-sm last:border-0"
                     >
-                      <dt className="text-[#333333]">{row.label}</dt>
+                      <dt className="product-spec-label text-[#F2AA3E]">{row.label}</dt>
                       <dd className="font-medium text-navy">{row.value}</dd>
                     </div>
                   ))}
@@ -353,7 +355,7 @@ export default function ProductDetailLayout({
           {tab === "desc" ? (
             displayHtml ? (
               <div
-                className="product-page-copy prose prose-neutral max-w-none text-[15px] font-medium leading-relaxed text-black prose-headings:font-[Roboto] prose-headings:text-[15px] prose-headings:font-medium prose-headings:uppercase prose-headings:tracking-[0.08em] prose-headings:text-black prose-p:text-[15px] prose-p:font-medium prose-p:text-black prose-li:text-[15px] prose-li:font-medium prose-li:text-black prose-strong:font-medium prose-strong:text-black prose-a:text-black prose-li:marker:text-black"
+                className="product-desc-copy product-page-copy prose prose-neutral max-w-none text-[15px] font-medium leading-relaxed text-black prose-headings:font-[Roboto] prose-headings:text-[15px] prose-headings:font-medium prose-headings:uppercase prose-headings:tracking-[0.08em] prose-headings:text-black prose-p:text-[15px] prose-p:font-medium prose-p:text-black prose-li:text-[15px] prose-li:font-medium prose-li:text-black prose-strong:font-medium prose-strong:text-[#F2AA3E] prose-a:text-black prose-li:marker:text-[#F2AA3E]"
                 dangerouslySetInnerHTML={{ __html: displayHtml }}
               />
             ) : (
@@ -368,7 +370,7 @@ export default function ProductDetailLayout({
                 <tbody>
                   {specRows.map((row, idx) => (
                     <tr key={`info-${idx}`} className="border-b border-black/[0.06]">
-                      <th className="w-[40%] py-2.5 pr-4 text-left font-medium text-[#333333]">{row.label}</th>
+                      <th className="product-spec-label w-[40%] py-2.5 pr-4 text-left font-medium text-[#F2AA3E]">{row.label}</th>
                       <td className="py-2.5 text-navy">{row.value}</td>
                     </tr>
                   ))}

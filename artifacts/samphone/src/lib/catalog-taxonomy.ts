@@ -156,6 +156,18 @@ export function isCameraLensPackPart(n: string): boolean {
   return new RegExp(String.raw`\b${CAMERA_WORD}\s*lens\s*pack\b`, "i").test(n);
 }
 
+/** Retail packaging / cover / kit signals (not spare ``CAMERA LENS PACK``). */
+const CAMERA_LENS_PACKAGED_RE = new RegExp(
+  String.raw`\b(?:` +
+    String.raw`3[\s-]*in[\s-]*1|lens\s*complete|${CAMERA_WORD}\s*lens\s*complete|lens\s*protect|protector|` +
+    String.raw`${CAMERA_WORD}\s*lens\s*(?:protector|kit|box|packaging)|` +
+    String.raw`${CAMERA_WORD}\s*lens\s*(?:with\s*)?(?:box|cover|packaging)|` +
+    String.raw`(?:camera|lens)\s*cover|lens\s*box|lens\s*kit|` +
+    String.raw`(?:with|in)\s*(?:box|cover|packaging)|boxed|packaging|embalagem` +
+    String.raw`)\b`,
+  "i",
+);
+
 /**
  * Packaged retail camera-lens accessories: 3-in-1 / complete / protector / cover / box kits.
  * Open ``CAMERA LENS`` rings and ``CAMERA LENS PACK`` are Parts — not accessories.
@@ -164,11 +176,7 @@ export function isExternalCameraLensProtector(n: string): boolean {
   if (/\b(front\s*camera|rear\s*camera|back\s*camera|camera\s*module)\b/i.test(n)) return false;
   if (isCameraLensPackPart(n)) return false;
   const lensToken = String.raw`(?:${CAMERA_WORD}\s*lens|lente\s*c[aâ]mara|lens\s*ring|camera\s*glass|lens\s*glass)`;
-  const packaged =
-    /\b(3[\s-]*in[\s-]*1|lens\s*complete|camera\s*lens\s*complete|lens\s*protect|protector|camera\s*lens\s*(?:kit|box)|(?:camera|lens)\s*cover|lens\s*box)\b/i.test(
-      n,
-    );
-  if (!packaged) return false;
+  if (!CAMERA_LENS_PACKAGED_RE.test(n)) return false;
   return (
     new RegExp(String.raw`\b${lensToken}\b`, "i").test(n) ||
     /\b(?:camera|lens)\s*cover\b/i.test(n) ||

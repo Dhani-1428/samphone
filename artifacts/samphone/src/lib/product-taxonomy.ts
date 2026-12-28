@@ -1,5 +1,5 @@
-/** Canonical Parts vs Accessories browse taxonomy. Do not use free-text category strings. */
-export const TOP_CATEGORIES = ["parts", "accessories"] as const;
+/** Canonical Parts vs Accessories vs Tools browse taxonomy. Do not use free-text category strings. */
+export const TOP_CATEGORIES = ["parts", "accessories", "tools"] as const;
 export type TopCategory = (typeof TOP_CATEGORIES)[number];
 
 export const PARTS_SUBCATEGORIES = [
@@ -22,11 +22,15 @@ export const ACCESSORIES_SUBCATEGORIES = [
 ] as const;
 export type AccessoriesSubcategory = (typeof ACCESSORIES_SUBCATEGORIES)[number];
 
-export type BrowseSubcategory = PartsSubcategory | AccessoriesSubcategory;
+export const TOOLS_SUBCATEGORIES = ["repair-tools"] as const;
+export type ToolsSubcategory = (typeof TOOLS_SUBCATEGORIES)[number];
+
+export type BrowseSubcategory = PartsSubcategory | AccessoriesSubcategory | ToolsSubcategory;
 
 export const TOP_CATEGORY_LABELS: Record<TopCategory, string> = {
   parts: "Parts",
   accessories: "Accessories",
+  tools: "Tools",
 };
 
 export const SUBCATEGORY_LABELS: Record<BrowseSubcategory, string> = {
@@ -42,14 +46,17 @@ export const SUBCATEGORY_LABELS: Record<BrowseSubcategory, string> = {
   audio: "Earphones / Audio",
   holders: "Holders & Mounts",
   "power-banks": "Power Banks",
+  "repair-tools": "Repair Tools",
 };
 
 export function subsForTop(top: TopCategory): readonly BrowseSubcategory[] {
-  return top === "parts" ? PARTS_SUBCATEGORIES : ACCESSORIES_SUBCATEGORIES;
+  if (top === "parts") return PARTS_SUBCATEGORIES;
+  if (top === "tools") return TOOLS_SUBCATEGORIES;
+  return ACCESSORIES_SUBCATEGORIES;
 }
 
 export function isTopCategory(v: string | null | undefined): v is TopCategory {
-  return v === "parts" || v === "accessories";
+  return v === "parts" || v === "accessories" || v === "tools";
 }
 
 export function isBrowseSubcategory(top: TopCategory, sub: string | null | undefined): sub is BrowseSubcategory {
@@ -62,5 +69,7 @@ export function validateBrowseTaxonomy(top: string, sub: string): void {
 }
 
 export function browseHref(top: TopCategory): string {
-  return top === "parts" ? "/smartphone" : "/accessories";
+  if (top === "parts") return "/smartphone";
+  if (top === "tools") return "/tools";
+  return "/accessories";
 }

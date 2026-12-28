@@ -3,7 +3,7 @@ import { createPortal } from "react-dom";
 import { Link, useLocation } from "wouter";
 import { Search } from "lucide-react";
 import { useLang } from "@/contexts/LanguageContext";
-import { useTranslatedText } from "@/hooks/useTranslatedText";
+import { displayCatalogTitle } from "@/lib/catalog-title-display";
 import { useAuth } from "@/contexts/AuthContext";
 import type { SearchHit } from "@/data/search-index";
 import ProductCartControls from "@/components/ProductCartControls";
@@ -63,9 +63,10 @@ function productsToHits(list: WooProduct[], user: ReturnType<typeof useAuth>["us
 }
 
 function SearchHitRow({ hit, onOpen }: { hit: SearchHit; onOpen: (href: string) => void }) {
-  const { t } = useLang();
-  const name = useTranslatedText(hit.name);
-  const subtitle = useTranslatedText(hit.subtitle);
+  const { t, lang } = useLang();
+  // Brands/models Latin; hi/pa/ur phonetic descriptors on titles.
+  const name = displayCatalogTitle(hit.name, lang);
+  const subtitle = hit.subtitle ? displayCatalogTitle(hit.subtitle, lang) : "";
   const [imgOk, setImgOk] = useState(true);
   const price = hit.priceText ? (
     <span className="whitespace-nowrap text-sm font-bold tabular-nums text-black">{hit.priceText}</span>
@@ -178,41 +179,59 @@ export default function SmartSearch({
     return () => document.removeEventListener("click", onDown);
   }, [open]);
 
-  useEffect(() => {
-    const trimmed = q.trim();
-    let cancelled = false;
-    const id = setTimeout(() => {
-      if (trimmed.length < 1) {
-        const localSuggest = productsToHits(products.slice(0, 24), user);
-        setHits(localSuggest);
-        setSearching(localSuggest.length === 0);
-        setModelHref(null);
-        setTypeOnlyHint(null);
-        void fetchCloudNewArrivals(12)
-          .then((remote) => {
-            if (cancelled) return;
-            setHits(productsToHits([...remote, ...products.slice(0, 24)], user));
-          })
-          .catch(() => {
-            /* keep local */
-          })
-          .finally(() => {
-            if (!cancelled) setSearching(false);
-          });
-        return;
-      }
+  const productsRef = useRef(products);
+  productsRef.current = products;
+  const searchProductsRef = useRef(searchProducts);
+  searchProductsRef.current = searchProducts;
+  const remoteHitsRef = useRef<WooProduct[]>([]);
+  const [openSuggestions, setOpenSuggestions] = useState<WooProduct[]>([]);
 
+  useEffect(() => {
+    if (!open) return;
+    const trimmed = q.trim();
+    if (trimmed.length >= 1) return;
+    let cancelled = false;
+    const localSuggest = productsToHits(productsRef.current.slice(0, 24), user);
+    setHits(localSuggest);
+    setSearching(localSuggest.length === 0);
+    setModelHref(null);
+    setTypeOnlyHint(null);
+    void fetchCloudNewArrivals(12)
+      .then((remote) => {
+        if (cancelled) return;
+        setOpenSuggestions(remote);
+        setHits(productsToHits([...remote, ...productsRef.current.slice(0, 24)], user));
+      })
+      .catch(() => {
+        /* keep local */
+      })
+      .finally(() => {
+        if (!cancelled) setSearching(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [open, q, user]);
+
+  useEffect(() => {
+    if (!open) return;
+    const trimmed = q.trim();
+    if (trimmed.length < 1) return;
+    let cancelled = false;
+    remoteHitsRef.current = [];
+    const id = setTimeout(() => {
       const parsed = parseSearchQuery(trimmed);
       setModelHref(parsed.model ? { href: parsed.model.href, label: parsed.model.label } : null);
       setTypeOnlyHint(parsed.type && !parsed.model ? parsed.type.id : null);
 
-      const local = products.length > 0 ? searchProducts(trimmed, 24) : [];
+      const local = productsRef.current.length > 0 ? searchProductsRef.current(trimmed, 24) : [];
       setHits(productsToHits(local, user));
       setSearching(true);
 
       void searchProductsRemote(trimmed, 24)
         .then((remote) => {
           if (cancelled) return;
+          remoteHitsRef.current = remote;
           const merged = productsToHits([...remote, ...local], user);
           setHits(merged);
           logSearchAnalytics({
@@ -241,7 +260,20 @@ export default function SmartSearch({
       cancelled = true;
       clearTimeout(id);
     };
-  }, [q, products, searchProducts, user]);
+  }, [open, q, user]);
+
+  useEffect(() => {
+    if (!open || q.trim()) return;
+    setHits(productsToHits([...openSuggestions, ...products.slice(0, 24)], user));
+  }, [open, q, products, user, openSuggestions]);
+
+  useEffect(() => {
+    if (!open) return;
+    const trimmed = q.trim();
+    if (!trimmed) return;
+    const local = products.length > 0 ? searchProducts(trimmed, 24) : [];
+    setHits(productsToHits([...remoteHitsRef.current, ...local], user));
+  }, [open, q, products, searchProducts, user]);
 
   const openProduct = (href: string) => {
     setOpen(false);

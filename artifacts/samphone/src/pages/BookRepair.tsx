@@ -8,7 +8,16 @@ import { Checkbox } from "@/components/ui/checkbox";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
-import { REPAIR_SERVICES, type RepairServiceId } from "@/lib/repair-pricing";
+import {
+  BOOKABLE_REPAIR_SERVICES,
+  DISPLAY_PANEL_TYPES,
+  REPAIR_SERVICES,
+  displayPanelLabel,
+  normalizeRepairServiceId,
+  selectionNeedsDisplayType,
+  type DisplayPanelId,
+  type RepairServiceId,
+} from "@/lib/repair-pricing";
 import {
   OTHER_MODEL,
   REPAIR_BRANDS,
@@ -25,11 +34,15 @@ import { useToast } from "@/hooks/use-toast";
 
 function parseServices(raw: string | null): RepairServiceId[] {
   if (!raw) return [];
-  const allowed = new Set(REPAIR_SERVICES.map((s) => s.id));
-  return raw
-    .split(",")
-    .map((x) => x.trim())
-    .filter((x): x is RepairServiceId => allowed.has(x as RepairServiceId));
+  const out: RepairServiceId[] = [];
+  const seen = new Set<RepairServiceId>();
+  for (const part of raw.split(",")) {
+    const id = normalizeRepairServiceId(part);
+    if (!id || seen.has(id)) continue;
+    seen.add(id);
+    out.push(id);
+  }
+  return out;
 }
 
 const selectClass =
@@ -41,6 +54,7 @@ export default function BookRepair() {
   const { toast } = useToast();
   const search = useSearch();
   const [selected, setSelected] = useState<RepairServiceId[]>([]);
+  const [displayType, setDisplayType] = useState<DisplayPanelId | "">("");
   const [urgency, setUrgency] = useState<"standard" | "same_day">("standard");
   const [brand, setBrand] = useState<RepairBrandSlug | "">("");
   const [model, setModel] = useState("");
@@ -51,6 +65,7 @@ export default function BookRepair() {
   const [error, setError] = useState<string | null>(null);
 
   const [liveModels, setLiveModels] = useState<string[]>([]);
+  const needsDisplayType = selectionNeedsDisplayType(selected);
   const modelOptions = useMemo(() => {
     if (!brand) return [];
     const seen = new Set<string>();
@@ -75,7 +90,7 @@ export default function BookRepair() {
     void fetchCloudBrandModels(brand)
       .then((rows) => {
         if (!alive) return;
-        setLiveModels(rows.map((row) => row.name).filter((name) => isCatalogDeviceModel(name)));
+        setLiveModels(rows.map((row) => row.name).filter((n) => isCatalogDeviceModel(n)));
       })
       .catch(() => {
         if (alive) setLiveModels([]);
@@ -96,9 +111,15 @@ export default function BookRepair() {
     }
     const services = parseServices(q.get("services"));
     if (services.length) setSelected(services);
+    const panel = q.get("display")?.trim() as DisplayPanelId | undefined;
+    if (panel && DISPLAY_PANEL_TYPES.some((x) => x.id === panel)) setDisplayType(panel);
     const n = q.get("notes");
     if (n) setNotes(n);
   }, [search]);
+
+  useEffect(() => {
+    if (!needsDisplayType) setDisplayType("");
+  }, [needsDisplayType]);
 
   const deviceLabel = useMemo(() => {
     if (needsOtherDevice) return otherDevice.trim();
@@ -127,11 +148,16 @@ export default function BookRepair() {
       setError(t("book_need_fields"));
       return;
     }
+    if (needsDisplayType && !displayType) {
+      setError(t("book_need_display_type"));
+      return;
+    }
     setError(null);
     const labels = selected
       .map((id) => REPAIR_SERVICES.find((s) => s.id === id))
       .filter(Boolean)
       .map((s) => (lang === "pt" ? s!.labelPt : s!.labelEn));
+    const panelLabel = displayPanelLabel(displayType, lang);
     const urgencyLabel = urgency === "same_day" ? t("book_urgency_same_day") : t("book_urgency_standard");
     const message = [
       "SAMPHONE — repair booking",
@@ -140,6 +166,7 @@ export default function BookRepair() {
       `${t("book_brand")}: ${brand ? brandNameForSlug(brand) : "—"}`,
       `${t("book_model")}: ${needsOtherDevice ? otherDevice.trim() : model}`,
       `${t("book_services_label")}: ${labels.join(", ")}`,
+      panelLabel ? `${t("book_display_type")}: ${panelLabel}` : "",
       urgencyLabel,
       notes.trim() ? `${t("book_notes")}: ${notes.trim()}` : "",
     ]
@@ -153,6 +180,7 @@ export default function BookRepair() {
       brand: brand ? brandNameForSlug(brand) : "",
       model: needsOtherDevice ? otherDevice.trim() : model,
       services: selected,
+      display_type: displayType || undefined,
       urgency,
       notes: notes.trim(),
     }).catch(() => {
@@ -252,7 +280,7 @@ export default function BookRepair() {
             <div className="space-y-3">
               <Label>{t("book_services_label")}</Label>
               <div className="grid gap-3">
-                {REPAIR_SERVICES.map((s) => (
+                {BOOKABLE_REPAIR_SERVICES.map((s) => (
                   <label
                     key={s.id}
                     className="flex items-start gap-3 rounded-lg border border-border p-3 cursor-pointer hover:bg-muted/40"
@@ -265,6 +293,27 @@ export default function BookRepair() {
                 ))}
               </div>
             </div>
+
+            {needsDisplayType ? (
+              <div className="space-y-2 rounded-lg border border-primary/20 bg-primary/5 p-4">
+                <Label htmlFor="book-display-type">{t("book_display_type")}</Label>
+                <p className="text-xs text-muted-foreground mb-1">{t("book_display_type_hint")}</p>
+                <select
+                  id="book-display-type"
+                  className={selectClass}
+                  value={displayType}
+                  required
+                  onChange={(e) => setDisplayType(e.target.value as DisplayPanelId | "")}
+                >
+                  <option value="">{t("book_display_type_placeholder")}</option>
+                  {DISPLAY_PANEL_TYPES.map((item) => (
+                    <option key={item.id} value={item.id}>
+                      {lang === "pt" ? item.labelPt : item.labelEn}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            ) : null}
 
             <div className="space-y-2">
               <Label>{t("book_notes")}</Label>

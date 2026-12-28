@@ -9,6 +9,7 @@ import {
   requestPasswordReset,
   verifyPasswordResetOtp,
 } from "@/lib/samphone-cloud";
+import { validatePasswordStrength } from "@/lib/password-policy";
 
 const OTP_SECONDS = 60;
 
@@ -75,8 +76,8 @@ export default function ForgotPassword() {
 
   const savePassword = async (e: FormEvent) => {
     e.preventDefault();
-    if (password.trim().length < 8) {
-      setError(t("reset_confirm_failed"));
+    if (validatePasswordStrength(password.trim())) {
+      setError(t("reg_password_min"));
       return;
     }
     if (password !== confirm) {
