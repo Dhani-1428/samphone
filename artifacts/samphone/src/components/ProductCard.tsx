@@ -69,8 +69,8 @@ export default function ProductCard({
       </div>
 
       <div className="flex shrink-0 flex-col gap-1 px-3.5 pb-1.5 pt-1 sm:px-4">
-        <div className="product-card-buy">
-        <div className="flex min-h-7 min-w-0 items-center">
+        <div className="product-card-buy flex flex-row items-center justify-between gap-1.5">
+        <div className="flex min-h-7 min-w-0 flex-1 items-center">
           <span className="product-card-price min-w-0 tabular-nums leading-none">
             €{price.toFixed(2).replace(".", ",")}
           </span>

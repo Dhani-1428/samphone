@@ -396,6 +396,24 @@ img.catalog-photo {
   max-width: 100%;
 }
 
+.product-card .product-card-buy {
+  display: flex !important;
+  flex-direction: row !important;
+  align-items: center !important;
+  justify-content: space-between !important;
+  gap: 0.35rem !important;
+}
+
+.product-card .product-card-buy > :first-child {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.product-card .product-card-buy > .product-card-add,
+.product-card .product-card-buy > div:last-child {
+  flex: 0 0 auto;
+}
+
 .product-card-buy .product-card-price,
 .pdp-buy-box .product-card-price,
 .pdp-buy-box .text-3xl {
@@ -406,6 +424,7 @@ img.catalog-photo {
 
 .product-card .product-card-add {
   width: auto;
+  min-width: 2.35rem;
   max-width: 52%;
   height: 1.5rem;
   min-height: 1.5rem;
