@@ -1,5 +1,5 @@
 /** Lazy route pages — keeps the main shell small. Home stays eagerly imported in App.tsx. */
-import { lazyPage } from "@/lib/lazy-page";
+import { lazyPage, type PrefetchablePage } from "@/lib/lazy-page";
 
 export const SearchPage = lazyPage(() => import("@/pages/SearchPage"));
 export const Accessories = lazyPage(() => import("@/pages/Accessories"));
@@ -39,3 +39,49 @@ export const AdminImageRights = lazyPage(() => import("@/pages/admin/AdminImageR
 export const LegalPage = lazyPage(() => import("@/pages/LegalPage"));
 export const WholesalePage = lazyPage(() => import("@/pages/WholesalePage"));
 export const FaqPage = lazyPage(() => import("@/pages/FaqPage"));
+
+const PATH_PAGES: Array<[RegExp, PrefetchablePage]> = [
+  [/^\/search\b/, SearchPage],
+  [/^\/accessories\b/, Accessories],
+  [/^\/(smartphone|phones|tablets|smartphones)\b/, Smartphones],
+  [/^\/cards\b/, Cards],
+  [/^\/tools\b/, Tools],
+  [/^\/new\b/, NewArrivals],
+  [/^\/brand\/[^/]+\/[^/]+/, ModelCatalogPage],
+  [/^\/brand\//, BrandPage],
+  [/^\/category\//, CategoryPage],
+  [/^\/product\//, ProductPage],
+  [/^\/login\b/, Login],
+  [/^\/register\/business\b/, RegisterBusiness],
+  [/^\/register\b/, Register],
+  [/^\/account\b/, Account],
+  [/^\/compare\b/, Compare],
+  [/^\/cart\b/, CartPage],
+  [/^\/checkout\b/, CheckoutPage],
+  [/^\/wishlist\b/, WishlistPage],
+  [/^\/(store|shop)\b/, WooStore],
+  [/^\/model\//, ModelCatalogPage],
+  [/^\/(multi-brand|multibrand)\b/, MultiBrand],
+  [/^\/wholesale\b/, WholesalePage],
+  [/^\/faq\b/, FaqPage],
+];
+
+export function prefetchPath(href: string): void {
+  const path = (href || "").split("?")[0] || "/";
+  for (const [pattern, page] of PATH_PAGES) {
+    if (pattern.test(path)) {
+      void page.preload();
+      return;
+    }
+  }
+}
+
+export function prefetchCommonShopRoutes(): void {
+  void ProductPage.preload();
+  void CartPage.preload();
+  void CheckoutPage.preload();
+  void NewArrivals.preload();
+  void BrandPage.preload();
+  void SearchPage.preload();
+  void ModelCatalogPage.preload();
+}

@@ -6599,6 +6599,11 @@ async def create_order(
             status_code=400,
             detail="Pay in store is only available for store pickup",
         )
+    if stripe_service.is_b2b_cash_method(canonical_payment_method) and not is_wholesale_approved(current):
+        raise HTTPException(
+            status_code=400,
+            detail="Pay in cash is only available for approved B2B accounts",
+        )
 
     try:
         from pt_source_resilience import assert_checkout_allowed

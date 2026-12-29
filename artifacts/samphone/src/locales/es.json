@@ -887,5 +887,10 @@
   "brand_family": "Familia",
   "brand_all": "Todos",
   "reg_invalid_postal": "Introduce un código postal válido para el país seleccionado.",
-  "reg_vat_country_hint": "El prefijo de IVA sigue el país seleccionado en Dirección."
+  "reg_vat_country_hint": "El prefijo de IVA sigue el país seleccionado en Dirección.",
+  "checkout_b2b_pay_title": "¿Cómo quieres pagar?",
+  "checkout_b2b_pay_cash": "Pagar en efectivo",
+  "checkout_b2b_pay_cash_sub": "Haz el pedido ahora y paga en efectivo a Samphone.",
+  "checkout_b2b_pay_stripe_sub": "El pago Stripe se abre a continuación.",
+  "checkout_pay_cash": "Pagar en efectivo"
 }

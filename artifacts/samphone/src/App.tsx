@@ -1,4 +1,4 @@
-import { Suspense, type ReactNode } from "react";
+import { Suspense, useEffect, type ReactNode } from "react";
 import { Switch, Route, Router as WouterRouter, Redirect } from "wouter";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { Toaster } from "@/components/ui/toaster";
@@ -59,6 +59,8 @@ import {
   LegalPage,
   WholesalePage,
   FaqPage,
+  prefetchCommonShopRoutes,
+  prefetchPath,
 } from "@/lib/route-pages";
 import { brandModelRedirectPath } from "@/lib/model-route-params";
 
@@ -370,6 +372,23 @@ function AppShell() {
 }
 
 function App() {
+  useEffect(() => {
+    const warm = () => prefetchCommonShopRoutes();
+    const idle = window.requestIdleCallback?.(warm, { timeout: 1200 });
+    const timer = window.setTimeout(warm, 800);
+    const onPointer = (event: Event) => {
+      const target = event.target as HTMLElement | null;
+      const href = target?.closest?.("a")?.getAttribute("href");
+      if (href && href.startsWith("/")) prefetchPath(href);
+    };
+    document.addEventListener("pointerover", onPointer, { passive: true });
+    return () => {
+      if (idle != null) window.cancelIdleCallback?.(idle);
+      window.clearTimeout(timer);
+      document.removeEventListener("pointerover", onPointer);
+    };
+  }, []);
+
   return (
     <SiteLockGate>
       <AppShell />

@@ -39,7 +39,10 @@ export default function CatalogImage({
 
   const policy = catalogImageReferrerPolicy(resolved);
   // Heroes / full-bleed slides pass their own sizing — do not force square product-card geometry.
-  const fillFrame = /\b(?:absolute|fixed)\b/.test(className || "") || /\bh-full\b/.test(className || "");
+  const fillFrame =
+    /\b(?:absolute|fixed)\b/.test(className || "") ||
+    /\bh-full\b/.test(className || "") ||
+    /\bw-full\b/.test(className || "");
   return (
     <img
       src={resolved}

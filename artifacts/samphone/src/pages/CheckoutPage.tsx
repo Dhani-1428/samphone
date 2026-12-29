@@ -64,6 +64,7 @@ export default function CheckoutPage() {
   const [notes, setNotes] = useState("");
   const [shipping, setShipping] = useState<CheckoutShipMethod>("dpd_ponto");
   const [pickupPay, setPickupPay] = useState<"cash" | "stripe">("cash");
+  const [b2bPay, setB2bPay] = useState<"cash" | "stripe">("stripe");
   const [pontos, setPontos] = useState<DpdPonto[]>([]);
   const [pontosBusy, setPontosBusy] = useState(false);
   const [pontosError, setPontosError] = useState<string | null>(null);
@@ -75,6 +76,7 @@ export default function CheckoutPage() {
     totalLabel: string;
     shippingLabel: string;
     payAtStore: boolean;
+    payCash?: boolean;
   } | null>(null);
 
   const resolvedLines = useCartLinePreviews(items, user, country);
@@ -233,7 +235,14 @@ export default function CheckoutPage() {
       setCheckoutError(t("checkout_dpd_ponto_required"));
       return;
     }
-    const paymentMethod = shipping === "pickup" && pickupPay === "cash" ? "pay_in_store" : "card";
+    const approvedB2b =
+      Boolean(user.isWholesale) || (user.wholesaleStatus || "").trim().toLowerCase() === "approved";
+    const paymentMethod =
+      shipping === "pickup" && pickupPay === "cash"
+        ? "pay_in_store"
+        : approvedB2b && shipping !== "pickup" && b2bPay === "cash"
+          ? "cash"
+          : "card";
     const draft: CheckoutDraft = {
       items: payload,
       full_name: fullName.trim(),
@@ -293,6 +302,7 @@ export default function CheckoutPage() {
         totalLabel: euro(grandTotal),
         shippingLabel: shippingLabelFor(shipping),
         payAtStore: true,
+        payCash: paymentMethod === "cash",
       });
       setCheckoutOk(true);
     } catch (e) {
@@ -415,7 +425,9 @@ export default function CheckoutPage() {
           <div className="mx-auto max-w-xl rounded-2xl border border-black/[0.06] bg-white p-8 shadow-[0_8px_24px_rgba(17,24,39,0.04)]">
             <p className="text-center text-lg font-semibold text-emerald-700">{t("checkout_success")}</p>
             {(confirmation?.payAtStore || payAtStore) ? (
-              <p className="mt-2 text-center text-base font-semibold text-[#111111]">{t("checkout_pay_at_store")}</p>
+              <p className="mt-2 text-center text-base font-semibold text-[#111111]">
+                {confirmation?.payCash ? t("checkout_pay_cash") : t("checkout_pay_at_store")}
+              </p>
             ) : null}
             <p className="mt-2 text-center text-sm text-[#6b7280]">{t("checkout_success_email_note")}</p>
             {confirmation ? (
@@ -565,7 +577,8 @@ export default function CheckoutPage() {
                   };
                 })}
                 pontoPanel={
-                  shipping === "pickup" ? (
+                  <div className="space-y-2">
+                  {shipping === "pickup" ? (
                     <div className="space-y-2 rounded-2xl border border-[#D6E2F7] bg-[#F7F9FD] p-3">
                       <p className="text-xs font-semibold text-[#121826]">{t("checkout_pickup_pay_title")}</p>
                       <label className="flex cursor-pointer gap-2 rounded-xl border border-transparent bg-white px-2.5 py-2 text-sm hover:border-[#243f9f]/40 has-[:checked]:border-[#243f9f]">
@@ -595,7 +608,42 @@ export default function CheckoutPage() {
                         </span>
                       </label>
                     </div>
-                  ) : shipping === "dpd_ponto" ? (
+                  ) : null}
+                  {shipping !== "pickup" &&
+                  user &&
+                  (Boolean(user.isWholesale) ||
+                    (user.wholesaleStatus || "").trim().toLowerCase() === "approved") ? (
+                    <div className="space-y-2 rounded-2xl border border-[#D6E2F7] bg-[#F7F9FD] p-3">
+                      <p className="text-xs font-semibold text-[#121826]">{t("checkout_b2b_pay_title")}</p>
+                      <label className="flex cursor-pointer gap-2 rounded-xl border border-transparent bg-white px-2.5 py-2 text-sm hover:border-[#243f9f]/40 has-[:checked]:border-[#243f9f]">
+                        <input
+                          type="radio"
+                          name="b2b_pay"
+                          className="mt-1"
+                          checked={b2bPay === "cash"}
+                          onChange={() => setB2bPay("cash")}
+                        />
+                        <span>
+                          <span className="block font-medium text-[#111111]">{t("checkout_b2b_pay_cash")}</span>
+                          <span className="block text-xs text-[#6b7280]">{t("checkout_b2b_pay_cash_sub")}</span>
+                        </span>
+                      </label>
+                      <label className="flex cursor-pointer gap-2 rounded-xl border border-transparent bg-white px-2.5 py-2 text-sm hover:border-[#243f9f]/40 has-[:checked]:border-[#243f9f]">
+                        <input
+                          type="radio"
+                          name="b2b_pay"
+                          className="mt-1"
+                          checked={b2bPay === "stripe"}
+                          onChange={() => setB2bPay("stripe")}
+                        />
+                        <span>
+                          <span className="block font-medium text-[#111111]">{t("checkout_pickup_pay_stripe")}</span>
+                          <span className="block text-xs text-[#6b7280]">{t("checkout_b2b_pay_stripe_sub")}</span>
+                        </span>
+                      </label>
+                    </div>
+                  ) : null}
+                  {shipping === "dpd_ponto" ? (
                     <div className="space-y-2 rounded-2xl border border-[#D6E2F7] bg-[#F7F9FD] p-3">
                       <p className="text-xs text-[#3D4A63]">{t("checkout_dpd_ponto_hint")}</p>
                       {pontosBusy ? (
@@ -638,7 +686,8 @@ export default function CheckoutPage() {
                         })}
                       </ul>
                     </div>
-                  ) : null
+                  ) : null}
+                  </div>
                 }
                 freeShipHint={
                   shipQuote.remainToFree > 0 && shipping !== "pickup" ? (
@@ -654,15 +703,15 @@ export default function CheckoutPage() {
 
             <aside className="rounded-2xl border border-black/[0.06] bg-white p-5 shadow-[0_8px_24px_rgba(17,24,39,0.04)] lg:sticky lg:top-24">
               <h2 className="text-lg font-bold text-[#111111]">{t("cart_order_summary")}</h2>
-              <ul className="mt-4 space-y-3">
+              <ul className="mt-3 divide-y divide-black/[0.06]">
                 {lines.map((line) => (
-                  <li key={line.cartKey} className="flex gap-3">
-                    <div className="h-14 w-14 shrink-0 overflow-hidden rounded-lg border border-black/[0.06] bg-[#F7F8FA]">
-                      <CatalogImage src={line.img ?? PLACEHOLDER} alt="" className="h-full w-full object-contain p-1" />
+                  <li key={line.cartKey} className="flex items-center gap-2.5 py-2 first:pt-0 last:pb-0">
+                    <div className="h-11 w-11 shrink-0 overflow-hidden rounded-md border border-black/[0.06] bg-[#F7F8FA]">
+                      <CatalogImage src={line.img ?? PLACEHOLDER} alt="" className="h-full w-full object-contain p-0.5" />
                     </div>
                     <div className="min-w-0 flex-1">
-                      <p className="line-clamp-2 text-sm font-medium text-[#111111]">{line.name}</p>
-                      <p className="text-xs text-[#9aa3b2]">× {line.qty}</p>
+                      <p className="line-clamp-2 text-[13px] font-medium leading-snug text-[#111111]">{line.name}</p>
+                      <p className="text-[11px] text-[#9aa3b2]">× {line.qty}</p>
                     </div>
                     <p className="text-sm font-semibold tabular-nums">
                       {line.unitPrice != null ? euro(line.unitPrice * line.qty) : "—"}

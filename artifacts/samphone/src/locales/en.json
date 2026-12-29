@@ -887,5 +887,10 @@
   "brand_family": "Family",
   "brand_all": "All",
   "reg_invalid_postal": "Enter a valid postal code for the selected country.",
-  "reg_vat_country_hint": "VAT prefix follows the country selected under Address."
+  "reg_vat_country_hint": "VAT prefix follows the country selected under Address.",
+  "checkout_b2b_pay_title": "How do you want to pay?",
+  "checkout_b2b_pay_cash": "Pay in cash",
+  "checkout_b2b_pay_cash_sub": "Place the order now and pay in cash with Samphone.",
+  "checkout_b2b_pay_stripe_sub": "Stripe checkout opens next.",
+  "checkout_pay_cash": "Pay in cash"
 }

@@ -18,6 +18,8 @@ import { CardQtyStepper } from "@/components/ProductCartControls";
 import NotifyMeButton from "@/components/NotifyMeButton";
 import AdminStockToggle from "@/components/AdminStockToggle";
 import { hideStoreCart } from "@/lib/storefront-preview";
+import { prefetchWooProduct } from "@/lib/product-preview-cache";
+import { prefetchPath } from "@/lib/route-pages";
 
 const PLACEHOLDER =
   "data:image/svg+xml," +
@@ -82,7 +84,18 @@ export default function WooProductCard({ product, priceUnavailableLabel, compact
           <Heart className={cn("h-4 w-4", wishlisted ? "fill-brand text-brand" : "")} strokeWidth={2.2} />
         </button>
 
-        <Link href={productHref} className="absolute inset-0 z-10 flex items-center justify-center overflow-hidden bg-white">
+        <Link
+          href={productHref}
+          className="absolute inset-0 z-10 flex items-center justify-center overflow-hidden bg-white"
+          onMouseEnter={() => {
+            prefetchPath(productHref);
+            prefetchWooProduct(product.id);
+          }}
+          onFocus={() => {
+            prefetchPath(productHref);
+            prefetchWooProduct(product.id);
+          }}
+        >
           <CatalogImage
             key={imageUrl || "placeholder"}
             src={imgOk && imageUrl ? imageUrl : PLACEHOLDER}

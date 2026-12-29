@@ -21,6 +21,7 @@ import SmartSearch from "@/components/SmartSearch";
 import BrandLogo from "@/components/BrandLogo";
 import ThemeToggle from "@/components/ThemeToggle";
 import HeaderSocialIcons from "@/components/HeaderSocialIcons";
+import { prefetchPath } from "@/lib/route-pages";
 
 type DropdownKey = "accessories" | "cards" | "brands" | "others" | "categories" | null;
 
@@ -58,7 +59,14 @@ function HeaderAction({
     "flex min-w-[3.6rem] flex-col items-center gap-1 text-white/70 transition-opacity hover:text-white";
   if (href) {
     return (
-      <Link href={href} className={className} data-testid={testId} onClick={onClick}>
+      <Link
+        href={href}
+        className={className}
+        data-testid={testId}
+        onClick={onClick}
+        onMouseEnter={() => prefetchPath(href)}
+        onFocus={() => prefetchPath(href)}
+      >
         {inner}
       </Link>
     );

@@ -63,7 +63,7 @@ export default function CategoryPage() {
   const { t } = useLang();
   const { user } = useAuth();
   const configured = hasWooCommerceConfig();
-  const { products, categories, loading: catalogLoading, error: catalogError, refreshNow } = useProductCatalog();
+  const { products, categories, error: catalogError, refreshNow } = useProductCatalog();
   const synthetic = parseSyntheticBrandCategory(slug);
 
   const fromCatalog = useMemo(
@@ -84,7 +84,7 @@ export default function CategoryPage() {
   }, [slug]);
 
   useEffect(() => {
-    if (!configured || catalogLoading) return;
+    if (!configured) return;
     if (fromCatalog.length > 0) return;
     if (synthetic) {
       setRemote({ loading: false, items: [] });
@@ -115,7 +115,7 @@ export default function CategoryPage() {
     return () => {
       alive = false;
     };
-  }, [configured, catalogLoading, slug, fromCatalog.length, synthetic]);
+  }, [configured, slug, fromCatalog.length, synthetic]);
 
   const wooList: WooProduct[] = useMemo(() => {
     const raw = (fromCatalog.length > 0 ? fromCatalog : remote.items ?? []).filter((p) => {
@@ -130,8 +130,7 @@ export default function CategoryPage() {
   }, [fromCatalog, remote.items, slug, synthetic, user]);
 
   const wooLoading =
-    configured &&
-    (catalogLoading || (!synthetic && fromCatalog.length === 0 && remote.items === null));
+    configured && !synthetic && fromCatalog.length === 0 && remote.items === null;
 
   const wooMeta = categories.find((c) => c.slug === slug);
   const staticMeta = allSlugs[slug];

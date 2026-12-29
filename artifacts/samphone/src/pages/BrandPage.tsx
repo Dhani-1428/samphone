@@ -354,7 +354,7 @@ export default function BrandPage() {
   const { user } = useAuth();
   const audience = pricingAudience(user);
   const woo = hasWooCommerceConfig();
-  const { products, loading } = useProductCatalog();
+  const { products } = useProductCatalog();
 
   const [filters, setFilters] = useState<Filters>({ ...EMPTY_FILTERS });
   const [sort, setSort] = useState<SortKey>("newest");
@@ -593,7 +593,7 @@ export default function BrandPage() {
 
   const waiting =
     displayProducts.length === 0 &&
-    (selectedModel ? modelLoading || brandLoading || loading : brandLoading || loading);
+    (selectedModel ? modelLoading || brandLoading : brandLoading);
 
   return (
     <div className="min-h-screen bg-[#F4F6F8]">

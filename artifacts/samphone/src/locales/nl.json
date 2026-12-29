@@ -887,5 +887,10 @@
   "brand_family": "Familie",
   "brand_all": "Alle",
   "reg_invalid_postal": "Voer een geldige postcode in voor het geselecteerde land.",
-  "reg_vat_country_hint": "BTW-voorvoegsel volgt het land onder Adres."
+  "reg_vat_country_hint": "BTW-voorvoegsel volgt het land onder Adres.",
+  "checkout_b2b_pay_title": "Hoe wil je betalen?",
+  "checkout_b2b_pay_cash": "Contant betalen",
+  "checkout_b2b_pay_cash_sub": "Plaats de bestelling nu en betaal contant aan Samphone.",
+  "checkout_b2b_pay_stripe_sub": "Stripe-checkout opent hierna.",
+  "checkout_pay_cash": "Contant betalen"
 }

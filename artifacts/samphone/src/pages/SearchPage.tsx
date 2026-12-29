@@ -62,7 +62,7 @@ export default function SearchPage() {
     return sortStorefrontCatalog(merged, user);
   }, [q, searchProducts, remote, user, products]);
 
-  const busy = loading || remoteLoading;
+  const busy = remoteLoading || (results.length === 0 && loading);
 
   return (
     <div className="min-h-screen bg-[#F4F6F8]">

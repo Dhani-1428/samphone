@@ -855,6 +855,7 @@ def _payment_method_label(method: str, lang: str = "en") -> str:
         "card": {"en": "Credit Card", "pt": "Cartao de credito"},
         "store": {"en": "Store pickup", "pt": "Levantamento em loja"},
         "pay_in_store": {"en": "Store pickup", "pt": "Levantamento em loja"},
+        "cash": {"en": "Pay in cash", "pt": "Pagar em dinheiro"},
         "delivery": {"en": "Cash on delivery", "pt": "Pagamento na entrega"},
         "cod": {"en": "Cash on delivery", "pt": "Pagamento na entrega"},
         "mbway": {"en": "MB WAY", "pt": "MB WAY"},

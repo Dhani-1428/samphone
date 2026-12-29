@@ -37,6 +37,11 @@ _STRIPE_SYSTEM_PMD_DOMAINS = frozenset({"checkout.stripe.com", "js.stripe.com"})
 
 CHECKOUT_PAYMENT_METHOD_TYPES = ("card", "mb_way", "multibanco")
 PAID_APP_METHODS = frozenset({"card", "mbway", "mb_way", "multibanco", "bank"})
+OFFLINE_UNPAID_METHODS = frozenset({"delivery", "cod", "store", "pay_in_store", "cash"})
+B2B_CASH_PAYMENT_METHODS = frozenset({"cash"})
+STORE_PICKUP_PAYMENT_METHODS = frozenset({"store", "pay_in_store"})
+STORE_PICKUP_SHIPPING_METHODS = frozenset({"pickup", "store_pickup", "recolha", "levantamento"})
+AWAITING_PAYMENT = "awaiting_payment"
 # Multibanco / MB WAY may settle asynchronously.
 PAID_INTENT_STATUSES = frozenset({"succeeded", "processing"})
 REJECTED_INTENT_STATUSES = frozenset(
@@ -130,6 +135,37 @@ def assert_safe_stripe_return_url(url: str, *, field: str = "return_url") -> str
 
 def is_stripe_paid_method(method: str) -> bool:
     return (method or "").strip().lower() in PAID_APP_METHODS
+
+
+def normalize_order_payment_method(method: str) -> str:
+    return (method or "").strip().lower()
+
+
+def is_offline_unpaid_method(method: str) -> bool:
+    return normalize_order_payment_method(method) in OFFLINE_UNPAID_METHODS
+
+
+def classify_checkout_payment_method(method: str) -> str:
+    """Return 'stripe', 'offline', or '' for unsupported / empty methods."""
+    normalized = normalize_order_payment_method(method)
+    if normalized in PAID_APP_METHODS:
+        return "stripe"
+    if normalized in OFFLINE_UNPAID_METHODS:
+        return "offline"
+    return ""
+
+
+def store_payment_allowed_for_shipping(payment_method: str, shipping_method: str) -> bool:
+    """Cash/store unpaid methods are only valid for free store pickup."""
+    pay = normalize_order_payment_method(payment_method)
+    if pay not in STORE_PICKUP_PAYMENT_METHODS:
+        return True
+    ship = (shipping_method or "").strip().lower()
+    return ship in STORE_PICKUP_SHIPPING_METHODS
+
+
+def is_b2b_cash_method(payment_method: str) -> bool:
+    return normalize_order_payment_method(payment_method) in B2B_CASH_PAYMENT_METHODS
 
 
 def _amount_cents(amount_eur: float) -> int:

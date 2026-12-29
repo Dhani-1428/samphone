@@ -887,5 +887,10 @@
   "brand_family": "ਫੈਮਿਲੀ",
   "brand_all": "ਸਾਰੇ",
   "reg_invalid_postal": "ਚੁਣੀ ਕੰਟਰੀ ਲਈ ਵੈਧ ਪੋਸਟਲ ਕੋਡ ਦਰਜ ਕਰੋ।",
-  "reg_vat_country_hint": "VAT ਪ੍ਰੀਫਿਕਸ ਐਡਰੈੱਸ ਵਿੱਚ ਚੁਣੀ ਕੰਟਰੀ ਤੋਂ ਆਉਂਦਾ ਹੈ।"
+  "reg_vat_country_hint": "VAT ਪ੍ਰੀਫਿਕਸ ਐਡਰੈੱਸ ਵਿੱਚ ਚੁਣੀ ਕੰਟਰੀ ਤੋਂ ਆਉਂਦਾ ਹੈ।",
+  "checkout_b2b_pay_title": "ਤੁਸੀਂ ਕਿਵੇਂ ਭੁਗਤਾਨ ਕਰਨਾ ਚਾਹੁੰਦੇ ਹੋ?",
+  "checkout_b2b_pay_cash": "ਨਕਦ ਭੁਗਤਾਨ",
+  "checkout_b2b_pay_cash_sub": "ਹੁਣ ਆਰਡਰ ਕਰੋ ਅਤੇ Samphone ਨੂੰ ਨਕਦ ਭੁਗਤਾਨ ਕਰੋ।",
+  "checkout_b2b_pay_stripe_sub": "ਇਸ ਤੋਂ ਬਾਅਦ Stripe ਚੈੱਕਆਉਟ ਖੁੱਲ੍ਹੇਗਾ।",
+  "checkout_pay_cash": "ਨਕਦ ਭੁਗਤਾਨ"
 }

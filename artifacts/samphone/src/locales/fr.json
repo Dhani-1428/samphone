@@ -887,5 +887,10 @@
   "brand_family": "Famille",
   "brand_all": "Tous",
   "reg_invalid_postal": "Saisissez un code postal valide pour le pays sélectionné.",
-  "reg_vat_country_hint": "Le préfixe TVA suit le pays choisi sous Adresse."
+  "reg_vat_country_hint": "Le préfixe TVA suit le pays choisi sous Adresse.",
+  "checkout_b2b_pay_title": "Comment voulez-vous payer ?",
+  "checkout_b2b_pay_cash": "Payer en espèces",
+  "checkout_b2b_pay_cash_sub": "Passez la commande maintenant et payez en espèces à Samphone.",
+  "checkout_b2b_pay_stripe_sub": "Le paiement Stripe s’ouvre ensuite.",
+  "checkout_pay_cash": "Payer en espèces"
 }

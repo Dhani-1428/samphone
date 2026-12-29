@@ -166,36 +166,33 @@ export default function HomeCloudRails() {
       if (alive) setBestPending(false);
 
       const leftover = HOME_CATEGORY_RAILS.filter((g) => !filled.has(g.key));
-      for (let i = 0; i < leftover.length; i += 2) {
-        if (!alive) return;
-        const batch = leftover.slice(i, i + 2);
-        await Promise.all(
-          batch.map(async (g) => {
-            let items: WooProduct[] = [];
+      await Promise.all(
+        leftover.map(async (g) => {
+          if (!alive) return;
+          let items: WooProduct[] = [];
+          try {
+            items = await loadRailProducts(g);
+          } catch {
+            items = [];
+          }
+          if (items.length < 4 && g.query.q) {
             try {
-              items = await loadRailProducts(g);
+              const page = await fetchCloudProductList({ q: g.title }, 24);
+              items = takeRail([...items, ...page.items], g.key);
             } catch {
-              items = [];
+              /* keep what we have */
             }
-            if (items.length < 4 && g.query.q) {
-              try {
-                const page = await fetchCloudProductList({ q: g.title }, 24);
-                items = takeRail([...items, ...page.items], g.key);
-              } catch {
-                /* keep what we have */
-              }
-            }
-            applyItems(g.key, items);
-            if (alive) {
-              setPendingKeys((prev) => {
-                const next = new Set(prev);
-                next.delete(g.key);
-                return next;
-              });
-            }
-          }),
-        );
-      }
+          }
+          applyItems(g.key, items);
+          if (alive) {
+            setPendingKeys((prev) => {
+              const next = new Set(prev);
+              next.delete(g.key);
+              return next;
+            });
+          }
+        }),
+      );
     })();
 
     return () => {

@@ -887,5 +887,10 @@
   "brand_family": "फैमिली",
   "brand_all": "ऑल",
   "reg_invalid_postal": "चयनित कंट्री के लिए वैलिड पोस्टल कोड दर्ज करें।",
-  "reg_vat_country_hint": "VAT प्रीफ़िक्स अड्रेस में चुनी कंट्री से आता है।"
+  "reg_vat_country_hint": "VAT प्रीफ़िक्स अड्रेस में चुनी कंट्री से आता है।",
+  "checkout_b2b_pay_title": "आप कैसे भुगतान करना चाहते हैं?",
+  "checkout_b2b_pay_cash": "नकद भुगतान",
+  "checkout_b2b_pay_cash_sub": "अभी ऑर्डर करें और Samphone को नकद भुगतान करें।",
+  "checkout_b2b_pay_stripe_sub": "इसके बाद Stripe चेकआउट खुलेगा।",
+  "checkout_pay_cash": "नकद भुगतान"
 }

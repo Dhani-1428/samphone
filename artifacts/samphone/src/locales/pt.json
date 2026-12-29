@@ -887,5 +887,10 @@
   "brand_family": "Família",
   "brand_all": "Todos",
   "reg_invalid_postal": "Introduza um código postal válido para o país selecionado.",
-  "reg_vat_country_hint": "O prefixo de IVA segue o país selecionado em Morada."
+  "reg_vat_country_hint": "O prefixo de IVA segue o país selecionado em Morada.",
+  "checkout_b2b_pay_title": "Como pretende pagar?",
+  "checkout_b2b_pay_cash": "Pagar em dinheiro",
+  "checkout_b2b_pay_cash_sub": "Faça a encomenda agora e pague em dinheiro à Samphone.",
+  "checkout_b2b_pay_stripe_sub": "O checkout Stripe abre a seguir.",
+  "checkout_pay_cash": "Pagar em dinheiro"
 }

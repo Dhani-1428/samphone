@@ -12,6 +12,7 @@ import { useVatDisplayCountries } from "@/hooks/useVatDisplayCountries";
 import { toDisplayedCatalogPrice, vatShelfNoteKey } from "@/lib/vat-display";
 import { buildProductGallery } from "@/data/product-media";
 import { fetchProductById, fetchRelatedProducts, swatchesWithOwnPhoto, wooCartKey, colorCartSlug, catalogInStock, catalogMaxQty, type WooProduct } from "@/lib/woocommerce";
+import { peekRememberedWooPreview, rememberWooPreview } from "@/lib/product-preview-cache";
 import { normalizeCatalogImageUrl } from "@/config/samphone";
 import { borrowPlaceholderImages } from "@/lib/placeholder-image-borrow";
 import {
@@ -52,12 +53,17 @@ function normalizePathname(location: string): string {
 }
 
 function cachedWooPreview(id: number): WooProduct | null {
+  const remembered = peekRememberedWooPreview(id);
+  if (remembered) return remembered;
   const home = readStorefrontHome();
   if (!home) return null;
   const lists = [home.best, home.fresh, home.featured, ...home.sections.map((section) => section.items)];
   for (const list of lists) {
     const hit = list.find((product) => product.id === id);
-    if (hit) return hit;
+    if (hit) {
+      rememberWooPreview(hit);
+      return hit;
+    }
   }
   return null;
 }
@@ -138,6 +144,7 @@ export default function ProductPage() {
         if (!alive) return;
         fetchedFor.current = wooId;
         if (p) {
+          rememberWooPreview(p);
           const latest = catalogRef.current.find((row) => row.id === wooId) ?? cached;
           const distinct = (swatches?: { image?: string | null }[]) =>
             new Set((swatches ?? []).map((s) => (s.image || "").trim()).filter(Boolean)).size;

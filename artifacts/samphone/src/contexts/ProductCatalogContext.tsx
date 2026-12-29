@@ -276,8 +276,14 @@ export function ProductCatalogProvider({ children }: { children: ReactNode }) {
     }
     const catCached = readCategoryCache();
     if (catCached?.length) setCategories(catCached);
-    if (hasWooCommerceConfig()) void ensureCatalog({ silent: Boolean(cached?.length) });
+    // Paint cached catalog immediately. Delay the full ~16k pagination so listing
+    // pages can fetch their own first page without competing with the whole catalog.
+    const delayMs = cached?.length ? 1600 : 700;
+    const timer = window.setTimeout(() => {
+      if (hasWooCommerceConfig()) void ensureCatalog({ silent: Boolean(cached?.length) });
+    }, delayMs);
     return () => {
+      window.clearTimeout(timer);
       mounted.current = false;
       fetchAbortRef.current?.abort();
     };
