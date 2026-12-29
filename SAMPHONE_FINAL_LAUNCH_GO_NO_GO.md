@@ -1,9 +1,10 @@
 # Samphone final launch — GO / NO-GO
 
 **Assessment date (UTC):** 2026-12-29  
+**Pass:** Read-only re-inspection. No production data, DNS, frontend, backup, restore, or store release was changed.  
 **Decision:** **NO-GO**
 
-A successful local build or HTTP 200 on the homepage is not a launch pass. Critical security, recovery, TLS, SSH, legal, payment-test, and mobile-release items remain open.
+A healthy homepage, a local test run, or a partial API patch is not a coordinated launch pass. Website, Android, and iPhone must pass together.
 
 ---
 
@@ -11,90 +12,81 @@ A successful local build or HTTP 200 on the homepage is not a launch pass. Criti
 
 | # | Criterion | Result | Class |
 |---|---|---|---|
-| 1 | Live shop still serving; frontend lock respected | **MET** this pass (no UI overwrite) | VERIFIED LIVE |
-| 2 | HTTPS + HSTS + basic browser headers | **MET** | VERIFIED LIVE |
-| 3 | EU health minimal and catalog/redis ok | **MET** (`catalog_ok` + `redis_ok`) | VERIFIED LIVE |
-| 4 | Binary-safe dump exists (Gate B) | **MET** 2026-12-25 | VERIFIED prior |
-| 5 | Isolated restore of that dump (Gate C) | **NOT MET** | APPROVAL REQUIRED |
-| 6 | Clerk custom-domain TLS | **NOT MET** (alert 40 on 2026-12-29) | RELEASE BLOCKER |
-| 7 | SSH root login / alternate sudo admin | **NOT MET** (last verified 2026-12-23; not re-opened) | RELEASE BLOCKER |
-| 8 | Checkout stock fail-closed on live APIs | **NOT MET** (local source fix only) | HIGH |
-| 9 | Production refuses in-memory user/order fallback | **NOT MET** live (local source fix only) | HIGH |
-| 10 | Duplicate DPD prevention live | **NOT MET** (local source fix only) | HIGH |
-| 11 | Woo product sync module + `010` tables | **UNVERIFIED live / missing in this checkout** | HIGH |
-| 12 | Stripe webhook signature + durable idempotency in source | **MET in source**; live replay **NOT re-tested** | TESTING REQUIRED |
-| 13 | robots still private preview | **MET** (`Disallow: /`) — correct until owner launch approval | VERIFIED LIVE |
-| 14 | Legal terms/privacy fit for .eu launch | **NOT MET** (terms body is privacy copy in source) | OWNER / LEGAL |
-| 15 | Public indexing | **Intentionally off** | OWNER GATE |
-| 16 | Mobile store release | **NOT MET** (debug signing, overlay permission, no prod build test) | NO-GO store |
-| 17 | CAPTCHA enforced or signed accepted risk | **NOT MET** | CONFIG / OWNER |
-| 18 | Full automated + staging payment/auth matrix | **NOT MET** | TESTING REQUIRED |
-| 19 | Production p95 / load capacity | **NOT MEASURED** | MISSING |
-| 20 | 248-agent unit security review | **NOT RUN** (approval + ~4.5 h) | INCOMPLETE AUDIT DEPTH |
+| 1 | Live shop serving; frontend lock respected | **MET**. Live `index.html` mtime remains 2026-12-29 15:15 UTC. No UI overwrite | VERIFIED LIVE |
+| 2 | HTTPS + HSTS + basic browser headers on samphone.eu | **MET**. HSTS, CSP, frame deny, nosniff present. CSP still allows `clerk.samphone.eu` | VERIFIED LIVE |
+| 3 | EU and app health, catalog, Redis | **MET**. EU `catalog_ok` + `redis_ok`. App health `published_products` 16846, Redis/Stripe/Clerk/DPD ok | VERIFIED LIVE |
+| 4 | Domain roles | **MET as observed**. `samphone.eu` is the custom shop. `www.samphone.pt` redirects to `samphone.pt`, the WooCommerce/PHP site. DNS was not changed | VERIFIED LIVE |
+| 5 | Binary-safe dump exists (Gate B, 2026-12-25) | **MET**. SHA256 still `8d9a5a78d0610fa0bf9ba0e66029520686acc7c7248b7944b54ec0d4fa6e8cd9`. No newer dump | VERIFIED LIVE |
+| 6 | Fresh dump + isolated restore (Gate C) | **NOT MET**. Latest dump is 2026-12-25. Scratch `restore.exit` is `141`, dated 2026-12-19 | APPROVAL REQUIRED |
+| 7 | Clerk custom-domain TLS | **NOT MET**. `clerk.samphone.eu` and `accounts.samphone.eu` still fail TLS alert 40. `clerk.samphone.cloud` returned HTTP 200 | RELEASE BLOCKER |
+| 8 | Website API Clerk issuer | **NOT MET**. Live webapi `CLERK_JWT_ISSUER` is `https://clerk.samphone.eu`. Live homepage bundle did not reference that host | RELEASE BLOCKER until proven unused or repaired |
+| 9 | App API Clerk issuer | **PARTIAL**. Live myapi issuer is `https://clerk.samphone.cloud` | VERIFIED LIVE CONFIG |
+| 10 | SSH root login / alternate sudo admin | **NOT MET**. `PermitRootLogin yes`, password auth off. `sudo` group exists and has no members | RELEASE BLOCKER |
+| 11 | App API stock fail-closed | **MET in live myapi file**. Catalog `decrement_stock` raises `Insufficient stock` | VERIFIED LIVE FILE |
+| 12 | Website API stock fail-closed | **NOT MET**. Live web checkout calls catalog `decrement_stock`, which still skips missing products and clamps with `max(0, current - qty)` | HIGH |
+| 13 | App API refuses in-memory fallback in production | **MET in live myapi file** | VERIFIED LIVE FILE |
+| 14 | Website API refuses in-memory fallback in production | **NOT MET**. Live webapi still sets `USE_MEMORY=1` when catalog MySQL is unavailable. Env is currently `USE_MEMORY=0` | HIGH |
+| 15 | App API duplicate DPD shipment reuse | **MET in live myapi file**. Existing shipment with `num_guia` is returned | VERIFIED LIVE FILE |
+| 16 | Website API duplicate DPD shipment reuse | **NOT MET**. Live web shipment create builds a new payload and does not return an existing guia | HIGH |
+| 17 | DPD pickup lookup | **PARTIAL**. Unauthenticated `/shipping/dpd-pontos` returns 401 on both APIs. No live label was created | VERIFIED LIVE |
+| 18 | robots.txt private on samphone.eu | **MET**. `Disallow: /` and homepage `noindex` remain | VERIFIED LIVE |
+| 19 | samphone.eu publicly reachable | **OBSERVED**. API `PRIVATE_PREVIEW=0`, public config `site_lock_enabled: false`, and the live gate component renders the shop. Indexing remains blocked | VERIFIED LIVE |
+| 20 | samphone.pt indexing | **OPEN**. Woo `robots.txt` allows public crawling except `/wp-admin/` | OWNER GATE |
+| 21 | Legal terms | **NOT MET**. Live `LegalPage` bundle still contains “This Privacy Policy explains”. Source also still names Samphone.pt and keeps B2B terms as a draft | OWNER / LEGAL |
+| 22 | CAPTCHA | **NOT MET**. Public config `recaptcha_enabled: false` | CONFIG / OWNER |
+| 23 | Stripe config endpoints | **MET**. Card, MB WAY, Multibanco reported available on both APIs. No payment was charged | VERIFIED LIVE |
+| 24 | Live website B2B cash button | **NOT MET**. Live checkout bundle has no cash option | FRONTEND LOCK |
+| 25 | Staging payment and auth matrix | **NOT MET**. Not run with test credentials in this pass | TESTING REQUIRED |
+| 26 | Android release signing | **NOT MET**. Local Gradle refuses debug signing and requires an upload keystore. A root-only `samphone.jks` exists on the VPS, dated 2026-10-20. No signed AAB/APK was found or built. Local Gradle still says versionCode 1 / 1.0.0 while `app.json` says 1.0.8 / 11 | NO-GO store |
+| 27 | `SYSTEM_ALERT_WINDOW` | **PARTIAL**. Absent from the main manifest and `app.json`. Still present on debug manifests | SOURCE ONLY |
+| 28 | iOS signed archive | **NOT MET**. No distribution certificate, provisioning profile, or IPA found locally | NO-GO store |
+| 29 | Production p95 / load | **NOT MEASURED** | MISSING |
+| 30 | 248-agent review and OSV scan | **NOT RUN**. Separate approval required | NOT APPROVED |
+
+Local website source already contains fail-closed stock and production memory-fallback refusal. Those local files are not what the live website API is running.
 
 ---
 
 ## Why this is NO-GO
 
-1. Recovery is unproven (Gate C).  
-2. Clerk TLS still fails.  
-3. Admin SSH path is still root-only as last verified.  
-4. Live APIs have not received the stock / memory-fallback / DPD idempotency patches.  
-5. Legal pages are not launch-ready.  
-6. Mobile app is not store-ready.  
-7. Payment and auth regression were not re-run in staging this pass.
+1. Database recovery is still unproven. Gate C has not passed, and this pass did not create or restore a backup.
+2. `clerk.samphone.eu` TLS still fails, and the website API still names that issuer.
+3. Admin SSH is still root-only.
+4. The live website API still has the old stock clamp, in-memory fallback, and non-idempotent DPD create.
+5. Legal terms are still privacy copy.
+6. Payment and authentication staging tests were not completed.
+7. Android and iPhone signed release builds were not produced or verified.
+8. Public launch, indexing, frontend publish, and store submission remain unapproved.
+
+The app API is further along than the morning audit recorded: stock fail-closed, production memory-fallback refusal, and duplicate DPD reuse are present on the live myapi files. That does not clear the website API, and file presence is not a staging checkout test.
 
 ---
 
-## What is already in good shape (do not regress)
+## What stayed unchanged
 
-- Production frontend lock observed; live UI not overwritten.  
-- HTTP→HTTPS, HSTS, CSP, frame deny, nosniff on samphone.eu.  
-- EU API health does not leak secrets.  
-- Stripe secrets stay server-side in reviewed source; checkout reprices on the server.  
-- Woo order webhooks fail closed on bad signatures (source).  
-- Native app session storage uses SecureStore.  
-- Redis catalog cache already exists; do not add a second cache.  
-- Public indexing remains blocked, which is correct before launch approval.
+- Live catalogue, prices, stock, accounts, orders, and payment records
+- Locked frontend at `/var/www/samphone-main/artifacts/samphone/dist/public`
+- DNS and domain routing
+- `robots.txt` Disallow on samphone.eu
+- Production database schema
 
 ---
-
-## Local work completed 2026-12-29 (not live)
-
-- Audit documents listed in the master prompt.  
-- Source patches + unit tests for stock guard and DPD duplicate create (14 tests passed locally).  
-- Production `USE_MEMORY` refusal in local API source.  
-- App: voice debug tied to `__DEV__`; admin logout calls `/auth/logout`.
-
-These changes are **not** on the VPS.
-
----
-
-## Minimum path to CONDITIONAL GO
-
-All of the following, each with evidence:
-
-1. Gate C scratch restore PASS.  
-2. `clerk.samphone.eu` TLS PASS **or** documented proof that production auth does not depend on that host.  
-3. Non-root sudo SSH user proven in a second session.  
-4. Surgical live deploy of stock fail-closed + production memory-fallback guard + DPD idempotency, with rollback copies.  
-5. Staging: login, IDOR negatives, checkout reprice, oversell reject, Stripe **test** webhook duplicate.  
-6. Owner legal copy for terms/privacy.  
-7. CAPTCHA enabled **or** written accepted-risk.  
-8. robots remains Disallow until a separate public-launch approval.
 
 ## Minimum path to GO
 
-CONDITIONAL GO items plus:
+All of the following, each with evidence and a separate approval where production is touched:
 
-- Gate C still valid on a fresh dump  
-- Monitoring/alerts in place  
-- Mobile production build tested if the app is in launch scope  
-- No unresolved Critical/High payment, stock, or auth defects  
-- Owner written approval for public indexing and any frontend deploy
+1. Gate C scratch restore PASS on a fresh dump.
+2. `clerk.samphone.eu` TLS PASS, or documented proof that production auth does not depend on that host.
+3. Non-root sudo SSH user proven in a second session.
+4. Live website API stock fail-closed, production memory-fallback refusal, and DPD duplicate reuse, with rollback copies. App API file patches still need a staging checkout test.
+5. Staging: registration, login, logout, recovery, card success, failure, cancellation, duplicate-payment prevention, and order reconciliation, using test mode only.
+6. Owner legal copy for terms and B2B terms.
+7. CAPTCHA enabled, or a written accepted-risk.
+8. Signed Android and iOS release builds, tested, and not submitted until approval.
+9. `robots.txt` stays `Disallow: /` until a separate public-launch approval.
+10. Website, Android, and iPhone all pass their launch checks before any coordinated public release.
 
----
+## Next approval needed
 
-## Explicit non-actions this pass
-
-No production deploy, no DB migration, no product/price/stock edits, no frontend rsync, no DNS/firewall/SSH change, no real charges or DPD labels.
+Gate C: create a fresh verified backup and restore it only into the isolated scratch database. Do not restore onto the live database.

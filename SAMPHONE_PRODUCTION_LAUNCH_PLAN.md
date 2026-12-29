@@ -4,22 +4,40 @@
 **Decision companion:** `SAMPHONE_FINAL_LAUNCH_GO_NO_GO.md` → **NO-GO**  
 **Rule:** Audit and staging first. No live frontend overwrite. No production DB writes. GitHub push does not update samphone.eu.
 
+## Re-inspection 2026-12-29 evening
+
+This pass was read-only. It did not create a backup, restore a database, deploy code, change DNS, publish the frontend, or submit apps.
+
+Updated live facts:
+
+- `samphone.eu` shop and `samphone.pt` WooCommerce both returned HTTP 200. Roles were observed, not changed.
+- EU `robots.txt` remains `Disallow: /`. Homepage remains `noindex`.
+- App API files now contain stock fail-closed, production memory-fallback refusal, and duplicate DPD reuse.
+- Website API files still clamp stock, still enable in-memory fallback, and still create DPD shipments without returning an existing guia.
+- `clerk.samphone.eu` TLS still fails. Website API issuer is still that host. App API issuer is `clerk.samphone.cloud`.
+- SSH remains root-only. The `sudo` group has no members. Gate C remains failed (`restore.exit` 141, 2026-12-19). Latest dump remains 2026-12-25.
+- Live terms bundle still contains privacy-policy copy. Live checkout bundle still has no B2B cash button.
+- A root-only Android keystore exists on the VPS. No signed Android or iOS release artifact was found or built.
+- Local website source already refuses production memory fallback and fail-closes stock. The live website API does not.
+
+Next gated step remains Gate C scratch restore, and only after explicit approval.
+
 ---
 
 ## Current public posture (keep until owner approves launch)
 
 - Live `robots.txt`: `Disallow: /`
-- Live/local `index.html`: `noindex, nofollow`
-- White-cover / private preview remains on
+- Live `index.html`: `noindex`
+- API `PRIVATE_PREVIEW=0` and public config `site_lock_enabled: false`. The shop HTML is reachable. Search indexing stays blocked.
 - Do **not** switch robots to Allow without owner approval
 
 ---
 
 ## Phase A — Audit (this pass)
 
-Done: source inspection, public HTTP/TLS checks, local safety patches, documents listed in the master prompt.
+Done: source inspection, public HTTP/TLS checks, VPS read-only re-audit, documents listed in the master prompt.
 
-Not done: 248-agent unit review, OSV scan, VPS SSH re-audit, Gate C restore, payment live tests.
+Not done: 248-agent unit review, OSV scan, Gate C restore, payment and authentication staging tests, signed store builds.
 
 ---
 
@@ -94,7 +112,7 @@ Each gate is a separate owner sentence. One approval does not cover the next.
 | 2 | Clerk Dashboard TLS for `clerk.samphone.eu` | Auth domain |
 | 3 | Create + prove non-root sudo SSH user | Access safety |
 | 4 | Optional: `PermitRootLogin no` after (3) | Hardening |
-| 5 | Surgical API patch deploy (stock, USE_MEMORY, DPD idempotency) | Oversell / session integrity |
+| 5 | Surgical website API patch deploy (stock, USE_MEMORY, DPD idempotency). App API already has these file-level patches | Oversell / session integrity |
 | 6 | CAPTCHA keys, then separately enforce **or** signed accepted risk | Abuse |
 | 7 | Legal page copy supplied by owner | GDPR / consumer law |
 | 8 | Named `FRONTEND_DEPLOY_LOCK` override if UI must change | Storefront |

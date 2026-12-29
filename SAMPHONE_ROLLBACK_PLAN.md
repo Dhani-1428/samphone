@@ -2,7 +2,9 @@
 
 **Date (UTC):** 2026-12-29  
 **Scope:** Website frontend, webapi, myapi, database, mobile.  
-**This pass deployed nothing**, so no rollback is required for 2026-12-29 work.
+**This re-inspection deployed nothing**, so no rollback is required for this pass.
+
+Earlier same-day API patches, if they must be reversed, use the dated copies already stored on the VPS. Do not restore a database dump onto the live AppDB. Do not overwrite the locked frontend.
 
 ---
 
@@ -75,7 +77,7 @@ Redis is cache only. Flushing public catalog keys is safe for correctness (may c
 
 - Stripe: disable a bad webhook endpoint only with owner approval; keep signature verification. Replay events from the Stripe dashboard in **test** first.  
 - Woo: a 401 webhook is fail-closed; do not turn verification off.  
-- DPD: do not void live labels as a code rollback. Duplicate-create protection is a local source patch, not yet live.
+- DPD: do not void live labels as a code rollback. App API duplicate-create protection is present on the live myapi shipment file. Website API shipment create still does not reuse an existing guia.
 
 ---
 
