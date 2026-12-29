@@ -168,8 +168,8 @@ export function CardQtyStepper({
         className={cn(
           "product-card-add flex min-w-0 items-center justify-center px-1.5 text-center transition-colors hover:bg-brand-dark",
           compact
-            ? "h-auto min-h-8 w-auto min-w-[5.25rem] max-w-[62%] shrink-0 px-1.5 py-1 text-[10px] font-semibold leading-tight"
-            : "h-8 min-h-8 w-full max-w-full text-[10px] font-semibold leading-tight sm:text-[11px]",
+            ? "h-auto min-h-8 w-auto max-w-[62%] shrink-0 px-1.5 py-1 text-[11px] font-bold leading-tight"
+            : "h-8 min-h-8 w-full max-w-full text-[11px] font-bold leading-tight sm:text-[12px]",
           iconOnly && "h-6 w-6 shrink-0 px-0",
         )}
         onClick={addToCart}
