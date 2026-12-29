@@ -1,0 +1,117 @@
+/* Readable full-width add-to-cart under the card price. */
+
+.product-card-add {
+  box-sizing: border-box;
+}
+
+.product-card .flex.min-h-7.shrink-0.items-center.justify-between,
+.product-card .product-card-buy {
+  display: flex !important;
+  flex-direction: column !important;
+  align-items: stretch !important;
+  justify-content: flex-start !important;
+  gap: 0.4rem !important;
+  min-width: 0;
+  max-width: 100%;
+  overflow: visible;
+}
+
+.product-card .product-card-price,
+.product-card .product-card-buy > :first-child,
+.product-card .flex.min-h-7.shrink-0.items-center.justify-between > :first-child {
+  position: relative;
+  z-index: 2;
+  display: block;
+  flex: 0 0 auto;
+  width: 100%;
+  max-width: 100%;
+  min-width: 0;
+  overflow: visible;
+}
+
+.product-card .product-card-price .truncate,
+.product-card .product-card-buy .truncate {
+  overflow: visible;
+  text-overflow: unset;
+  white-space: nowrap;
+}
+
+.product-card .flex.h-7.shrink-0.items-center.justify-end,
+.product-card .product-card-buy > .product-card-add,
+.product-card .product-card-buy > div:last-child,
+.product-card .flex.min-h-7.shrink-0.items-center.justify-between > div:last-child {
+  width: 100% !important;
+  min-width: 0 !important;
+  height: auto !important;
+  max-width: 100% !important;
+  flex: 0 0 auto;
+}
+
+.product-card .product-card-add:not(.h-7):not(.w-7) {
+  display: flex !important;
+  align-items: center !important;
+  justify-content: center !important;
+  width: 100% !important;
+  max-width: 100% !important;
+  min-width: 0 !important;
+  height: auto !important;
+  min-height: 2.35rem !important;
+  font-size: 0.6875rem !important;
+  line-height: 1.2;
+  padding: 0.4rem 0.45rem !important;
+  white-space: normal !important;
+  overflow: visible !important;
+  text-overflow: unset;
+  position: relative;
+  z-index: 1;
+}
+
+.product-card .product-card-add span {
+  display: block;
+  max-width: 100%;
+  white-space: normal !important;
+  overflow: visible !important;
+  text-overflow: unset !important;
+  line-height: 1.2;
+}
+
+.product-card .product-card-add.h-7.w-7,
+.product-card .product-card-add.w-7 {
+  width: 2.25rem !important;
+  height: 2.25rem !important;
+  min-width: 2.25rem !important;
+  min-height: 2.25rem !important;
+}
+
+/* Product page buy box stays full width under the price. */
+aside .product-card-add,
+.product-card-add.h-12,
+a.product-card-add.h-12,
+.pdp-buy-box .product-card-add {
+  height: auto !important;
+  min-height: 2.75rem !important;
+  max-height: none;
+  width: 100% !important;
+  max-width: 100%;
+  font-size: 0.875rem !important;
+  line-height: 1.2;
+  padding: 0.55rem 0.75rem !important;
+  white-space: normal;
+  overflow: visible;
+  text-overflow: unset;
+  position: relative;
+  z-index: 0;
+}
+
+aside .text-3xl,
+.pdp-buy-box .text-3xl {
+  position: relative;
+  z-index: 1;
+}
+
+@media (max-width: 639px) {
+  .product-card .product-card-add:not(.h-7):not(.w-7) {
+    min-height: 2.25rem !important;
+    font-size: 0.625rem !important;
+  }
+}
