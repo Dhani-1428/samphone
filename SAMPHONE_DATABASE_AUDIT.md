@@ -1,9 +1,9 @@
 # Samphone database audit
 
 **Date (UTC):** 2026-12-29  
-**Mode:** Source + prior live evidence. **No production SQL executed.** No schema change. No product/price/stock/order writes.
+**Mode:** Gate C isolated restore. Live AppDB was not written. No schema change. No product/price/stock/order writes.
 
-The production database is protected. This pass did not connect to live MySQL.
+The production database is protected. This pass restored the latest dump into isolated scratch MariaDB only.
 
 ---
 
@@ -80,25 +80,23 @@ Additive files exist, including `phase2_payment_integrity.sql`, `007_qr_shop_pay
 |---|---|
 | Binary-safe backup script | PASS Gate A (prior) |
 | Binary-safe dump | PASS Gate B 2026-12-25 SHA `8d9a5a78…` |
-| Scratch restore of that dump | **NOT RUN** Gate C |
-| Older restore | FAIL (Wordfence binary IPs) |
+| Scratch restore of that dump | **PASS** Gate C 2026-12-29. See `SAMPHONE_GATE_C_RESTORE_PROOF.md` |
+| Older restore | FAIL (Wordfence binary IPs), evidence preserved |
 
-A backup is not verified until restore succeeds.
+Isolated restore of the 25 December dump succeeded: 157 tables, 1,114,568 rows, matching per-table counts, matching Wordfence hex hashes. Live AppDB was not a restore target.
 
-**RPO/RTO (proposed, untested):** RPO ≤ 24h with daily dumps; RTO depends on Gate C timing. Do not publish these as achieved.
+**RPO/RTO:** restore wall time was about 70 seconds on scratch. RPO is the latest manual dump. No dump cron was found, and no dump newer than 2026-12-25 exists. Do not publish a 24-hour RPO as achieved.
 
 ---
 
-## Restore test procedure (approval required)
+## Restore test procedure (completed on scratch 2026-12-29)
 
-1. Confirm Gate B dump still present, mode `600`, SHA matches sidecar.  
-2. Start isolated scratch MariaDB (already used previously).  
-3. Import dump.  
-4. Compare table count, row counts, and sampled `0x` binary columns.  
-5. Never point the live API at scratch.  
-6. Record PASS/FAIL in `SAMPHONE_DISASTER_RECOVERY_VERIFICATION.md`.
-
-Gate phrase example: `Authorize scratch-only AppDB restore + verification (not live DB)`.
+1. Confirmed Gate B dump present, mode `600`, SHA matches sidecar.  
+2. Used isolated scratch MariaDB on a unix socket with networking skipped.  
+3. Imported the dump into `samphone_scratch_gatec_20261229T164500Z` only.  
+4. Compared table count, row counts, and Wordfence `0x` binary hashes.  
+5. Live APIs remained pointed at the live AppDB.  
+6. Recorded PASS in `SAMPHONE_GATE_C_RESTORE_PROOF.md`.
 
 ---
 

@@ -63,7 +63,7 @@ If a future approved migration fails:
 3. If data was damaged: restore the Gate B (or newer) dump to **scratch**, verify, then follow the owner-approved live restore runbook.  
 4. Never import onto live until scratch verification passes.
 
-Gate C (scratch restore of the 2026-12-25 dump) is still outstanding. Until it passes, treat live restore as unproven.
+Gate C isolated restore of the 2026-12-25 dump passed on 2026-12-29. Live restore remains a separate owner-approved operation. Never import onto the live AppDB as part of a drill. The recovered copy does not include changes made after 2026-12-25.
 
 ---
 

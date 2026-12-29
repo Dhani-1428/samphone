@@ -1,7 +1,7 @@
 # Samphone final launch — GO / NO-GO
 
 **Assessment date (UTC):** 2026-12-29  
-**Pass:** Read-only re-inspection. No production data, DNS, frontend, backup, restore, or store release was changed.  
+**Pass:** Gate C isolated restore completed. Live production data, DNS, frontend, and store releases were not changed.  
 **Decision:** **NO-GO**
 
 A healthy homepage, a local test run, or a partial API patch is not a coordinated launch pass. Website, Android, and iPhone must pass together.
@@ -17,7 +17,7 @@ A healthy homepage, a local test run, or a partial API patch is not a coordinate
 | 3 | EU and app health, catalog, Redis | **MET**. EU `catalog_ok` + `redis_ok`. App health `published_products` 16846, Redis/Stripe/Clerk/DPD ok | VERIFIED LIVE |
 | 4 | Domain roles | **MET as observed**. `samphone.eu` is the custom shop. `www.samphone.pt` redirects to `samphone.pt`, the WooCommerce/PHP site. DNS was not changed | VERIFIED LIVE |
 | 5 | Binary-safe dump exists (Gate B, 2026-12-25) | **MET**. SHA256 still `8d9a5a78d0610fa0bf9ba0e66029520686acc7c7248b7944b54ec0d4fa6e8cd9`. No newer dump | VERIFIED LIVE |
-| 6 | Fresh dump + isolated restore (Gate C) | **NOT MET**. Latest dump is 2026-12-25. Scratch `restore.exit` is `141`, dated 2026-12-19 | APPROVAL REQUIRED |
+| 6 | Isolated restore of latest dump (Gate C) | **MET**. 2026-12-25 dump restored to scratch only. 157 tables, 1,114,568 rows, matching counts and Wordfence hashes. No newer dump exists. See `SAMPHONE_GATE_C_RESTORE_PROOF.md` | VERIFIED SCRATCH |
 | 7 | Clerk custom-domain TLS | **NOT MET**. `clerk.samphone.eu` and `accounts.samphone.eu` still fail TLS alert 40. `clerk.samphone.cloud` returned HTTP 200 | RELEASE BLOCKER |
 | 8 | Website API Clerk issuer | **NOT MET**. Live webapi `CLERK_JWT_ISSUER` is `https://clerk.samphone.eu`. Live homepage bundle did not reference that host | RELEASE BLOCKER until proven unused or repaired |
 | 9 | App API Clerk issuer | **PARTIAL**. Live myapi issuer is `https://clerk.samphone.cloud` | VERIFIED LIVE CONFIG |
@@ -68,14 +68,14 @@ Next DPD work belongs in staging: authenticated pickup lookup, shipment creation
 
 ## Why this is NO-GO
 
-1. Database recovery is still unproven. Gate C has not passed, and this pass did not create or restore a backup.
-2. `clerk.samphone.eu` TLS still fails, and the website API still names that issuer.
-3. Admin SSH is still root-only.
-4. The live website API still has the old stock clamp, in-memory fallback, and non-idempotent DPD create.
-5. Legal terms are still privacy copy.
-6. Payment and authentication staging tests were not completed.
-7. Android and iPhone signed release builds were not produced or verified.
-8. Public launch, indexing, frontend publish, and store submission remain unapproved.
+1. `clerk.samphone.eu` TLS still fails, and the website API still names that issuer.
+2. Admin SSH is still root-only.
+3. The live website API still has the old stock clamp, in-memory fallback, and non-idempotent DPD create.
+4. Legal terms are still privacy copy.
+5. Payment and authentication staging tests were not completed.
+6. Android and iPhone signed release builds were not produced or verified.
+7. Public launch, indexing, frontend publish, and store submission remain unapproved.
+8. No dump newer than 2026-12-25 exists, and no dump cron was found.
 
 The app API is further along than the morning audit recorded: stock fail-closed, production memory-fallback refusal, and duplicate DPD reuse are present on the live myapi files. That does not clear the website API, and file presence is not a staging checkout test.
 
@@ -95,7 +95,7 @@ The app API is further along than the morning audit recorded: stock fail-closed,
 
 All of the following, each with evidence and a separate approval where production is touched:
 
-1. Gate C scratch restore PASS on a fresh dump.
+1. Gate C scratch restore PASS. Completed 2026-12-29 on the latest available dump. A newer dump is still recommended before production changes.
 2. `clerk.samphone.eu` TLS PASS, or documented proof that production auth does not depend on that host.
 3. Non-root sudo SSH user proven in a second session.
 4. Live website API stock fail-closed, production memory-fallback refusal, and DPD duplicate reuse, with rollback copies. App API file patches still need a staging checkout test.
@@ -108,4 +108,4 @@ All of the following, each with evidence and a separate approval where productio
 
 ## Next approval needed
 
-Gate C: create a fresh verified backup and restore it only into the isolated scratch database. Do not restore onto the live database.
+Clerk TLS on `clerk.samphone.eu`, then a non-root sudo SSH account. Do not restore onto the live database.

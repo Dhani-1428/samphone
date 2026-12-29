@@ -15,13 +15,13 @@ Updated live facts:
 - App API files now contain stock fail-closed, production memory-fallback refusal, and duplicate DPD reuse.
 - Website API files still clamp stock, still enable in-memory fallback, and still create DPD shipments without returning an existing guia.
 - `clerk.samphone.eu` TLS still fails. Website API issuer is still that host. App API issuer is `clerk.samphone.cloud`.
-- SSH remains root-only. The `sudo` group has no members. Gate C remains failed (`restore.exit` 141, 2026-12-19). Latest dump remains 2026-12-25.
+- SSH remains root-only. The `sudo` group has no members. Gate C isolated restore of the 2026-12-25 dump **PASS**. Latest dump remains 2026-12-25. No dump cron was found.
 - Live terms bundle still contains privacy-policy copy. Live checkout bundle still has no B2B cash button.
 - A root-only Android keystore exists on the VPS. No signed Android or iOS release artifact was found or built.
 - Local website source already refuses production memory fallback and fail-closes stock. The live website API does not.
 - DPD: live checkout bundle includes pickup support. Unauthenticated pickup lookup returns 401 on the EU website API and the app API. No live label was created. The seven-day DPD service log scan is incomplete and must not be treated as completed.
 
-Next gated step remains Gate C scratch restore, and only after explicit approval.
+Next gated step is Clerk TLS and non-root SSH. Gate C isolated restore is recorded in `SAMPHONE_GATE_C_RESTORE_PROOF.md`.
 
 ## DPD live audit update — 29 December 2026
 
@@ -65,7 +65,9 @@ Next steps:
 
 Done: source inspection, public HTTP/TLS checks, VPS read-only re-audit, documents listed in the master prompt.
 
-Not done: 248-agent unit review, OSV scan, Gate C restore, payment and authentication staging tests, signed store builds.
+Done later the same day: Gate C isolated restore of the 2026-12-25 dump.
+
+Not done: 248-agent unit review, OSV scan, payment and authentication staging tests, signed store builds.
 
 ---
 

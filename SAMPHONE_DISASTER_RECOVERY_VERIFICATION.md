@@ -1,23 +1,23 @@
 # Samphone disaster recovery verification
 
-**Mode:** READ-ONLY evidence gathering. No new dump, no restore, no live DB writes.  
-**Date:** 2026-12-23
+**Mode:** Gate C isolated restore completed 2026-12-29. No live DB writes.  
+**Date:** 2026-12-29
 
 ---
 
 ## Verdict
 
-**DR is NOT proven.**  
-Production still runs a non-binary-safe `appdb_backup.py`. The last documented scratch restore failed while importing `wp_wfblockediplog` (Wordfence binary IP column), consistent with UTF-8 replacement of raw bytes in dumps.
+**Isolated DR of the 2026-12-25 dump is proven.**  
+Gate C restored that dump into scratch MariaDB only. Tables, rows, and Wordfence binary hashes matched. Live production restore was not performed.
 
 | Checkpoint | Status |
 |---|---|
-| Binary-safe backup generator on prod | **FAIL** — old script live |
+| Binary-safe backup generator on prod | **PASS** — live SHA `a5ba04f7…` matches Gate A |
 | Release package binary-safe script | **PASS** — `shared/appdb_backup.py` SHA `a5ba04f7…` |
-| Prior scratch restore complete | **FAIL** — exit 141; ERROR 1180 at COMMIT |
-| Live AppDB untouched by restore | **PASS** — restore targeted scratch only |
+| Prior scratch restore of 2026-12-19 dump | **FAIL** — exit 141; ERROR 1180 at COMMIT; evidence preserved |
+| Live AppDB untouched by restore | **PASS** — 2026-12-29 restore targeted scratch only |
 | Binary-safe script live (Gate A) | **PASS** — prod SHA `a5ba04f7…` (2026-12-23) |
-| Fresh verified restore after binary-safe dump | **NOT RUN** (needs Gate B + C) |
+| Verified restore of 2026-12-25 dump | **PASS** — Gate C 2026-12-29, see `SAMPHONE_GATE_C_RESTORE_PROOF.md` |
 
 ---
 
@@ -99,8 +99,8 @@ These dumps were produced with the unsafe generator → **cannot** be trusted fo
 | Item | Class |
 |---|---|
 | Release `appdb_backup.py` | FIXED AND VERIFIED LIVE (Gate A) |
-| Prod backup script | RELEASE BLOCKER for “recoverable” claim |
-| Scratch restore proof | TESTING REQUIRED |
+| Prod backup script | PASS Gate A, binary-safe SHA `a5ba04f7…` |
+| Scratch restore proof | PASS 2026-12-29 on isolated scratch |
 | Live customer DB integrity from this audit | Not modified |
 
 ---
