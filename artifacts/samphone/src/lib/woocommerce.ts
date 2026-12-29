@@ -55,6 +55,7 @@ export interface WooProduct {
   compareAtPrice?: string;
   dealerOnly?: boolean;
   minOrderQty?: number;
+  newArrival?: boolean;
 }
 
 export function catalogInStock(product: Pick<WooProduct, "stock_status">): boolean {

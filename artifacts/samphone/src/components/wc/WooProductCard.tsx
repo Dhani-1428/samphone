@@ -118,6 +118,12 @@ export default function WooProductCard({ product, priceUnavailableLabel, compact
           />
         </Link>
 
+        {product.newArrival ? (
+          <span className="pointer-events-none absolute left-1.5 top-1.5 z-20 max-w-[calc(100%-2.75rem)] bg-brand px-1.5 py-0.5 text-[10px] font-bold uppercase leading-tight tracking-wide text-white">
+            {t("badge_new")}
+          </span>
+        ) : null}
+
         {!inStock ? (
           <div className="pointer-events-none absolute inset-0 z-[15] flex items-center justify-center bg-black/20">
             <span className="px-2 text-center text-[12px] font-extrabold uppercase leading-tight tracking-wide text-white drop-shadow-[0_1px_4px_rgba(0,0,0,0.85)]">

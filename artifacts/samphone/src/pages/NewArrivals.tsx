@@ -18,11 +18,20 @@ const itemVariants = { hidden: { opacity: 0, scale: 0.95 }, visible: { opacity: 
 function NewArrivalsHeader() {
   const { t } = useLang();
   return (
-    <PageVideoHero
-      eyebrow={t("newArrivals_section_title")}
-      title={t("newArrivals_section_title")}
-      description={t("newArrivals_section_sub")}
-    />
+    <>
+      <PageVideoHero
+        eyebrow={t("newArrivals_section_title")}
+        title={t("newArrivals_section_title")}
+        description={t("newArrivals_section_sub")}
+      />
+      <div className="mx-auto w-full max-w-[1600px] px-5 pt-8 sm:px-8 md:px-10 lg:px-14">
+        <h1 className="font-display text-[1.65rem] font-extrabold tracking-tight text-brand md:text-[2.15rem]">
+          {t("newArrivals_section_title")}
+        </h1>
+        <span className="mt-2 block h-[4px] w-12 rounded-full bg-sam" />
+        <p className="mt-2 text-sm text-muted-foreground">{t("newArrivals_section_sub")}</p>
+      </div>
+    </>
   );
 }
 
