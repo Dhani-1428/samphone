@@ -224,7 +224,8 @@ export const SITE_HOME_LOCAL_BANNERS = [
 export const SITE_HOME_BANNER_VERSION = "20261123a";
 
 export function siteHomeBannerUrl(file: string): string {
-  return `${SITE_PUBLIC_ORIGIN}/banners/${file}?v=${SITE_HOME_BANNER_VERSION}`;
+  // Same-origin files live in /banners on this site. www.samphone.pt/banners 404s.
+  return `/banners/${file}?v=${SITE_HOME_BANNER_VERSION}`;
 }
 
 /** Featured first slide on the storefront hero. */
@@ -249,7 +250,7 @@ export function normalizeCatalogImageUrl(
   const raw = typeof src === "string" ? src.trim() : "";
   if (!raw || isPlaceholderImage(raw)) return null;
   // Keep curated hero paths as-is (website + app share /banners/*).
-  if (raw.startsWith("/banners/")) return `${SITE_PUBLIC_ORIGIN}${raw}`;
+  if (raw.startsWith("/banners/")) return raw;
   const size = opts?.size ?? "original";
   try {
     const u = new URL(raw, SITE_PUBLIC_ORIGIN);
