@@ -4,6 +4,30 @@
 **Decision companion:** `SAMPHONE_FINAL_LAUNCH_GO_NO_GO.md` → **NO-GO**  
 **Rule:** Audit and staging first. No live frontend overwrite. No production DB writes. GitHub push does not update samphone.eu.
 
+## Final security re-inspection 2026-12-29 evening
+
+This security pass was read-only. It did not create a backup, restore a database, deploy code, change DNS, change SSH, publish the frontend, or submit apps.
+
+Updated live facts:
+
+- Gate C remains PASS. The 2026-12-25 dump SHA256 is unchanged. The 19 December scratch restore leftovers are still present.
+- No dump cron exists. Latest dump is still 25 December 2026. Dumps are gzip, mode 600, not encrypted.
+- `clerk.samphone.eu` and `accounts.samphone.eu` still fail TLS. `clerk.samphone.cloud` TLS and JWKS succeed.
+- Website API issuer is still `https://clerk.samphone.eu`. App API issuer is still `https://clerk.samphone.cloud`.
+- SSH remains root-only. No UID ≥ 1000 users. Empty sudo group. Password auth remains off. UFW still allows 22/80/443 only.
+- Fail2ban is not installed. Unattended upgrades are active, but 148 package updates are pending, including OpenSSL.
+- Website API and app API still run as root.
+- Live website API still clamps stock, still enables in-memory fallback, and still lacks DPD duplicate reuse.
+- Live app API still has file-level stock fail-closed, production memory-fallback refusal, and DPD reuse.
+- Unsigned Stripe webhooks are rejected. Live Stripe handlers on both APIs are still the older safety-net implementation, not the local durable payment-integrity path.
+- Unauthenticated DPD pickup lookup returns 401 on both custom APIs. No live label was created. The seven-day DPD log scan remains incomplete.
+- CAPTCHA remains disabled. Android and iOS signed builds were not produced.
+- `SYSTEM_ALERT_WINDOW` is absent from the Android main manifest and still present on debug manifests.
+
+See `SAMPHONE_FINAL_SECURITY_REPORT.md` and `SAMPHONE_SECURITY_REMEDIATION_REPORT.md`.
+
+Next gated steps: Clerk TLS, non-root SSH, then an approved backup schedule. Do not deploy yet.
+
 ## Re-inspection 2026-12-29 evening
 
 This pass was read-only. It did not create a backup, restore a database, deploy code, change DNS, publish the frontend, or submit apps.
@@ -153,12 +177,14 @@ Each gate is a separate owner sentence. One approval does not cover the next.
 | 2 | Clerk Dashboard TLS for `clerk.samphone.eu` | Auth domain |
 | 3 | Create + prove non-root sudo SSH user | Access safety |
 | 4 | Optional: `PermitRootLogin no` after (3) | Hardening |
-| 5 | Surgical website API patch deploy (stock, USE_MEMORY, DPD idempotency). App API already has these file-level patches | Oversell / session integrity |
-| 6 | CAPTCHA keys, then separately enforce **or** signed accepted risk | Abuse |
-| 7 | Legal page copy supplied by owner | GDPR / consumer law |
-| 8 | Named `FRONTEND_DEPLOY_LOCK` override if UI must change | Storefront |
-| 9 | Owner approves public indexing | SEO |
-| 10 | Store submission | Mobile |
+| 5 | Approved backup schedule, encryption, retention, alert, and a newer isolated restore | Recovery point age |
+| 6 | Surgical website API patch deploy (stock, USE_MEMORY, DPD idempotency). App API already has these file-level patches | Oversell / session integrity |
+| 7 | Surgical live Stripe payment-integrity deploy after test-mode replay | Duplicate payment protection |
+| 8 | CAPTCHA keys, then separately enforce **or** signed accepted risk | Abuse |
+| 9 | Legal page copy supplied by owner | GDPR / consumer law |
+| 10 | Named `FRONTEND_DEPLOY_LOCK` override if UI must change | Storefront |
+| 11 | Owner approves public indexing | SEO |
+| 12 | Store submission | Mobile |
 
 ---
 

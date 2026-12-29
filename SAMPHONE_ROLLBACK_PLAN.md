@@ -4,6 +4,8 @@
 **Scope:** Website frontend, webapi, myapi, database, mobile.  
 **This re-inspection deployed nothing**, so no rollback is required for this pass.
 
+The 29 December evening security audit also deployed nothing. Gate C evidence and the 19 December scratch restore leftovers remain in place. Do not delete those artifacts as part of rollback housekeeping.
+
 Earlier same-day API patches, if they must be reversed, use the dated copies already stored on the VPS. Do not restore a database dump onto the live AppDB. Do not overwrite the locked frontend.
 
 ---
