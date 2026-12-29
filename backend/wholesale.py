@@ -128,13 +128,16 @@ def is_accessory_for_public_pricing(product: Optional[dict]) -> bool:
         return True
 
     cat = (product.get("category") or "").strip()
+    leaf = (product.get("leaf_category") or product.get("part_type") or "").strip()
+    leaf_l = leaf.lower()
+    # Packed retail lenses move to Accessories, but the Camera Lens leaf keeps parts pricing.
+    if leaf_l in {"camera lens", "camera lens pack"}:
+        return False
     if cat in _PUBLIC_BAND_CATEGORIES:
         return True
     if cat == "Smartphones":
         return False
 
-    leaf = (product.get("leaf_category") or product.get("part_type") or "").strip()
-    leaf_l = leaf.lower()
 
     # Screwdrivers, openers, kits — public bands even if leaf/category is mis-tagged.
     if leaf_l in {"repair tools", "repairing tools", "laptop tools"}:

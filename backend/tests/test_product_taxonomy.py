@@ -80,11 +80,6 @@ def test_cable_vs_port():
 
 def test_open_camera_lenses_are_parts_boxed_kits_are_accessories():
     for title in (
-        "IPHONE 17 PRO MAX CAMERA LENS - DEEP BLUE",
-        "IPHONE 17 PRO MAX CAMERA LENS - SILVER",
-        "IPHONE 17 PRO MAX CAMERA LENS - TITANIUM SILVER",
-        "IPHONE 18 PRO MAX CAMERA LENS",
-        "IPHONE 16 PRO MAX CAMERA LENS - Black Titanium",
         "XIAOMI MI 10 LITE 5G CAMERA LENS BLACK",
         "Xiaomi Mi 10 Lite 5g Camera Lens Black",
         "SAMSUNG A04S/A047 CAMERA LENS BLACK",
@@ -97,6 +92,21 @@ def test_open_camera_lenses_are_parts_boxed_kits_are_accessories():
         asg = assign_taxonomy(title=title, category="Accessories")
         assert asg["top"] == "parts", title
         assert asg["sub"] == "cameras", title
+    packed = assign_taxonomy(
+        title="IPHONE 18 PRO MAX CAMERA LENS - Blue",
+        category="Phone Parts",
+        wc_id=53327,
+        image="https://www.samphone.pt/wp-content/uploads/2026/09/blue-2.png",
+    )
+    assert packed["top"] == "accessories"
+    assert packed["reason"] == "camera-lens-packed"
+    bare = assign_taxonomy(
+        title="SAMSUNG A07/A075 CAMERA LENS BLACK",
+        category="Phone Parts",
+        wc_id=38080,
+    )
+    assert bare["top"] == "parts"
+    assert bare["sub"] == "cameras"
     for title in (
         "XIAOMI MI 10 LITE 5G BACK COVER DREAM WHITE",
         "XIAOMI MI 10 LITE 5G BACK COVER COSMIC GRAY",
@@ -116,6 +126,10 @@ def test_open_camera_lenses_are_parts_boxed_kits_are_accessories():
     assert protector["top"] == "accessories"
     boxed = assign_taxonomy(title="Samsung S24 Camera Lens Cover Black")
     assert boxed["top"] == "accessories"
+    with_box = assign_taxonomy(title="IPHONE 16 CAMERA LENS WITH BOX", category="Phone Parts")
+    assert with_box["top"] == "accessories"
+    packaging = assign_taxonomy(title="SAMSUNG A56 CAMERA LENS PACKAGING BLACK", category="Phone Parts")
+    assert packaging["top"] == "accessories"
 
 
 def test_stored_tools_taxonomy_is_kept():

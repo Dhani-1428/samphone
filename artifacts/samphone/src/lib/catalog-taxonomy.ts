@@ -5,8 +5,10 @@ import type {
   PartsSubcategory as BrowsePart,
   TopCategory,
 } from "./product-taxonomy.ts";
+import { PACKED_CAMERA_LENS_IDS, isPackedCameraLensImage } from "./camera-lens-packaging.ts";
 
 export type TaxonomyProduct = {
+  id?: number;
   name: string;
   partType?: string;
   catalogGroup?: string;
@@ -14,6 +16,7 @@ export type TaxonomyProduct = {
   taxonomyTop?: string;
   specs?: Record<string, string>;
   categories?: { name: string }[];
+  images?: { src?: string }[];
 };
 
 /** Top-level catalog split on model pages. */
@@ -191,6 +194,24 @@ export function isOemCameraLensPart(n: string): boolean {
   if (isCameraLensPackPart(n)) return true;
   const lensToken = String.raw`(?:${CAMERA_WORD}\s*lens|lente\s*c[aâ]mara|lens\s*ring|camera\s*glass|lens\s*glass)`;
   return new RegExp(String.raw`\b${lensToken}\b`, "i").test(n);
+}
+
+/** Retail blister or box camera lens. Bare glass stays a repair part. */
+export function isPackedCameraLensAccessory(p: TaxonomyProduct): boolean {
+  const n = p.name || "";
+  if (!isOemCameraLensPart(n) && !isCameraLensPackPart(n)) return false;
+  if (isExternalCameraLensProtector(n)) return false;
+  if ((p.taxonomyTop || "").trim().toLowerCase() === "accessories") return true;
+  if (typeof p.id === "number" && PACKED_CAMERA_LENS_IDS.has(p.id)) return true;
+  if ((p.images || []).some((img) => isPackedCameraLensImage(img?.src))) return true;
+  return false;
+}
+
+/** Bare camera lens glass with no retail packaging. */
+export function isBareCameraLensPart(p: TaxonomyProduct): boolean {
+  const n = p.name || "";
+  if (!isOemCameraLensPart(n)) return false;
+  return !isPackedCameraLensAccessory(p);
 }
 
 function isPartName(n: string): boolean {
@@ -380,7 +401,9 @@ export function classifyCatalogProduct(p: TaxonomyProduct): CatalogClassificatio
 
   const apiTop = (p.taxonomyTop || "").trim().toLowerCase();
   let category: CatalogTopCategory;
-  if (isOemCameraLensPart(n)) {
+  if (isPackedCameraLensAccessory(p)) {
+    category = "accessories";
+  } else if (isOemCameraLensPart(n)) {
     category = "parts";
   } else if (isExternalCameraLensProtector(n)) {
     category = "accessories";

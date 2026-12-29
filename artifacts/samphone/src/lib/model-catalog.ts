@@ -1,7 +1,9 @@
 import {
   classifyCatalogProduct,
+  isBareCameraLensPart,
   isExternalCameraLensProtector,
   isOemCameraLensPart,
+  isPackedCameraLensAccessory,
   isRepairPartProduct,
   looksLikeFinishedDevice,
 } from "@/lib/catalog-taxonomy";
@@ -493,8 +495,11 @@ const ACCESSORY_MATCH_ORDER = [
 export function classifyModelProduct(p: WooProduct): { kind: ModelTypeKind; typeId: string } {
   const h = p.name || "";
 
-  // Hard gate — open CAMERA LENS / packs are Parts; boxed kits / protectors are Accessories.
-  if (isOemCameraLensPart(h)) {
+  // Packed retail camera lenses are Accessories; bare glass stays Parts.
+  if (isPackedCameraLensAccessory(p)) {
+    return { kind: "accessory", typeId: "camera-lens-protector" };
+  }
+  if (isBareCameraLensPart(p) || isOemCameraLensPart(h)) {
     return { kind: "part", typeId: "camera-lens" };
   }
   if (isExternalCameraLensProtector(h) || /\b(3[\s-]*in[\s-]*1|lens\s*complete|camera\s*lens\s*complete)\b/i.test(h)) {
@@ -533,7 +538,9 @@ export function classifyModelProduct(p: WooProduct): { kind: ModelTypeKind; type
   const fromApi = bucketFromApiLabel(catalogTypeLabel(p));
   // Stale API "cam-lens" / "camera-lens" labels: open lenses/packs → Parts; kits → Accessories.
   if (fromApi?.typeId === "cam-lens" || fromApi?.typeId === "camera-lens") {
-    if (isExternalCameraLensProtector(h)) return { kind: "accessory", typeId: "camera-lens-protector" };
+    if (isPackedCameraLensAccessory(p) || isExternalCameraLensProtector(h)) {
+      return { kind: "accessory", typeId: "camera-lens-protector" };
+    }
     return { kind: "part", typeId: "camera-lens" };
   }
   if (fromApi?.kind === "accessory") return fromApi;
@@ -590,12 +597,12 @@ export function splitModelCatalog(products: WooProduct[]): { parts: WooProduct[]
   const parts: WooProduct[] = [];
   const accessories: WooProduct[] = [];
   for (const p of products) {
-    // Name-first taxonomy: open CAMERA LENS / packs → Parts; boxed kits → Accessories.
+    // Packed retail camera lenses → Accessories; bare lens glass → Parts.
     const kind = classifyModelProduct(p).kind;
     const name = p.name || "";
-    if (isExternalCameraLensProtector(name) && !isOemCameraLensPart(name)) {
+    if (isPackedCameraLensAccessory(p) || (isExternalCameraLensProtector(name) && !isBareCameraLensPart(p))) {
       accessories.push(p);
-    } else if (kind === "part" || isRepairPartProduct(p) || isModelRepairPart(name) || isOemCameraLensPart(name)) {
+    } else if (kind === "part" || isRepairPartProduct(p) || isModelRepairPart(name) || isBareCameraLensPart(p)) {
       parts.push(p);
     } else {
       accessories.push(p);

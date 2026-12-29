@@ -175,8 +175,9 @@ _OEM_CAMERA_LENS_RE = re.compile(
 # Packaged retail: 3-in-1 / complete / protector / cover / box kits (Accessories).
 _LENS_ADDON_RE = re.compile(
     r"3[\s-]*in[\s-]*1|lens\s*complete|camera\s*lens\s*complete|lens\s*protect|"
-    r"camera\s*lens\s*(?:protector|kit|box)|protector\s*(?:camera\s*)?lens|"
-    r"\b(?:camera|lens)\s*cover\b|\blens\s*box\b|\bcamera\s*lens\s*(?:with\s*)?box\b",
+    r"camera\s*lens\s*(?:protector|kit|box|packaging)|protector\s*(?:camera\s*)?lens|"
+    r"\b(?:camera|lens)\s*cover\b|\blens\s*box\b|\bcamera\s*lens\s*(?:with\s*)?box\b|"
+    r"(?:with|in)\s*(?:box|cover|packaging)|packaging|embalagem",
     re.I,
 )
 
@@ -208,6 +209,8 @@ def assign_taxonomy(
     part_type: str = "",
     category: str = "",
     wc_categories: list[str] | None = None,
+    wc_id: int | str | None = None,
+    image: str | None = None,
 ) -> dict[str, Any]:
     """
     Decide Parts vs Accessories from title + existing Woo/seed labels.
@@ -229,15 +232,19 @@ def assign_taxonomy(
         top, sub, reason = TopCategory.ACCESSORIES, AccessoriesSubcategory.AUDIO, "audio-accessory"
     elif _GLASS_RE.search(name) and not _SCREEN_RE.search(name):
         top, sub, reason = TopCategory.ACCESSORIES, AccessoriesSubcategory.SCREEN_PROTECTORS, "screen-protector"
-    elif _LENS_PACK_RE.search(name):
-        # ``CAMERA LENS PACK`` spare glass — Parts (all models).
-        top, sub, reason = TopCategory.PARTS, PartsSubcategory.CAMERAS, "camera-lens-pack"
     elif _LENS_ADDON_RE.search(name) and not _CAMERA_RE.search(name):
         # Boxed / cover / 3-in-1 / protector retail kits — Accessories.
         top, sub, reason = TopCategory.ACCESSORIES, AccessoriesSubcategory.SCREEN_PROTECTORS, "lens-addon"
-    elif _OEM_CAMERA_LENS_RE.search(name) and not _CAMERA_RE.search(name):
-        # Open CAMERA LENS rings / colour variants — Parts.
-        top, sub, reason = TopCategory.PARTS, PartsSubcategory.CAMERAS, "camera-lens-oem"
+    elif (_LENS_PACK_RE.search(name) or _OEM_CAMERA_LENS_RE.search(name)) and not _CAMERA_RE.search(name):
+        from camera_lens_packaging import packed_camera_lens
+
+        packed = packed_camera_lens(wc_id, image)
+        if packed:
+            # Blister / boxed retail camera lens — Accessories on every model.
+            top, sub, reason = TopCategory.ACCESSORIES, AccessoriesSubcategory.SCREEN_PROTECTORS, "camera-lens-packed"
+        else:
+            # Bare lens glass with no retail packaging — Parts.
+            top, sub, reason = TopCategory.PARTS, PartsSubcategory.CAMERAS, "camera-lens-oem"
     elif _OUTER_CASE_RE.search(name) and not _SCREEN_RE.search(name) and not _HOUSING_RE.search(name):
         # Soft jelly / silicone / MagSafe outer shells — accessories, even if title says "cover".
         top, sub, reason = TopCategory.ACCESSORIES, AccessoriesSubcategory.CASES, "outer-case"
@@ -304,6 +311,8 @@ def public_taxonomy(
     wc_categories: list[str] | None = None,
     stored_top: str = "",
     stored_sub: str = "",
+    wc_id: int | str | None = None,
+    image: str | None = None,
 ) -> dict[str, Any]:
     """
     Shop listing taxonomy: the product title wins when it clearly says
@@ -316,6 +325,8 @@ def public_taxonomy(
         part_type=part_type,
         category=category,
         wc_categories=wc_categories,
+        wc_id=wc_id,
+        image=image,
     )
     st = (stored_top or "").strip()
     ss = (stored_sub or "").strip()

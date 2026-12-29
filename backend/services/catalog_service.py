@@ -676,9 +676,13 @@ class CatalogService:
             wc_categories=cat_names,
             stored_top=str(row.get("samphone_top") or "").strip(),
             stored_sub=str(row.get("samphone_sub") or "").strip(),
+            wc_id=wc_id,
+            image=images[0] if images else "",
         )
         meta_cls["taxonomy_top"] = asg["top"]
         meta_cls["taxonomy_sub"] = asg["sub"]
+        if asg.get("reason") == "camera-lens-packed" and meta_cls.get("category") == "Phone Parts":
+            meta_cls["category"] = "Accessories"
         attributes = row.get("attributes") or []
         description = ""
         has_catalog_description = False
