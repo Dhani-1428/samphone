@@ -383,7 +383,7 @@ img.catalog-photo {
   min-width: 0;
   max-width: 100%;
   box-sizing: border-box;
-  overflow: hidden;
+  overflow: visible;
 }
 
 .product-card-buy {
@@ -424,13 +424,16 @@ img.catalog-photo {
 
 .product-card .product-card-add {
   width: auto;
-  min-width: 2.35rem;
-  max-width: 52%;
-  height: 1.5rem;
-  min-height: 1.5rem;
-  font-size: 0.5625rem;
-  line-height: 1;
-  padding-inline: 0.4rem;
+  min-width: 5.25rem;
+  max-width: 62%;
+  height: auto;
+  min-height: 2rem;
+  font-size: 0.625rem;
+  line-height: 1.15;
+  padding: 0.3rem 0.4rem;
+  white-space: normal;
+  overflow: visible;
+  text-overflow: unset;
 }
 
 .pdp-buy-box {
@@ -453,7 +456,15 @@ img.catalog-photo {
   .product-card-add {
     font-size: 10px;
     line-height: 1.15;
-    padding-inline: 0.3rem;
+    padding-inline: 0.35rem;
+  }
+
+  .product-card .product-card-add {
+    min-width: 4.85rem;
+    min-height: 2rem;
+    font-size: 10px;
+    line-height: 1.15;
+    padding: 0.28rem 0.35rem;
   }
 
   .pdp-buy-box .product-card-add {

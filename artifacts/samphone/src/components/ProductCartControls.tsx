@@ -168,7 +168,7 @@ export function CardQtyStepper({
         className={cn(
           "product-card-add flex min-w-0 items-center justify-center px-1.5 text-center transition-colors hover:bg-brand-dark",
           compact
-            ? "h-6 min-h-6 w-auto max-w-[52%] shrink-0 text-[9px] font-semibold leading-none"
+            ? "h-auto min-h-8 w-auto min-w-[5.25rem] max-w-[62%] shrink-0 px-1.5 py-1 text-[10px] font-semibold leading-tight"
             : "h-8 min-h-8 w-full max-w-full text-[10px] font-semibold leading-tight sm:text-[11px]",
           iconOnly && "h-6 w-6 shrink-0 px-0",
         )}
@@ -179,7 +179,7 @@ export function CardQtyStepper({
         {iconOnly ? (
           <ShoppingBag className="h-3.5 w-3.5" strokeWidth={2} />
         ) : (
-          <span className="block max-w-full truncate px-0.5">{compact ? t("addToCartShort") : t("addToCart")}</span>
+          <span className="block max-w-full whitespace-normal break-words px-0.5 text-center leading-tight">{t("addToCart")}</span>
         )}
       </button>
     );
@@ -189,7 +189,7 @@ export function CardQtyStepper({
     <div
       className={cn(
         "product-card-add flex min-w-0 items-center",
-        compact ? "h-6 min-h-6 w-auto max-w-[58%] shrink-0" : "h-8 min-h-8 w-full max-w-full",
+        compact ? "h-8 min-h-8 w-auto max-w-[70%] shrink-0" : "h-8 min-h-8 w-full max-w-full",
         iconOnly && "h-6 w-auto shrink-0",
       )}
       onClick={(e) => e.stopPropagation()}
@@ -198,7 +198,7 @@ export function CardQtyStepper({
         type="button"
         className={cn(
           "flex h-full shrink-0 items-center justify-center disabled:opacity-40",
-          compact ? "w-6" : "w-8",
+          compact ? "w-7" : "w-8",
         )}
         onClick={onMinus}
         disabled={busy || (preview ? !canEditStock || stock <= 0 : qty <= 0)}
@@ -209,7 +209,7 @@ export function CardQtyStepper({
       <QtyInput
         value={display}
         max={preview ? 9999 : catalogStock || 9999}
-        className={compact ? "w-6 flex-none text-[11px]" : "flex-1"}
+        className={compact ? "w-7 flex-none text-[12px]" : "flex-1"}
         onCommit={(next) => {
           if (canEditStock) {
             void persistStock(next);
@@ -223,7 +223,7 @@ export function CardQtyStepper({
         type="button"
         className={cn(
           "flex h-full shrink-0 items-center justify-center disabled:opacity-40",
-          compact ? "w-6" : "w-8",
+          compact ? "w-7" : "w-8",
         )}
         onClick={addToCart}
         disabled={busy || (preview ? !canEditStock : atMax)}
