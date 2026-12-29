@@ -12,6 +12,8 @@ import hashlib
 import logging
 import os
 import re
+import urllib.error
+import urllib.request
 from pathlib import Path
 from typing import Any, Optional
 from urllib.parse import unquote, urlparse
@@ -47,7 +49,11 @@ def media_root() -> Path:
 
 
 def media_public_origin() -> str:
-    return (os.environ.get("MEDIA_PUBLIC_ORIGIN") or "").strip().rstrip("/")
+    return (
+        os.environ.get("MEDIA_PUBLIC_ORIGIN")
+        or os.environ.get("PUBLIC_API_URL")
+        or ""
+    ).strip().rstrip("/")
 
 
 def placeholder_relpath() -> str:
@@ -105,7 +111,8 @@ def rewrite_media_url(url: str | None, *, missing_as_placeholder: bool = True) -
     if not media_independence_enabled():
         return raw
     if raw.startswith("/media/") or raw.startswith("/banners/") or raw.startswith("/uploads/"):
-        return raw
+        origin = media_public_origin()
+        return f"{origin}{raw}" if origin else raw
     host = _host(raw)
     origin_host = _host(media_public_origin()) if media_public_origin() else ""
     if host and origin_host and host == origin_host and "/media/" in raw:
@@ -117,7 +124,7 @@ def rewrite_media_url(url: str | None, *, missing_as_placeholder: bool = True) -
         if local.is_file():
             return public_media_url(rel)
         enqueue_missing_media(rel, source_url=raw)
-        return placeholder_url() if missing_as_placeholder else public_media_url(rel)
+        return public_media_url(rel)
     if is_pt_hosted_url(raw):
         return placeholder_url() if missing_as_placeholder else ""
     return raw
@@ -192,6 +199,44 @@ def resolve_media_file(relpath: str) -> Optional[Path]:
     if candidate.is_file():
         return candidate
     return None
+
+
+_MAX_MEDIA_BYTES = 8 * 1024 * 1024
+_PT_MEDIA_ORIGIN = "https://www.samphone.pt"
+
+
+def ensure_cached_media(relpath: str) -> Optional[Path]:
+    """Serve a local file, filling the cache from the PT upload once if needed."""
+    found = resolve_media_file(relpath)
+    if found:
+        return found
+    rel = unquote((relpath or "").lstrip("/"))
+    if not rel.startswith("wp-content/uploads/"):
+        return None
+    if ".." in rel or not SAFE_REL_RE.match(rel):
+        return None
+    source = f"{_PT_MEDIA_ORIGIN}/{rel}"
+    req = urllib.request.Request(
+        source,
+        headers={
+            "User-Agent": "SamphoneMediaCache/1.0",
+            "Accept": "image/png,image/jpeg,image/*;q=0.8,*/*;q=0.5",
+            "Referer": "https://www.samphone.pt/",
+        },
+    )
+    try:
+        with urllib.request.urlopen(req, timeout=8) as resp:
+            data = resp.read(_MAX_MEDIA_BYTES + 1)
+    except (urllib.error.URLError, TimeoutError, ValueError):
+        logger.info("media cache fill failed for %s", rel, exc_info=True)
+        return None
+    if not data or len(data) > _MAX_MEDIA_BYTES:
+        return None
+    try:
+        store_media_bytes(rel, data)
+    except ValueError:
+        return None
+    return resolve_media_file(rel)
 
 
 def sha256_file(path: Path) -> str:

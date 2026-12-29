@@ -7434,10 +7434,27 @@ app.include_router(sync_router)
 
 @app.get("/media/{media_path:path}")
 async def serve_independent_media(media_path: str):
-    """Serve this platform's own product/banner files. Missing files get a local placeholder."""
+    """Serve this platform's own product/banner files, caching WP uploads on first request."""
+    from independent_media import ensure_cached_media
+
     found = resolve_media_file(media_path)
-    target = found or ensure_placeholder()
-    return FileResponse(target)
+    if not found:
+        found = await asyncio.to_thread(ensure_cached_media, media_path)
+    if not found:
+        raise HTTPException(status_code=404, detail="media not found")
+    suffix = found.suffix.lower()
+    media_type = {
+        ".png": "image/png",
+        ".jpg": "image/jpeg",
+        ".jpeg": "image/jpeg",
+        ".webp": "image/webp",
+        ".gif": "image/gif",
+    }.get(suffix)
+    return FileResponse(
+        found,
+        media_type=media_type,
+        headers={"Cache-Control": "public, max-age=604800, immutable"},
+    )
 
 @app.middleware("http")
 async def log_request_timing(request: Request, call_next):
