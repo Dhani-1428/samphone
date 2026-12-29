@@ -15,11 +15,14 @@ import {
   Sparkles,
   Speaker,
   Watch,
+  Wrench,
+  CreditCard,
 } from "lucide-react";
 import { ACCESSORY_NAV_PAGES, accessoryPageHref } from "@/data/accessory-pages";
 import { cn } from "@/lib/utils";
 
 const MEGA_ITEMS: { group: string; blurb: string; Icon: LucideIcon }[] = [
+  { group: "Repairing Tools", blurb: "Screwdrivers, openers & kits", Icon: Wrench },
   { group: "Powerbanks", blurb: "Portable power on the go", Icon: BatteryCharging },
   { group: "Chargers", blurb: "Wall, USB & Fast chargers", Icon: PlugZap },
   { group: "Cables", blurb: "USB, Lightning & more", Icon: Cable },
@@ -33,6 +36,7 @@ const MEGA_ITEMS: { group: string; blurb: string; Icon: LucideIcon }[] = [
   { group: "Beautycare", blurb: "Personal care essentials", Icon: Sparkles },
   { group: "Cell AA/AAA", blurb: "Power for everyday", Icon: Battery },
   { group: "Original Accessories", blurb: "100% Original Products", Icon: Ellipsis },
+  { group: "Cards", blurb: "SIM & Memory cards", Icon: CreditCard },
 ];
 
 function MegaRow({
@@ -56,7 +60,9 @@ function MegaRow({
         <Icon className="h-[18px] w-[18px]" strokeWidth={1.7} />
       </span>
       <span className="min-w-0 flex-1">
-        <span className="block text-[15px] font-bold leading-tight text-[#121826]">{group}</span>
+        <span className="block text-[15px] font-bold leading-tight text-[#121826]">
+          {group === "Repairing Tools" ? "Tools" : group}
+        </span>
         <span className="mt-0.5 block text-[12px] leading-snug text-[#8B93A3]">{blurb}</span>
       </span>
       <ChevronRight

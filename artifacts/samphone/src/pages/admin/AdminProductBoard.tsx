@@ -26,6 +26,7 @@ import AdminStockToggle from "@/components/AdminStockToggle";
 import AdminNewArrivalToggle from "@/components/AdminNewArrivalToggle";
 import { cn } from "@/lib/utils";
 import { classifyCatalogProduct } from "@/lib/catalog-taxonomy";
+import { adminStockFormValue, adminStockQtyLabel, adminTrackedStockQty } from "@/lib/admin-stock";
 import { NAV_OTHER_BRANDS } from "@/data/nav-others";
 import { detectStockBrand } from "@/lib/stock-brand";
 import {
@@ -194,10 +195,19 @@ function fillForm(p: Record<string, unknown>) {
     name: String(p.title ?? p.name ?? "").trim(),
     sku: String(p.sku ?? "").trim(),
     imageUrl: productImage(p),
-    stock: p.stock_quantity != null && p.stock_quantity !== "" ? String(p.stock_quantity) : "",
+    stock: adminStockFormValue(p),
     b2b: b2bPrice(p),
     b2c: b2cPrice(p),
   };
+}
+
+function skuFromName(productName: string): string {
+  const slug = productName
+    .toUpperCase()
+    .replace(/[^A-Z0-9]+/g, "-")
+    .replace(/^-+|-+$/g, "")
+    .slice(0, 28);
+  return `${slug || "SKU"}-${Date.now().toString(36).slice(-4).toUpperCase()}`;
 }
 
 function isOutOfStock(p: Record<string, unknown>): boolean {
@@ -311,8 +321,7 @@ function downloadExcelRows(
       const sku = String(p.sku || "");
       const price = channel === "b2c" ? b2cAmount(p) : b2bAmount(p);
       const status = stockStatusLabel(p);
-      const qty =
-        p.stock_quantity != null && p.stock_quantity !== "" ? String(p.stock_quantity) : isOutOfStock(p) ? "0" : "";
+      const qty = adminStockQtyLabel(p, !isOutOfStock(p));
       const top = String(p.taxonomy_top || "");
       const sub = String(p.taxonomy_sub || "");
       const category =
@@ -883,12 +892,12 @@ export default function AdminProductBoard({
           return;
         }
         if (!isTopCategory(taxonomyTop) || !isBrowseSubcategory(taxonomyTop, taxonomySub)) {
-          setErr("Choose Parts or Accessories and a subcategory.");
+          setErr("Choose Parts, Accessories, or Tools.");
           return;
         }
         const created = await createAdminProduct({
           name: name.trim(),
-          sku: sku.trim(),
+          sku: sku.trim() || skuFromName(name),
           description: description.trim() || undefined,
           b2b_price: b2b ? Number(b2b) : null,
           b2c_price: b2c ? Number(b2c) : null,
@@ -1124,7 +1133,7 @@ export default function AdminProductBoard({
           subtitle={
             editingId
               ? [sku, editingId].filter(Boolean).join(" · ")
-              : "Shared: image · B2B price · stock · banners (B2C on eu/app only)"
+              : "Name, category, prices, stock, and a photo. SKU is optional."
           }
           onClose={resetForm}
           footer={
@@ -1138,6 +1147,71 @@ export default function AdminProductBoard({
             </>
           }
         >
+          <div className="space-y-3">
+            <div>
+              <Label>Category</Label>
+              <div className="mt-2 flex flex-wrap gap-2">
+                {TOP_CATEGORIES.map((top) => (
+                  <button
+                    key={top}
+                    type="button"
+                    onClick={() => {
+                      setTaxonomyTop(top);
+                      setTaxonomySub(subsForTop(top)[0]);
+                    }}
+                    className={cn(
+                      "rounded-full px-3 py-1.5 text-sm font-semibold",
+                      taxonomyTop === top ? "bg-brand text-white" : "bg-[#EEF1F8] text-navy hover:bg-brand/10",
+                    )}
+                  >
+                    {TOP_CATEGORY_LABELS[top]}
+                  </button>
+                ))}
+              </div>
+            </div>
+            {taxonomyTop !== "tools" ? (
+              <div>
+                <Label>Subcategory</Label>
+                <select
+                  className="mt-1 h-10 w-full rounded-md border border-input bg-white px-3 text-sm"
+                  value={taxonomySub}
+                  onChange={(e) => setTaxonomySub(e.target.value)}
+                >
+                  {subsForTop(taxonomyTop).map((sub) => (
+                    <option key={sub} value={sub}>
+                      {SUBCATEGORY_LABELS[sub]}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            ) : (
+              <p className="text-xs text-neutral-500">Tools are listed under Repair Tools.</p>
+            )}
+            <div>
+              <Label>Name</Label>
+              <Input className="mt-1 bg-white" value={name} onChange={(e) => setName(e.target.value)} placeholder="Product name" />
+            </div>
+            <div className="grid gap-3 sm:grid-cols-3">
+              <div>
+                <Label>B2B price</Label>
+                <Input className="mt-1 bg-white" value={b2b} onChange={(e) => setB2b(e.target.value)} placeholder="0.00" inputMode="decimal" />
+              </div>
+              <div>
+                <Label>B2C price</Label>
+                <Input className="mt-1 bg-white" value={b2c} onChange={(e) => setB2c(e.target.value)} placeholder="0.00" inputMode="decimal" />
+              </div>
+              <div>
+                <Label>Stock qty</Label>
+                <Input
+                  className="mt-1 bg-white"
+                  value={stock}
+                  onChange={(e) => setStock(e.target.value)}
+                  placeholder="Leave blank if not counted"
+                  inputMode="numeric"
+                />
+              </div>
+            </div>
+          </div>
           <div className="space-y-2">
             <Label>Product image</Label>
             <input
@@ -1247,94 +1321,51 @@ export default function AdminProductBoard({
               </div>
             )}
           </div>
-          <div className="grid gap-3 sm:grid-cols-2">
-            <div className="sm:col-span-2">
-              <Label>Name</Label>
-              <Input className="mt-1 bg-white" value={name} onChange={(e) => setName(e.target.value)} />
-              <p className="mt-1 text-xs text-neutral-500">
-                Saves on this storefront only — nothing is pushed to the WordPress catalog. Title, image, prices and stock stay on this
-                catalog (PT push is off).
-              </p>
+          <details className="rounded-xl border border-black/[0.06] bg-[#F7F8FC] p-3">
+            <summary className="cursor-pointer text-sm font-semibold text-navy">More options (SKU, description, image URL)</summary>
+            <div className="mt-3 grid gap-3 sm:grid-cols-2">
+              <div>
+                <Label>SKU</Label>
+                <Input
+                  className="mt-1 bg-white"
+                  value={sku}
+                  onChange={(e) => setSku(e.target.value)}
+                  disabled={Boolean(editingId)}
+                  placeholder="Auto-created if left blank"
+                />
+              </div>
+              <div className="sm:col-span-2">
+                <Label>Description</Label>
+                <textarea
+                  className="mt-1 min-h-[80px] w-full rounded-md border border-input bg-white px-3 py-2 text-sm"
+                  value={description}
+                  onChange={(e) => setDescription(e.target.value)}
+                  placeholder="Optional"
+                />
+              </div>
+              <div className="sm:col-span-2">
+                <Label>Image URL (optional)</Label>
+                <Input
+                  className="mt-1 bg-white"
+                  value={imageUrl}
+                  onChange={(e) => {
+                    clearLocalPreview();
+                    setImageUrl(e.target.value);
+                    setImageMsg(null);
+                  }}
+                  placeholder="https://… or upload a file above"
+                />
+              </div>
             </div>
-            <div className="sm:col-span-2">
-              <Label>Description</Label>
-              <textarea
-                className="mt-1 min-h-[96px] w-full rounded-md border border-input bg-white px-3 py-2 text-sm"
-                value={description}
-                onChange={(e) => setDescription(e.target.value)}
-                placeholder="Product description for this storefront (not pushed to WordPress)"
-              />
-            </div>
-            <div>
-              <Label>SKU</Label>
-              <Input className="mt-1 bg-white" value={sku} onChange={(e) => setSku(e.target.value)} disabled={Boolean(editingId)} />
-            </div>
-            <div>
-              <Label>Category</Label>
-              <select
-                className="mt-1 h-10 w-full rounded-md border border-input bg-white px-3 text-sm"
-                value={taxonomyTop}
-                onChange={(e) => {
-                  const next = e.target.value as TopCategory;
-                  setTaxonomyTop(next);
-                  setTaxonomySub(subsForTop(next)[0]);
-                }}
-              >
-                {TOP_CATEGORIES.map((top) => (
-                  <option key={top} value={top}>
-                    {TOP_CATEGORY_LABELS[top]}
-                  </option>
-                ))}
-              </select>
-            </div>
-            <div>
-              <Label>Subcategory</Label>
-              <select
-                className="mt-1 h-10 w-full rounded-md border border-input bg-white px-3 text-sm"
-                value={taxonomySub}
-                onChange={(e) => setTaxonomySub(e.target.value)}
-              >
-                {subsForTop(taxonomyTop).map((sub) => (
-                  <option key={sub} value={sub}>
-                    {SUBCATEGORY_LABELS[sub]}
-                  </option>
-                ))}
-              </select>
-            </div>
-            <div>
-              <Label>Stock</Label>
-              <Input className="mt-1 bg-white" value={stock} onChange={(e) => setStock(e.target.value)} inputMode="numeric" />
-            </div>
-            <div className="sm:col-span-2">
-              <Label>Image URL (optional)</Label>
-              <Input
-                className="mt-1 bg-white"
-                value={imageUrl}
-                onChange={(e) => {
-                  clearLocalPreview();
-                  setImageUrl(e.target.value);
-                  setImageMsg(null);
-                }}
-                placeholder="https://… or upload a file above"
-              />
-            </div>
-            <div className="rounded-lg border border-black/[0.06] bg-[#F7F8FC] p-3">
-              <p className="text-xs font-bold uppercase tracking-wide text-brand">B2B price</p>
-              <Input className="mt-2 bg-white" value={b2b} onChange={(e) => setB2b(e.target.value)} placeholder="0.00" inputMode="decimal" />
-            </div>
-            <div className="rounded-lg border border-black/[0.06] bg-[#F7F8FC] p-3">
-              <p className="text-xs font-bold uppercase tracking-wide text-sam-dark">B2C price</p>
-              <Input className="mt-2 bg-white" value={b2c} onChange={(e) => setB2c(e.target.value)} placeholder="0.00" inputMode="decimal" />
-            </div>
-            {editingId && token ? (
-              <AdminProductDiscount
-                token={token}
-                customers={customers}
-                productId={editingId}
-                categoryHint={categoryHint}
-              />
-            ) : null}
-          </div>
+          </details>
+          {editingId && token ? (
+            <AdminProductDiscount
+              token={token}
+              customers={customers}
+              productId={editingId}
+              categoryHint={categoryHint}
+            />
+          ) : null}
         </AdminRecordDialog>
       ) : null}
 
@@ -1413,7 +1444,7 @@ export default function AdminProductBoard({
                       <AdminStockToggle
                         productId={id}
                         inStock={inStockNow}
-                        stockQuantity={Number(p.stock_quantity) || 0}
+                        stockQuantity={adminTrackedStockQty(p) ?? 0}
                         onChanged={({ inStock, stockQuantity }) => {
                           setItems((prev) =>
                             prev.map((row) =>
@@ -1427,11 +1458,7 @@ export default function AdminProductBoard({
                     </div>
                   </td>
                   <td className="px-2 py-3 tabular-nums text-neutral-700">
-                    {p.stock_quantity != null && p.stock_quantity !== ""
-                      ? String(p.stock_quantity)
-                      : inStockNow
-                        ? "—"
-                        : "0"}
+                    {adminStockQtyLabel(p, inStockNow)}
                   </td>
                   <td className="px-2 py-3" onClick={(e) => e.stopPropagation()}>
                     <AdminNewArrivalToggle

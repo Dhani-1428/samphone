@@ -5,6 +5,49 @@ from __future__ import annotations
 # When WooCommerce / seed has no tracked quantity but item is in stock,
 # allow large orders until the product is marked out of stock.
 UNMANAGED_IN_STOCK_QTY = 9999
+# Woo catalog import placeholder — not a counted warehouse quantity.
+PLACEHOLDER_STOCK_QTYS = frozenset({999, UNMANAGED_IN_STOCK_QTY})
+
+
+def is_placeholder_stock_qty(qty: object) -> bool:
+    try:
+        n = int(float(qty))  # type: ignore[arg-type]
+    except (TypeError, ValueError):
+        return False
+    return n in PLACEHOLDER_STOCK_QTYS
+
+
+def admin_stock_view(product: dict) -> dict:
+    """Admin list/edit payload: real counted qty, or untracked — never 999/9999."""
+    p = product
+    managed = bool(p.get("manage_stock") or p.get("stock_tracked"))
+    try:
+        qty = int(float(p.get("stock_quantity") if p.get("stock_quantity") is not None else 0))
+    except (TypeError, ValueError):
+        qty = 0
+    status = str(p.get("stock_status") or "").lower()
+    if status in {"outofstock", "onbackorder"}:
+        in_stock = False
+    elif status == "instock":
+        in_stock = True
+    else:
+        in_stock = bool(p.get("in_stock")) if p.get("in_stock") is not None else qty > 0
+
+    if (not managed) or is_placeholder_stock_qty(qty):
+        p["stock_tracked"] = False
+        if in_stock:
+            p["stock_quantity"] = None
+            p["in_stock"] = True
+        else:
+            p["stock_quantity"] = 0
+            p["in_stock"] = False
+        return p
+
+    p["manage_stock"] = True
+    p["stock_tracked"] = True
+    p["stock_quantity"] = max(0, qty)
+    p["in_stock"] = p["stock_quantity"] > 0
+    return p
 
 
 def normalize_stock(product: dict) -> dict:

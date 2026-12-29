@@ -45,7 +45,7 @@ export default function AdminStockToggle({
     setOn(next);
     // In-stock with no real qty → leave stock unmanaged so buyers can order freely.
     // Exact qty (>1) keeps managed stock. Out-of-stock always zeros qty.
-    const keepExact = next && stockQuantity > 1;
+    const keepExact = next && stockQuantity >= 1 && stockQuantity !== 999 && stockQuantity < 9999;
     const qty = next ? (keepExact ? stockQuantity : 0) : 0;
     onChanged?.({ inStock: next, stockQuantity: qty });
     try {

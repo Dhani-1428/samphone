@@ -4,7 +4,9 @@ import { MapPin, Phone, Mail, Clock, Send, MessageCircle, CheckCircle } from "lu
 import { Button } from "@/components/ui/button";
 import { SiWhatsapp, SiInstagram, SiFacebook } from "react-icons/si";
 import PageVideoHero from "@/components/PageVideoHero";
+import ShopMap from "@/components/ShopMap";
 import { submitContactLead } from "@/lib/samphone-cloud";
+import { SHOP_ADDRESS, SHOP_MAPS_LINK } from "@/lib/shop-location";
 import { useTranslatedText } from "@/hooks/useTranslatedText";
 import TranslatedText from "@/components/TranslatedText";
 
@@ -25,7 +27,7 @@ function PhArea({ text, ...rest }: { text: string } & TextareaHTMLAttributes<HTM
 }
 
 const contactInfo = [
-  { icon: MapPin, label: "Address", value: "Rua da Palma N.221–223, 1100-391 Lisboa, Portugal", link: "https://maps.google.com/?q=Rua+da+Palma+221+Lisboa+Portugal" },
+  { icon: MapPin, label: "Address", value: SHOP_ADDRESS, link: SHOP_MAPS_LINK },
   { icon: Phone, label: "Phone", value: "+351 937 119 295", link: "tel:+351937119295" },
   { icon: Mail, label: "Email", value: "hello@samphone.pt", link: "mailto:hello@samphone.pt" },
   { icon: Clock, label: "Hours", value: "Mon–Sat: 9:00 AM – 7:00 PM", link: null },
@@ -166,6 +168,19 @@ export default function Contact() {
             <div className="flex gap-3">
               <a href="#" className="flex-1 flex items-center justify-center gap-2 p-3 bg-card border border-border rounded-xl text-sm font-medium text-foreground hover:border-primary hover:text-primary transition-colors"><SiInstagram className="w-4 h-4" /> Instagram</a>
               <a href="#" className="flex-1 flex items-center justify-center gap-2 p-3 bg-card border border-border rounded-xl text-sm font-medium text-foreground hover:border-primary hover:text-primary transition-colors"><SiFacebook className="w-4 h-4" /> Facebook</a>
+            </div>
+            <div className="mt-6 overflow-hidden rounded-2xl border border-border bg-card">
+              <div className="aspect-[4/3] min-h-[240px]">
+                <ShopMap className="h-full w-full border-0" />
+              </div>
+              <a
+                href={SHOP_MAPS_LINK}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="block border-t border-border px-4 py-3 text-sm font-medium text-foreground hover:text-primary"
+              >
+                {SHOP_ADDRESS}
+              </a>
             </div>
           </motion.div>
         </div>

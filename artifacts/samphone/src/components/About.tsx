@@ -3,6 +3,8 @@ import { useRef } from "react";
 import { MapPin, Phone, Clock, ExternalLink } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { useLang } from "@/contexts/LanguageContext";
+import ShopMap from "@/components/ShopMap";
+import { SHOP_ADDRESS, SHOP_ADDRESS_SHORT, SHOP_MAPS_LINK } from "@/lib/shop-location";
 
 export default function About() {
   const ref = useRef(null);
@@ -35,7 +37,7 @@ export default function About() {
                 </div>
                 <div>
                   <p className="font-semibold text-foreground text-sm">{t("about_location")}</p>
-                  <p className="text-muted-foreground text-sm">Rua da Palma N.221–223, 1100-391 Lisboa, Portugal</p>
+                  <p className="text-muted-foreground text-sm">{SHOP_ADDRESS}</p>
                 </div>
               </div>
               <div className="flex items-start gap-3">
@@ -58,7 +60,7 @@ export default function About() {
               </div>
             </div>
 
-            <a href="https://maps.google.com/?q=Rua+da+Palma+221+Lisboa+Portugal" target="_blank" rel="noopener noreferrer">
+            <a href={SHOP_MAPS_LINK} target="_blank" rel="noopener noreferrer">
               <Button variant="outline" className="gap-2 border-brand/30 text-brand hover:bg-brand hover:text-white" data-testid="button-get-directions">
                 <MapPin className="w-4 h-4" /> {t("about_directions")} <ExternalLink className="w-3.5 h-3.5" />
               </Button>
@@ -71,20 +73,14 @@ export default function About() {
             transition={{ duration: 0.7, ease: "easeOut", delay: 0.2 }}
           >
             <div className="rounded-3xl overflow-hidden border border-border bg-card aspect-[4/5] flex flex-col">
-              <iframe
-                title="SAMPHONE"
-                src="https://www.google.com/maps/embed?pb=!1m18!1m12!1m3!1d3113.178!2d-9.137!3d38.717!2m3!1f0!2f0!3f0!3m2!1i1024!2i768!4f13.1!3m3!1m2!1s0x0%3A0x0!2zMzjCsDQzJzAxLjIiTiA5wrAwOCcxMy4yIlc!5e0!3m2!1sen!2spt!4v1700000000000!5m2!1sen!2spt"
-                className="w-full flex-1 border-0"
-                loading="lazy"
-                referrerPolicy="no-referrer-when-downgrade"
-              />
+              <ShopMap className="w-full flex-1 border-0" />
               <div className="p-5 flex items-center gap-3 border-t border-border bg-card">
                 <div className="w-10 h-10 bg-primary rounded-xl flex items-center justify-center text-primary-foreground font-display font-bold shrink-0">
                   S
                 </div>
                 <div>
                   <p className="font-bold text-foreground text-sm">SAMPHONE</p>
-                  <p className="text-xs text-muted-foreground">Rua da Palma N.221–223, Lisboa</p>
+                  <p className="text-xs text-muted-foreground">{SHOP_ADDRESS_SHORT}</p>
                 </div>
                 <div className="ml-auto flex items-center gap-1">
                   {Array.from({ length: 5 }).map((_, i) => (

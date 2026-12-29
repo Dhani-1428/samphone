@@ -2897,38 +2897,18 @@ export async function fetchAdminProductList(
   if (opts?.newArrival === true) params.set("new_arrival", "true");
   if (opts?.newArrival === false) params.set("new_arrival", "false");
   const qs = params.toString();
-  let lastError: unknown = null;
   const jwt = getStoredApiJwt();
-  if (jwt) {
-    try {
-      const page = parseProductPage(await cloudFetchJson<unknown>(`/admin/products?${qs}`));
-      // Empty exact filter (e.g. no OOS) is still a valid admin response — don't fall back to public catalog.
-      if (page.items.length || page.total != null || opts?.inStock != null || opts?.newArrival != null) {
-        const more =
-          Boolean(page.has_more) ||
-          (page.total != null && offset + page.items.length < page.total) ||
-          (page.has_more == null && page.total == null && page.items.length >= limit);
-        return {
-          items: sortNewestFirst(page.items),
-          total: page.total,
-          has_more: more,
-        };
-      }
-    } catch (err) {
-      lastError = err;
-    }
+  if (!jwt) {
+    throw new Error("Admin login required to load stock.");
   }
-  const catalogPage = parseProductPage(
-    await cloudFetchJson<unknown>(`/products?${qs}`).catch(() => ({ items: [] })),
-  );
-  if (!catalogPage.items.length && lastError instanceof Error) throw lastError;
+  const page = parseProductPage(await cloudFetchJson<unknown>(`/admin/products?${qs}`));
   const more =
-    Boolean(catalogPage.has_more) ||
-    (catalogPage.total != null && offset + catalogPage.items.length < catalogPage.total) ||
-    (catalogPage.has_more == null && catalogPage.total == null && catalogPage.items.length >= limit);
+    Boolean(page.has_more) ||
+    (page.total != null && offset + page.items.length < page.total) ||
+    (page.has_more == null && page.total == null && page.items.length >= limit);
   return {
-    items: sortNewestFirst(catalogPage.items),
-    total: catalogPage.total,
+    items: sortNewestFirst(page.items),
+    total: page.total,
     has_more: more,
   };
 }
