@@ -117,6 +117,8 @@ def rewrite_media_url(url: str | None, *, missing_as_placeholder: bool = True) -
     origin_host = _host(media_public_origin()) if media_public_origin() else ""
     if host and origin_host and host == origin_host and "/media/" in raw:
         return raw
+    if host in {"samphone.eu", "www.samphone.eu"} and "/banners/" in raw:
+        return raw
     upload = extract_upload_relpath(raw)
     if upload and (is_pt_hosted_url(raw) or "wp-content/uploads/" in raw):
         rel = f"wp-content/uploads/{upload}"
@@ -302,11 +304,11 @@ def independent_banner_urls() -> list[str]:
             urls.append(public_media_url(f"banners/{name}"))
     if urls:
         return urls
-    # Website static copies, still independent of samphone.pt.
+    # Fall back to the live EU hero set. SITE_URL may still be samphone.pt,
+    # and rewrite_media_url turns PT banner URLs into placeholders.
     origin = (
-        os.environ.get("PUBLIC_SITE_URL")
-        or os.environ.get("SITE_URL")
-        or "https://www.samphone.pt"
+        os.environ.get("PUBLIC_BANNER_ORIGIN")
+        or "https://samphone.eu"
     ).strip().rstrip("/")
     return [f"{origin}/banners/{name}" for name in files]
 

@@ -112,6 +112,15 @@ def model_rank(name: str) -> int:
     if re.search(r"iphone\s+x\b", n):
         return 900_000 + 10_000 + 80
 
+    # Keep iPads / Watches below every iPhone so Apple opens on phones.
+    if re.search(r"\bipad\b", n) or re.search(r"\bwatch\b", n):
+        series = _series_rank(n)
+        years = [int(y) for y in re.findall(r"\b(20[1-3]\d)\b", raw)]
+        year_bonus = (max(years) - 2010) * 10 if years else 0
+        if re.search(r"\bwatch\b", n) and series <= 0:
+            series = 650_000
+        return (series or 700_000) + max(0, year_bonus)
+
     years = [int(y) for y in re.findall(r"\b(20[1-3]\d)\b", raw)]
     if years:
         return max(years) * 10_000 + _series_rank(n)
