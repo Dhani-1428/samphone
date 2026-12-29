@@ -1,0 +1,171 @@
+/* Compact add-to-cart: less blue, larger bold label, still beside the price. */
+
+.product-card {
+  container-type: inline-size;
+}
+
+.product-card-add {
+  box-sizing: border-box;
+}
+
+.product-card .flex.min-h-7.shrink-0.items-center.justify-between,
+.product-card .product-card-buy {
+  display: flex !important;
+  flex-direction: row !important;
+  align-items: center !important;
+  justify-content: space-between !important;
+  gap: 0.3rem !important;
+  min-width: 0;
+  max-width: 100%;
+  overflow: visible;
+}
+
+.product-card .flex.min-h-7.shrink-0.items-center.justify-between > :first-child,
+.product-card .product-card-buy > :first-child,
+.product-card .product-card-price {
+  position: relative;
+  z-index: 2;
+  flex: 0 0 auto;
+  min-width: 0;
+  max-width: none;
+  overflow: visible;
+}
+
+.product-card .product-card-price,
+.product-card .product-card-price .truncate {
+  overflow: visible !important;
+  text-overflow: unset !important;
+  white-space: nowrap;
+}
+
+.product-card .flex.h-7.shrink-0.items-center.justify-end,
+.product-card .product-card-buy > .product-card-add,
+.product-card .product-card-buy > div:last-child {
+  width: auto !important;
+  min-width: 0 !important;
+  height: auto !important;
+  max-width: calc(100% - 3.4rem) !important;
+  flex: 0 0 auto !important;
+}
+
+.product-card button.product-card-add {
+  display: inline-flex !important;
+  align-items: center !important;
+  justify-content: center !important;
+  width: 5.55rem !important;
+  max-width: 100% !important;
+  min-width: 0 !important;
+  height: auto !important;
+  min-height: 1.85rem !important;
+  font-size: 11px !important;
+  font-weight: 700 !important;
+  font-synthesis: weight;
+  line-height: 1.1 !important;
+  letter-spacing: 0;
+  padding: 3px 5px !important;
+  white-space: normal !important;
+  overflow: visible !important;
+  text-overflow: unset !important;
+  position: relative;
+  z-index: 1;
+}
+
+.product-card button.product-card-add span {
+  display: block;
+  max-width: 100%;
+  font-size: inherit !important;
+  font-weight: 700 !important;
+  white-space: normal !important;
+  overflow: visible !important;
+  text-overflow: unset !important;
+  line-height: 1.1;
+}
+
+.product-card div.product-card-add {
+  display: flex !important;
+  align-items: center !important;
+  width: 5.55rem !important;
+  max-width: 100% !important;
+  min-width: 0 !important;
+  min-height: 1.85rem !important;
+  height: 1.85rem !important;
+  overflow: hidden !important;
+}
+
+.product-card div.product-card-add > button {
+  width: 1.7rem !important;
+  min-width: 1.7rem !important;
+  max-width: 1.7rem !important;
+  flex: 0 0 1.7rem !important;
+  height: 100% !important;
+}
+
+.product-card div.product-card-add .qty-input {
+  flex: 1 1 auto !important;
+  width: auto !important;
+  min-width: 0 !important;
+  max-width: none !important;
+  height: 100% !important;
+  font-size: 12px !important;
+  font-weight: 700 !important;
+}
+
+.product-card .product-card-add.h-7.w-7,
+.product-card .product-card-add.w-7 {
+  width: 1.85rem !important;
+  height: 1.85rem !important;
+  min-width: 1.85rem !important;
+  min-height: 1.85rem !important;
+}
+
+@container (max-width: 158px) {
+  .product-card button.product-card-add {
+    width: 5.15rem !important;
+    font-size: 10px !important;
+    padding: 3px 4px !important;
+  }
+
+  .product-card div.product-card-add {
+    width: 5.15rem !important;
+  }
+}
+
+/* Product page buy box stays full width under the price. */
+aside button.product-card-add,
+aside .product-card-add,
+.product-card-add.h-12,
+a.product-card-add.h-12,
+.pdp-buy-box .product-card-add {
+  height: auto !important;
+  min-height: 2.75rem !important;
+  max-height: none;
+  width: 100% !important;
+  max-width: 100%;
+  font-size: 0.9375rem !important;
+  font-weight: 700 !important;
+  font-synthesis: weight;
+  line-height: 1.2;
+  padding: 0.55rem 0.75rem !important;
+  white-space: normal;
+  overflow: visible;
+  text-overflow: unset;
+  position: relative;
+  z-index: 0;
+}
+
+aside .text-3xl,
+.pdp-buy-box .text-3xl {
+  position: relative;
+  z-index: 1;
+}
+
+@media (max-width: 639px) {
+  .product-card .product-card-price {
+    font-size: 0.95rem !important;
+  }
+
+  .product-card div.product-card-add {
+    min-height: 1.85rem !important;
+    height: 1.85rem !important;
+  }
+}

@@ -437,6 +437,19 @@ img.catalog-photo {
   text-overflow: unset;
 }
 
+.product-card div.product-card-add {
+  width: 5.55rem;
+  max-width: 100%;
+  min-width: 0;
+  overflow: hidden;
+}
+
+.product-card div.product-card-add > button {
+  width: 1.7rem;
+  min-width: 1.7rem;
+  flex: 0 0 1.7rem;
+}
+
 .pdp-buy-box {
   display: flex;
   flex-direction: column;
