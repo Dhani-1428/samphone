@@ -164,18 +164,18 @@ export function CardQtyStepper({
       <button
         type="button"
         className={cn(
-          "product-card-add flex w-full items-center justify-center px-2 text-center transition-colors hover:bg-brand-dark",
-          "h-9 min-h-9 text-[11px] font-semibold leading-tight sm:h-10 sm:text-xs",
-          iconOnly && "h-7 w-7 shrink-0 px-0",
+          "product-card-add flex w-full min-w-0 max-w-full items-center justify-center px-1.5 text-center transition-colors hover:bg-brand-dark",
+          "h-8 min-h-8 text-[10px] font-semibold leading-tight sm:text-[11px]",
+          iconOnly && "h-6 w-6 shrink-0 px-0",
         )}
         onClick={addToCart}
         data-testid={`add-cart-${cartKey}`}
         aria-label={t("addToCart")}
       >
         {iconOnly ? (
-          <ShoppingBag className="h-4 w-4" strokeWidth={2} />
+          <ShoppingBag className="h-3.5 w-3.5" strokeWidth={2} />
         ) : (
-          <span className="max-w-full truncate px-0.5">{t("addToCart")}</span>
+          <span className="block max-w-full truncate px-0.5">{t("addToCart")}</span>
         )}
       </button>
     );
@@ -184,15 +184,15 @@ export function CardQtyStepper({
   return (
     <div
       className={cn(
-        "product-card-add flex w-full items-center",
-        "h-9 min-h-9 sm:h-10",
-        iconOnly && "h-7 w-auto shrink-0",
+        "product-card-add flex w-full min-w-0 max-w-full items-center",
+        "h-8 min-h-8",
+        iconOnly && "h-6 w-auto shrink-0",
       )}
       onClick={(e) => e.stopPropagation()}
     >
       <button
         type="button"
-        className="flex h-full w-9 shrink-0 items-center justify-center disabled:opacity-40 sm:w-10"
+        className="flex h-full w-8 shrink-0 items-center justify-center disabled:opacity-40"
         onClick={onMinus}
         disabled={busy || (preview ? !canEditStock || stock <= 0 : qty <= 0)}
         aria-label="Decrease quantity"
@@ -214,7 +214,7 @@ export function CardQtyStepper({
       />
       <button
         type="button"
-        className="flex h-full w-9 shrink-0 items-center justify-center disabled:opacity-40 sm:w-10"
+        className="flex h-full w-8 shrink-0 items-center justify-center disabled:opacity-40"
         onClick={addToCart}
         disabled={busy || (preview ? !canEditStock : atMax)}
         aria-label="Increase quantity"

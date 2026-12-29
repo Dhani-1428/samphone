@@ -120,7 +120,8 @@ export default function WooProductCard({ product, priceUnavailableLabel, compact
           compact ? "px-1.5 pb-1.5 pt-1" : "px-2 pb-1.5 pt-1 sm:px-2.5",
         )}
       >
-        <div className="flex min-h-7 shrink-0 items-center">
+        <div className="product-card-buy">
+        <div className="flex min-h-7 min-w-0 shrink-0 items-center">
           {showPrice && priceLabel ? (
             <span className="product-card-price min-w-0 tabular-nums leading-none">
               <span className="flex min-w-0 flex-col gap-0.5">
@@ -164,6 +165,7 @@ export default function WooProductCard({ product, priceUnavailableLabel, compact
         ) : (
           <NotifyMeButton productId={String(product.cloudId || product.id)} />
         )}
+        </div>
 
         <AdminStockToggle
           productId={String(product.cloudId || product.id)}

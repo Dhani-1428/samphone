@@ -204,6 +204,7 @@ export default function ProductDetailLayout({
 
           <aside className="lg:col-span-3">
             <div className="space-y-4 border border-black/[0.08] bg-white p-5 shadow-sm lg:sticky lg:top-24">
+              <div className="pdp-buy-box">
               {priceLabel ? (
                 <div>
                   <p className="product-card-copy text-3xl tabular-nums text-brand">{priceLabel}</p>
@@ -229,6 +230,7 @@ export default function ProductDetailLayout({
                   {t("notify_stock")}
                 </p>
               )}
+              </div>
 
               <div className="space-y-3 border-t border-black/[0.06] pt-4 text-sm">
                 <div className="flex items-center justify-between gap-3">
