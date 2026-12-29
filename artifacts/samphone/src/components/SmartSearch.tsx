@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { Link, useLocation } from "wouter";
-import { Search } from "lucide-react";
+import { Mic, Search } from "lucide-react";
+import { useSiteVoiceSearch } from "@/hooks/useSiteVoiceSearch";
 import { useLang } from "@/contexts/LanguageContext";
 import { displayCatalogTitle } from "@/lib/catalog-title-display";
 import { useAuth } from "@/contexts/AuthContext";
@@ -281,12 +282,30 @@ export default function SmartSearch({
     navigate(href);
   };
 
-  const goToResults = () => {
-    const trimmed = q.trim();
+  const goToResults = (query = q) => {
+    const trimmed = query.trim();
     if (!trimmed) return;
     setOpen(false);
     navigate(`/search?q=${encodeURIComponent(trimmed)}`);
   };
+
+  const voice = useSiteVoiceSearch((query) => {
+    setQ(query);
+    goToResults(query);
+  });
+
+  const voiceLabel =
+    voice.error === "denied"
+      ? t("voice_mic_denied")
+      : voice.error === "empty"
+        ? t("voice_empty")
+        : voice.error === "failed"
+          ? t("voice_failed")
+          : voice.listening
+            ? t("voice_listening")
+            : voice.busy
+              ? t("voice_searching")
+              : t("voice_search");
 
   const panel =
     open && panelPos && typeof document !== "undefined"
@@ -329,7 +348,7 @@ export default function SmartSearch({
                 <button
                   type="button"
                   className="block w-full border-t border-black/[0.08] px-3 py-2.5 text-left text-xs font-bold uppercase tracking-wide text-brand hover:bg-[#F3F5F8]"
-                  onClick={goToResults}
+                  onClick={() => goToResults()}
                 >
                   {t("search_see_all_results")}
                 </button>
@@ -374,7 +393,9 @@ export default function SmartSearch({
               goToResults();
             }
           }}
-          placeholder={placeholder ?? t("searchPlaceholder")}
+          placeholder={
+            voice.listening ? t("voice_listening") : voice.busy ? t("voice_searching") : (placeholder ?? t("searchPlaceholder"))
+          }
           className={cn(
             "min-w-0 flex-1 bg-transparent focus:outline-none [&::-webkit-search-cancel-button]:appearance-none",
             variant === "header"
@@ -387,6 +408,20 @@ export default function SmartSearch({
           aria-expanded={open}
           aria-controls="search-suggestions"
         />
+        <button
+          type="button"
+          className={cn(
+            "flex h-11 w-10 shrink-0 items-center justify-center transition-colors",
+            voice.listening ? "text-red-600" : "text-brand hover:text-brand-dark",
+          )}
+          data-testid="button-voice-search"
+          onClick={() => voice.toggle()}
+          aria-label={voiceLabel}
+          title={voiceLabel}
+          disabled={voice.busy}
+        >
+          <Mic className={cn("h-4 w-4", voice.listening && "animate-pulse")} />
+        </button>
         {!hideButton && (
           <button
             type="button"

@@ -892,5 +892,11 @@
   "checkout_b2b_pay_cash": "नकद भुगतान",
   "checkout_b2b_pay_cash_sub": "अभी ऑर्डर करें और Samphone को नकद भुगतान करें।",
   "checkout_b2b_pay_stripe_sub": "इसके बाद Stripe चेकआउट खुलेगा।",
-  "checkout_pay_cash": "नकद भुगतान"
+  "checkout_pay_cash": "नकद भुगतान",
+  "voice_search": "आवाज़ से खोजें",
+  "voice_listening": "सुन रहा है… किसी भी भाषा में बोलें",
+  "voice_searching": "खोज रहा है…",
+  "voice_mic_denied": "आवाज़ से खोज के लिए माइक्रोफ़ोन की अनुमति चाहिए",
+  "voice_empty": "समझ नहीं आया। फिर से बोलें।",
+  "voice_failed": "आवाज़ से खोज उपलब्ध नहीं है। फिर कोशिश करें।"
 }

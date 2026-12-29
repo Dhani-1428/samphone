@@ -892,5 +892,11 @@
   "checkout_b2b_pay_cash": "ਨਕਦ ਭੁਗਤਾਨ",
   "checkout_b2b_pay_cash_sub": "ਹੁਣ ਆਰਡਰ ਕਰੋ ਅਤੇ Samphone ਨੂੰ ਨਕਦ ਭੁਗਤਾਨ ਕਰੋ।",
   "checkout_b2b_pay_stripe_sub": "ਇਸ ਤੋਂ ਬਾਅਦ Stripe ਚੈੱਕਆਉਟ ਖੁੱਲ੍ਹੇਗਾ।",
-  "checkout_pay_cash": "ਨਕਦ ਭੁਗਤਾਨ"
+  "checkout_pay_cash": "ਨਕਦ ਭੁਗਤਾਨ",
+  "voice_search": "ਆਵਾਜ਼ ਨਾਲ ਖੋਜੋ",
+  "voice_listening": "ਸੁਣ ਰਿਹਾ ਹੈ… ਕਿਸੇ ਵੀ ਭਾਸ਼ਾ ਵਿੱਚ ਬੋਲੋ",
+  "voice_searching": "ਖੋਜ ਰਿਹਾ ਹੈ…",
+  "voice_mic_denied": "ਆਵਾਜ਼ ਖੋਜ ਲਈ ਮਾਈਕ੍ਰੋਫ਼ੋਨ ਦੀ ਇਜਾਜ਼ਤ ਚਾਹੀਦੀ ਹੈ",
+  "voice_empty": "ਸਮਝ ਨਹੀਂ ਆਇਆ। ਫਿਰ ਬੋਲੋ।",
+  "voice_failed": "ਆਵਾਜ਼ ਖੋਜ ਉਪਲਬਧ ਨਹੀਂ। ਫਿਰ ਕੋਸ਼ਿਸ਼ ਕਰੋ।"
 }

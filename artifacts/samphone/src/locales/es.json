@@ -892,5 +892,11 @@
   "checkout_b2b_pay_cash": "Pagar en efectivo",
   "checkout_b2b_pay_cash_sub": "Haz el pedido ahora y paga en efectivo a Samphone.",
   "checkout_b2b_pay_stripe_sub": "El pago Stripe se abre a continuación.",
-  "checkout_pay_cash": "Pagar en efectivo"
+  "checkout_pay_cash": "Pagar en efectivo",
+  "voice_search": "Búsqueda por voz",
+  "voice_listening": "Escuchando… hable en cualquier idioma",
+  "voice_searching": "Buscando…",
+  "voice_mic_denied": "Se necesita acceso al micrófono para la búsqueda por voz",
+  "voice_empty": "No lo he entendido. Inténtelo de nuevo.",
+  "voice_failed": "La búsqueda por voz no está disponible. Inténtelo de nuevo."
 }

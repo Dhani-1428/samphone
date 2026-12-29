@@ -892,5 +892,11 @@
   "checkout_b2b_pay_cash": "Contant betalen",
   "checkout_b2b_pay_cash_sub": "Plaats de bestelling nu en betaal contant aan Samphone.",
   "checkout_b2b_pay_stripe_sub": "Stripe-checkout opent hierna.",
-  "checkout_pay_cash": "Contant betalen"
+  "checkout_pay_cash": "Contant betalen",
+  "voice_search": "Zoeken met spraak",
+  "voice_listening": "Luisteren… spreek in elke taal",
+  "voice_searching": "Zoeken…",
+  "voice_mic_denied": "Microfoontoegang is nodig voor zoeken met spraak",
+  "voice_empty": "Ik heb het niet verstaan. Probeer het opnieuw.",
+  "voice_failed": "Zoeken met spraak is niet beschikbaar. Probeer het opnieuw."
 }

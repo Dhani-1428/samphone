@@ -892,5 +892,11 @@
   "checkout_b2b_pay_cash": "Payer en espèces",
   "checkout_b2b_pay_cash_sub": "Passez la commande maintenant et payez en espèces à Samphone.",
   "checkout_b2b_pay_stripe_sub": "Le paiement Stripe s’ouvre ensuite.",
-  "checkout_pay_cash": "Payer en espèces"
+  "checkout_pay_cash": "Payer en espèces",
+  "voice_search": "Recherche vocale",
+  "voice_listening": "Écoute… parlez dans n'importe quelle langue",
+  "voice_searching": "Recherche…",
+  "voice_mic_denied": "L'accès au micro est nécessaire pour la recherche vocale",
+  "voice_empty": "Je n'ai pas compris. Réessayez.",
+  "voice_failed": "La recherche vocale est indisponible. Réessayez."
 }

@@ -29,6 +29,10 @@ Return ONLY JSON. Never explain anything.
 Correct spelling mistakes.
 Correct speech recognition mistakes (e.g. "satra" → "17", "iphone" brand → Apple, "hokko"/"hocco" → Hoco).
 If the user says Hoco (or misheard Hokko/Hocco), set brand to "Hoco".
+The customer may speak ANY language, including Portuguese, English, Hindi, Punjabi, Urdu, Spanish, French, Dutch, Arabic, or a mix.
+Understand the request in the language they used. Do not reject a product search because it is not English.
+Set "query" to short English catalog words so products can be found. Keep brand names and model numbers.
+Examples: "आईफोन 15 का कवर" → "iPhone 15 soft jelly cover"; "ecrã iPhone 14" → "iPhone 14 screen"; "चार्जर" → "charger".
 Understand synonyms and Indian English / Hinglish (lakh, colour, mobile).
 Map Portuguese/Spanish cover words: "capa"/"capas"/"funda" → cover / soft jelly / case.
 Normalize prices: "under 800" → priceMax 800; "under one lakh" → priceMax 100000; "below 50 euro" → priceMax 50.
@@ -94,8 +98,9 @@ _STT_FILLER = frozenset(
     }
 )
 
-# Bias Whisper toward shop vocabulary on short clips (overridden by catalog_vocab).
-_WHISPER_PROMPT = "Samphone Hoco iPhone Samsung soft jelly cover glass charger"
+# Brand/model tokens stay recognizable across languages. A long English sentence
+# biases Whisper toward English and hurts other spoken languages.
+_WHISPER_PROMPT = "Samphone Hoco iPhone Samsung Xiaomi Oppo"
 
 # Spoken brand tokens → catalog brand (after STT / rewrite).
 _VOICE_BRAND_TOKENS: tuple[tuple[re.Pattern[str], str], ...] = (
@@ -108,13 +113,8 @@ _VOICE_BRAND_TOKENS: tuple[tuple[re.Pattern[str], str], ...] = (
 
 
 def _active_whisper_prompt() -> str:
-    try:
-        from catalog_vocab import whisper_prompt_snippet
-
-        # Keep prompt short — long prompts slow Whisper and add little accuracy.
-        return (whisper_prompt_snippet(max_chars=120) or _WHISPER_PROMPT)[:120]
-    except Exception:
-        return _WHISPER_PROMPT
+    # Auto language detection: keep the prompt to brand/model tokens only.
+    return _WHISPER_PROMPT
 
 
 def _parse_system_prompt(*, rich: bool = False) -> str:
@@ -145,12 +145,29 @@ _COMPLEX_LLM_RE = re.compile(
 )
 
 
+# Spoken shop words that are not English catalog titles.
+_SPOKEN_LANGUAGE_RE = re.compile(
+    r"\b("
+    r"capa|capas|funda|fundas|coque|coques|ecra|ecrã|écran|ecran|pantalla|scherm|"
+    r"bateria|batería|batterie|carregador|cargador|chargeur|oplader|"
+    r"pelicula|película|protector|auriculares|écouteurs|koptelefoon|"
+    r"quero|quiero|preciso|necesito|je veux|ik wil|mujhe|chahiye|dikhao"
+    r")\b",
+    re.I,
+)
+
+
 def needs_llm_parse(text: str) -> bool:
     """True only for complex shopping intent — simple product phrases skip the LLM (~2s)."""
     cleaned = re.sub(r"\s+", " ", (text or "").strip())
     if not cleaned:
         return False
     if _COMPLEX_LLM_RE.search(cleaned):
+        return True
+    # Any non-English script, or a spoken phrase in another language, needs translation.
+    if re.search(r"[^\x00-\x7F]", cleaned):
+        return True
+    if _SPOKEN_LANGUAGE_RE.search(cleaned):
         return True
     # Long free-form sentences → LLM
     if len(cleaned.split()) >= 8:
@@ -163,6 +180,72 @@ def _detect_voice_brand(text: str) -> str | None:
         if pat.search(text or ""):
             return brand
     return None
+
+
+async def _ensure_english_catalog_query(
+    filters: dict[str, Any],
+    original: str,
+    *,
+    request_id: str,
+) -> dict[str, Any]:
+    """If spoken text is still not catalog English, translate it for product search."""
+    filters = _catalogize_filters(filters, original)
+    query = str(filters.get("query") or original or "").strip()
+    if not query or not re.search(r"[^\x00-\x7F]", query) or not OPENAI_API_KEY:
+        return filters
+    body = {
+        "model": CHAT_MODEL,
+        "temperature": 0,
+        "max_tokens": 60,
+        "messages": [
+            {
+                "role": "system",
+                "content": (
+                    "Translate this phone-shop search into short English catalog keywords. "
+                    "Keep brand names and model numbers. Return only the English phrase."
+                ),
+            },
+            {"role": "user", "content": query},
+        ],
+    }
+    try:
+        async with httpx.AsyncClient(timeout=httpx.Timeout(12.0, connect=8.0)) as client:
+            res = await client.post(
+                f"{OPENAI_BASE}/chat/completions",
+                headers={**_headers(), "Content-Type": "application/json"},
+                json=body,
+            )
+        if res.status_code >= 400:
+            return filters
+        content = (((res.json().get("choices") or [{}])[0].get("message") or {}).get("content")) or ""
+        translated = re.sub(r"\s+", " ", content).strip().strip("\"'")
+        if translated and is_meaningful_search_query(translated):
+            filters["query"] = translated
+            voice_logger.log_step(
+                request_id,
+                "LLM Filter Extraction",
+                "INFO",
+                query=translated,
+                Note="Translated spoken query into catalog English",
+            )
+    except Exception as exc:
+        logger.warning("voice query translate failed: %s", exc)
+    return _catalogize_filters(filters, original)
+
+
+def _catalogize_filters(filters: dict[str, Any], original: str) -> dict[str, Any]:
+    """Rewrite spoken/local words onto English catalog search text."""
+    out = dict(filters or {})
+    raw = str(out.get("query") or original or "").strip()
+    try:
+        from weighted_search import rewrite_shop_query
+
+        rewritten = rewrite_shop_query(raw) or raw
+    except Exception:
+        rewritten = raw
+    if rewritten:
+        out["query"] = rewritten
+    return out
 
 
 def fast_filters_from_transcript(text: str) -> dict[str, Any]:
@@ -194,10 +277,7 @@ def is_meaningful_search_query(text: str) -> bool:
     low = cleaned.lower().strip(" .,!?;:\"'")
     if not low or low in _STT_FILLER:
         return False
-    # Single tiny token with no digit (e.g. "You", "a") is not a product search.
-    tokens = [t for t in re.split(r"\s+", low) if t]
-    if len(tokens) == 1 and len(tokens[0]) <= 3 and not any(ch.isdigit() for ch in tokens[0]):
-        return False
+    # Keep short product words the customer actually said (usb, lcd, mic, sim).
     if len(low) < 2:
         return False
     return True
@@ -341,12 +421,9 @@ async def transcribe_audio(
     )
 
     data: dict[str, str] = {"model": WHISPER_MODEL}
-    if language:
-        lang = language.strip().lower()
-        if "-" in lang:
-            lang = lang.split("-", 1)[0]
-        if len(lang) == 2:
-            data["language"] = lang
+    # Ignore the app/site language. The customer may speak any language.
+    # Omitting `language` lets Whisper detect whatever was spoken.
+    _ = language
     data["prompt"] = _active_whisper_prompt()
 
     # Apple uploads often as audio/x-m4a — Whisper prefers audio/mp4 for m4a/aac.
@@ -447,7 +524,9 @@ async def parse_search_query(text: str, *, request_id: str = "VS_UNKNOWN") -> di
 
     # Fast path: skip chat LLM for simple product phrases (biggest latency win).
     if not needs_llm_parse(cleaned):
-        filters = fast_filters_from_transcript(cleaned)
+        filters = await _ensure_english_catalog_query(
+            fast_filters_from_transcript(cleaned), cleaned, request_id=request_id
+        )
         voice_logger.log_step(
             request_id,
             "LLM Filter Extraction",
@@ -461,7 +540,9 @@ async def parse_search_query(text: str, *, request_id: str = "VS_UNKNOWN") -> di
         return filters
 
     if not OPENAI_API_KEY:
-        return fast_filters_from_transcript(cleaned)
+        return await _ensure_english_catalog_query(
+            fast_filters_from_transcript(cleaned), cleaned, request_id=request_id
+        )
 
     body = {
         "model": CHAT_MODEL,
@@ -500,7 +581,9 @@ async def parse_search_query(text: str, *, request_id: str = "VS_UNKNOWN") -> di
                 response_code=res.status_code,
             )
             logger.warning("LLM parse failed status=%s body=%s", res.status_code, res.text[:400])
-            return fast_filters_from_transcript(cleaned)
+            return await _ensure_english_catalog_query(
+                fast_filters_from_transcript(cleaned), cleaned, request_id=request_id
+            )
         content = (((res.json().get("choices") or [{}])[0].get("message") or {}).get("content")) or ""
         parsed = _extract_json_object(content)
         if parsed is None:
@@ -512,7 +595,9 @@ async def parse_search_query(text: str, *, request_id: str = "VS_UNKNOWN") -> di
                 Invalid_JSON=content[:2000],
                 Raw_AI_Response=content[:2000],
             )
-            return fast_filters_from_transcript(cleaned)
+            return await _ensure_english_catalog_query(
+                fast_filters_from_transcript(cleaned), cleaned, request_id=request_id
+            )
 
         # Do not force-fill query with filler like "You" when the LLM left it null.
         filters = _coerce_filters(parsed, "")
@@ -541,6 +626,7 @@ async def parse_search_query(text: str, *, request_id: str = "VS_UNKNOWN") -> di
             filters = ground_filters(filters)
         except Exception as exc:
             logger.debug("ground_filters skipped: %s", exc)
+        filters = await _ensure_english_catalog_query(filters, cleaned, request_id=request_id)
         voice_logger.log_step(
             request_id,
             "LLM Filter Extraction",
@@ -555,7 +641,9 @@ async def parse_search_query(text: str, *, request_id: str = "VS_UNKNOWN") -> di
     except Exception as exc:
         voice_logger.log_error(request_id, "LLM Filter Extraction", exc)
         logger.warning("LLM parse error: %s", exc)
-        return fast_filters_from_transcript(cleaned)
+        return await _ensure_english_catalog_query(
+            fast_filters_from_transcript(cleaned), cleaned, request_id=request_id
+        )
 
 
 def filters_to_product_params(
