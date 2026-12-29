@@ -19,8 +19,36 @@ Updated live facts:
 - Live terms bundle still contains privacy-policy copy. Live checkout bundle still has no B2B cash button.
 - A root-only Android keystore exists on the VPS. No signed Android or iOS release artifact was found or built.
 - Local website source already refuses production memory fallback and fail-closes stock. The live website API does not.
+- DPD: live checkout bundle includes pickup support. Unauthenticated pickup lookup returns 401 on the EU website API and the app API. No live label was created. The seven-day DPD service log scan is incomplete and must not be treated as completed.
 
 Next gated step remains Gate C scratch restore, and only after explicit approval.
+
+## DPD live audit update — 29 December 2026
+
+Confirmed:
+
+1. The live checkout bundle includes DPD pickup support.
+2. Unauthenticated pickup lookup is rejected by the EU website API.
+3. Unauthenticated pickup lookup is rejected by the app API on `samphone.cloud`.
+4. No live DPD shipping label was created during the checks.
+
+Incomplete:
+
+1. The seven-day live DPD service log scan was started and did not finish.
+2. The scan was terminated after hanging.
+3. The seven-day log review is incomplete.
+4. Authenticated pickup lookup, shipment creation, duplicate prevention, label retrieval, and tracking still need staging verification.
+
+`samphone.pt` is the WooCommerce site. It does not serve the custom `/shipping/dpd-pontos` route.
+
+Next steps:
+
+- Keep the seven-day unrestricted production log scan closed.
+- If a later log check is required, use a bounded time window, pagination, a strict timeout, and limited output.
+- Prefer staging tests for authenticated pickup lookup, shipment creation, duplicate prevention, label retrieval, and tracking.
+- Never create a real shipping label for testing.
+- Preserve existing customer orders and shipping records.
+- Do not change production DPD configuration.
 
 ---
 
@@ -99,6 +127,8 @@ Minimum staging suite:
 - Woo order webhook bad signature → 401  
 - Redis down → storefront still serves from MySQL  
 - DPD create twice → one shipment (mocked)
+- Authenticated DPD pickup lookup, shipment create, duplicate prevention, label retrieval, and tracking, using staging or mocked labels only
+- Never create a real DPD shipping label for testing
 
 ---
 

@@ -28,7 +28,7 @@ A healthy homepage, a local test run, or a partial API patch is not a coordinate
 | 14 | Website API refuses in-memory fallback in production | **NOT MET**. Live webapi still sets `USE_MEMORY=1` when catalog MySQL is unavailable. Env is currently `USE_MEMORY=0` | HIGH |
 | 15 | App API duplicate DPD shipment reuse | **MET in live myapi file**. Existing shipment with `num_guia` is returned | VERIFIED LIVE FILE |
 | 16 | Website API duplicate DPD shipment reuse | **NOT MET**. Live web shipment create builds a new payload and does not return an existing guia | HIGH |
-| 17 | DPD pickup lookup | **PARTIAL**. Unauthenticated `/shipping/dpd-pontos` returns 401 on both APIs. No live label was created | VERIFIED LIVE |
+| 17 | DPD pickup lookup | **PARTIAL**. Live checkout bundle includes DPD pickup support (`dpd_ponto`). Unauthenticated `/shipping/dpd-pontos` returns 401 on the EU website API and the app API. `samphone.pt` WooCommerce has no matching pickup route. No live label was created. Seven-day DPD service log scan is incomplete | VERIFIED LIVE / LOG SCAN INCOMPLETE |
 | 18 | robots.txt private on samphone.eu | **MET**. `Disallow: /` and homepage `noindex` remain | VERIFIED LIVE |
 | 19 | samphone.eu publicly reachable | **OBSERVED**. API `PRIVATE_PREVIEW=0`, public config `site_lock_enabled: false`, and the live gate component renders the shop. Indexing remains blocked | VERIFIED LIVE |
 | 20 | samphone.pt indexing | **OPEN**. Woo `robots.txt` allows public crawling except `/wp-admin/` | OWNER GATE |
@@ -44,6 +44,25 @@ A healthy homepage, a local test run, or a partial API patch is not a coordinate
 | 30 | 248-agent review and OSV scan | **NOT RUN**. Separate approval required | NOT APPROVED |
 
 Local website source already contains fail-closed stock and production memory-fallback refusal. Those local files are not what the live website API is running.
+
+---
+
+## DPD live audit update — 29 December 2026
+
+| Check | Result |
+|---|---|
+| Live checkout bundle includes DPD pickup support | Confirmed. Live `CheckoutPage` bundle contains `dpd_ponto` |
+| Seven-day DPD service log scan | Incomplete. The scan was started, hung, and was terminated |
+| Unauthenticated pickup lookup on EU website API | Rejected with 401 |
+| Unauthenticated pickup lookup on app API (`samphone.cloud`) | Rejected with 401 |
+| Unauthenticated pickup lookup on `samphone.pt` | No DPD pickup API route. WooCommerce returned 404 for `/cloud-api/shipping/dpd-pontos` and `/api/shipping/dpd-pontos` |
+| Live DPD label created during checks | No |
+
+These checks show that pickup support is present in the live checkout bundle and that unauthenticated pickup lookup is closed on the two custom APIs. They do not prove authenticated pickup lookup, shipment creation, duplicate prevention, label retrieval, or tracking.
+
+Do not describe the seven-day log review as completed. Do not infer that DPD shipment creation or tracking is fully functional from these checks.
+
+Next DPD work belongs in staging: authenticated pickup lookup, shipment creation, duplicate prevention, label retrieval, and tracking. Use mocked or staging labels only. Never create a real shipping label for testing. Preserve existing customer orders and shipping records. Do not change production DPD configuration. Do not repeat an unrestricted seven-day production log scan. If a later log check is required, use a bounded time window, pagination, a strict timeout, and limited output.
 
 ---
 
@@ -80,7 +99,7 @@ All of the following, each with evidence and a separate approval where productio
 2. `clerk.samphone.eu` TLS PASS, or documented proof that production auth does not depend on that host.
 3. Non-root sudo SSH user proven in a second session.
 4. Live website API stock fail-closed, production memory-fallback refusal, and DPD duplicate reuse, with rollback copies. App API file patches still need a staging checkout test.
-5. Staging: registration, login, logout, recovery, card success, failure, cancellation, duplicate-payment prevention, and order reconciliation, using test mode only.
+5. Staging: registration, login, logout, recovery, card success, failure, cancellation, duplicate-payment prevention, and order reconciliation, using test mode only. Also staging DPD: authenticated pickup lookup, shipment creation, duplicate prevention, label retrieval, and tracking, with no real shipping label.
 6. Owner legal copy for terms and B2B terms.
 7. CAPTCHA enabled, or a written accepted-risk.
 8. Signed Android and iOS release builds, tested, and not submitted until approval.

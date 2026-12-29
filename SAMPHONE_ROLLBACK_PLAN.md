@@ -77,7 +77,7 @@ Redis is cache only. Flushing public catalog keys is safe for correctness (may c
 
 - Stripe: disable a bad webhook endpoint only with owner approval; keep signature verification. Replay events from the Stripe dashboard in **test** first.  
 - Woo: a 401 webhook is fail-closed; do not turn verification off.  
-- DPD: do not void live labels as a code rollback. App API duplicate-create protection is present on the live myapi shipment file. Website API shipment create still does not reuse an existing guia.
+- DPD: do not void live labels as a code rollback. App API duplicate-create protection is present on the live myapi shipment file. Website API shipment create still does not reuse an existing guia. The 29 December DPD checks created no live label. The seven-day DPD log scan is incomplete and is not a rollback trigger. Do not change production DPD configuration as part of rollback. Preserve existing customer orders and shipping records. Never create a real shipping label to test a rollback.
 
 ---
 
