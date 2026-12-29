@@ -14,7 +14,9 @@ _cache: dict[str, str] = {}
 # Google Translate / MyMemory language codes
 LANG_CODES: dict[str, str] = {
     "en": "en",
-    "pt": "pt",
+    "pt": "pt-PT",
+    "pt-pt": "pt-PT",
+    "pt-br": "pt-PT",
     "fr": "fr",
     "es": "es",
     "nl": "nl",
@@ -38,6 +40,13 @@ LANG_CODES: dict[str, str] = {
 def _normalize_target(target: str) -> str:
     key = (target or "pt").strip().lower()
     return LANG_CODES.get(key, key)
+
+
+def _dict_code(code: str) -> str:
+    """Phrase-book and glossary tables are keyed by site language, not Google codes."""
+    if code == "pt-PT":
+        return "pt"
+    return code
 
 
 def _load() -> None:
@@ -76,6 +85,150 @@ def _usable(text: str) -> str:
     if re.search(r"\bNO .+\b(MATCH|FOUND|AVAILABLE)\b", upper):
         return ""
     return cleaned
+
+
+def _preserve_case(src: str, dst: str) -> str:
+    if not src or not dst:
+        return dst
+    if src.isupper():
+        return dst.upper()
+    if src[0].isupper():
+        return dst[:1].upper() + dst[1:]
+    return dst
+
+
+def _replace_pt_word(text: str, src: str, dst: str) -> str:
+    def repl(match: re.Match[str]) -> str:
+        return _preserve_case(match.group(0), dst)
+
+    return re.sub(rf"\b{re.escape(src)}\b", repl, text, flags=re.I)
+
+
+def to_portugal_portuguese(text: str) -> str:
+    """Rewrite Brazilian or mixed machine output into Portugal Portuguese."""
+    original = (text or "").strip()
+    out = original
+    if not out:
+        return out
+
+    phrase_map = (
+        (r"\bprotetor(?:es)? de tela\b", "película de ecrã"),
+        (r"\bprotetores de ecrã\b", "películas de ecrã"),
+        (r"\bprotetor de ecrã\b", "película de ecrã"),
+        (r"\bfilme(?:s)? de tela\b", "película de ecrã"),
+        (r"\bpel[ií]cula(?:s)? de tela\b", "película de ecrã"),
+        (r"\btela sens[ií]vel ao toque\b", "ecrã tátil"),
+        (r"\btelefones celulares\b", "telemóveis"),
+        (r"\btelefone celular\b", "telemóvel"),
+        (r"\bcapas de celular\b", "capas de telemóvel"),
+        (r"\bcapa de celular\b", "capa de telemóvel"),
+        (r"\bcapas de telefone\b", "capas de telemóvel"),
+        (r"\bcapa de telefone\b", "capa de telemóvel"),
+        (r"\bcontate-nos\b", "contacte-nos"),
+        (r"\bcontato conosco\b", "contacto connosco"),
+        (r"\bvocê pode\b", "pode"),
+        (r"\bvoce pode\b", "pode"),
+        (r"\becrã do telefone\b", "ecrã do telemóvel"),
+        (r"\bdo telefone\b", "do telemóvel"),
+        (r"\ba tela\b", "o ecrã"),
+        (r"\bà tela\b", "ao ecrã"),
+        (r"\bda tela\b", "do ecrã"),
+        (r"\bna tela\b", "no ecrã"),
+        (r"\bas telas\b", "os ecrãs"),
+        (r"\bdas telas\b", "dos ecrãs"),
+        (r"\bnas telas\b", "nos ecrãs"),
+        (r"\besta tela\b", "este ecrã"),
+        (r"\bessa tela\b", "esse ecrã"),
+        (r"\baquela tela\b", "aquele ecrã"),
+        (r"\bno telefone\b", "no telemóvel"),
+        (r"\bpara o telefone\b", "para o telemóvel"),
+        (r"\bpara telefone\b", "para telemóvel"),
+        (r"\becrã está quebrada\b", "ecrã está partido"),
+        (r"\becrã quebrada\b", "ecrã partido"),
+        (r"\becrãs quebradas\b", "ecrãs partidos"),
+        (r"\becrã quebrado\b", "ecrã partido"),
+        (r"\bfilmes de ecrã\b", "películas de ecrã"),
+        (r"\bfilme de ecrã\b", "película de ecrã"),
+        (r"\bfilmes de tela\b", "películas de ecrã"),
+        (r"\bfilme de tela\b", "película de ecrã"),
+        (r"\bcondição:\s*new\b", "Condição: Novo"),
+        (r"\bmodelo exacto\b", "modelo exato"),
+        (r"\brevise os artigos\b", "reveja os artigos"),
+        (r"\bconecte-se\b", "inicie sessão"),
+        (r"\blista de desejos\b", "favoritos"),
+        (r"\brastrear pedido\b", "acompanhar encomenda"),
+        (r"\bentre em contato\b", "entre em contacto"),
+        (r"\bvocês oferecem\b", "oferecem"),
+        (r"\bsomente em estoque\b", "apenas em stock"),
+        (r"\bapenas em estoque\b", "apenas em stock"),
+        (r"\bofertas malucas\b", "ofertas especiais"),
+        (r"\bacabei de chegar\b", "acabaram de chegar"),
+        (r"\bagende um reparação\b", "marque uma reparação"),
+        (r"\bagende uma reparação\b", "marque uma reparação"),
+    )
+    for pattern, repl in phrase_map:
+        out = re.sub(pattern, repl, out, flags=re.I)
+
+    word_map = (
+        ("celulares", "telemóveis"),
+        ("celular", "telemóvel"),
+        ("telas", "ecrãs"),
+        ("tela", "ecrã"),
+        ("aplicativos", "aplicações"),
+        ("aplicativo", "aplicação"),
+        ("contatos", "contactos"),
+        ("contato", "contacto"),
+        ("contate", "contacte"),
+        ("conosco", "connosco"),
+        ("ônibus", "autocarro"),
+        ("usuários", "utilizadores"),
+        ("usuário", "utilizador"),
+        ("cadastro", "registo"),
+        ("deletar", "eliminar"),
+        ("geladeira", "frigorífico"),
+        ("banheiro", "casa de banho"),
+        ("estoques", "stocks"),
+        ("estoque", "stock"),
+        ("frete", "portes"),
+        ("protecções", "proteções"),
+        ("protecção", "proteção"),
+        ("exactos", "exatos"),
+        ("exacto", "exato"),
+        ("acções", "ações"),
+        ("acção", "ação"),
+        ("óptimos", "ótimos"),
+        ("óptimo", "ótimo"),
+        ("reparo", "reparação"),
+        ("arquivos", "ficheiros"),
+        ("arquivo", "ficheiro"),
+        ("xícara", "chávena"),
+        ("suco", "sumo"),
+        ("trem", "comboio"),
+        ("grampeador", "agrafador"),
+    )
+    for src, dst in word_map:
+        out = _replace_pt_word(out, src, dst)
+
+    out = re.sub(r"\bvoc[eê]\b", "", out, flags=re.I)
+    out = re.sub(
+        r"\b(ecrã(?:\s+\w+){0,6}\s+está\s+)quebrada\b",
+        r"\1partido",
+        out,
+        flags=re.I,
+    )
+    out = re.sub(
+        r"\b(ecrã(?:\s+\w+){0,6}\s+está\s+)quebrado\b",
+        r"\1partido",
+        out,
+        flags=re.I,
+    )
+    out = re.sub(r"\bprotetores de ecrã\b", "películas de ecrã", out, flags=re.I)
+    out = re.sub(r"\bprotetor de ecrã\b", "película de ecrã", out, flags=re.I)
+    out = re.sub(r"\s{2,}", " ", out).strip()
+    out = re.sub(r"\s+([,.;:!?])", r"\1", out)
+    if original[:1].isupper() and out[:1].islower():
+        out = out[:1].upper() + out[1:]
+    return out
 
 
 def _fix_sim_tray_corruption(source: str, translated: str) -> str:
@@ -248,12 +401,163 @@ _PHRASE_BOOK: dict[str, dict[str, str]] = {
         "pa": "ਵੱਧ ਵਿਕਣ ਵਾਲੇ",
         "ur": "بہترین فروخت",
     },
+    "Checkout": {
+        "pt": "Finalizar compra",
+        "es": "Pagar",
+        "fr": "Paiement",
+        "nl": "Afrekenen",
+        "hi": "चेकआउट",
+        "pa": "ਚੈੱਕਆਉਟ",
+        "ur": "چیک آؤٹ",
+    },
+    "Log In": {
+        "pt": "Iniciar sessão",
+        "es": "Iniciar sesión",
+        "fr": "Connexion",
+        "nl": "Inloggen",
+        "hi": "लॉग इन",
+        "pa": "ਲਾਗ ਇਨ",
+        "ur": "لاگ ان",
+    },
+    "Register": {
+        "pt": "Registo",
+        "es": "Registro",
+        "fr": "Inscription",
+        "nl": "Registreren",
+        "hi": "रजिस्टर",
+        "pa": "ਰਜਿਸਟਰ",
+        "ur": "رجسٹر",
+    },
+    "Wishlist": {
+        "pt": "Favoritos",
+        "es": "Favoritos",
+        "fr": "Favoris",
+        "nl": "Verlanglijst",
+        "hi": "विशलिस्ट",
+        "pa": "ਵਿਸ਼ਲਿਸਟ",
+        "ur": "خواہشات",
+    },
+    "Track Order": {
+        "pt": "Acompanhar encomenda",
+        "es": "Seguir pedido",
+        "fr": "Suivre la commande",
+        "nl": "Bestelling volgen",
+        "hi": "ऑर्डर ट्रैक करें",
+        "pa": "ਆਰਡਰ ਟਰੈਕ ਕਰੋ",
+        "ur": "آرڈر ٹریک کریں",
+    },
+    "Book a Repair": {
+        "pt": "Marcar reparação",
+        "es": "Reservar reparación",
+        "fr": "Réserver une réparation",
+        "nl": "Reparatie boeken",
+        "hi": "मरम्मत बुक करें",
+        "pa": "ਮੁਰੰਮਤ ਬੁੱਕ ਕਰੋ",
+        "ur": "مرمت بک کریں",
+    },
+    "Crazy Deals": {
+        "pt": "Ofertas especiais",
+        "es": "Ofertas especiales",
+        "fr": "Offres spéciales",
+        "nl": "Speciale aanbiedingen",
+        "hi": "खास ऑफ़र",
+        "pa": "ਖਾਸ ਪੇਸ਼ਕਸ਼ਾਂ",
+        "ur": "خاص پیشکشیں",
+    },
+    "Service Pack": {
+        "pt": "Pacote de serviço",
+        "es": "Pack de servicio",
+        "fr": "Pack service",
+        "nl": "Servicepakket",
+        "hi": "सर्विस पैक",
+        "pa": "ਸਰਵਿਸ ਪੈਕ",
+        "ur": "سروس پیک",
+    },
+    "Cut-Offs": {
+        "pt": "Hora-limite",
+        "es": "Hora límite",
+        "fr": "Heure limite",
+        "nl": "Deadline",
+        "hi": "कट-ऑफ",
+        "pa": "ਕੱਟ-ਆਫ",
+        "ur": "کٹ آف",
+    },
+    "Screen films": {
+        "pt": "Películas de ecrã",
+        "es": "Protectores de pantalla",
+        "fr": "Protections d'écran",
+        "nl": "Screenprotectors",
+        "hi": "स्क्रीन फिल्म",
+        "pa": "ਸਕ੍ਰੀਨ ਫਿਲਮਾਂ",
+        "ur": "اسکرین فلمیں",
+    },
+    "Screen film": {
+        "pt": "Película de ecrã",
+        "es": "Protector de pantalla",
+        "fr": "Protection d'écran",
+        "nl": "Screenprotector",
+        "hi": "स्क्रीन फिल्म",
+        "pa": "ਸਕ੍ਰੀਨ ਫਿਲਮ",
+        "ur": "اسکرین فلم",
+    },
+    "Just landed — check out our latest additions!": {
+        "pt": "Acabaram de chegar — veja as últimas adições!",
+        "es": "Recién llegados: ¡mira las últimas incorporaciones!",
+        "fr": "Tout juste arrivés : découvrez nos derniers ajouts !",
+        "nl": "Net binnen - bekijk onze nieuwste toevoegingen!",
+        "hi": "अभी आए — हमारे नए प्रोडक्ट देखें!",
+        "pa": "ਹੁਣੇ ਆਏ — ਨਵੇਂ ਉਤਪਾਦ ਵੇਖੋ!",
+        "ur": "ابھی آئے — نئی مصنوعات دیکھیں!",
+    },
+    "Condition: New": {
+        "pt": "Condição: Novo",
+        "es": "Condición: Nuevo",
+        "fr": "État : Neuf",
+        "nl": "Staat: Nieuw",
+        "hi": "स्थिति: नया",
+        "pa": "ਹਾਲਤ: ਨਵਾਂ",
+        "ur": "حالت: نیا",
+    },
+    "Get in Touch": {
+        "pt": "Contacte-nos",
+        "es": "Contacto",
+        "fr": "Contactez-nous",
+        "nl": "Neem contact op",
+        "hi": "संपर्क करें",
+        "pa": "ਸੰਪਰਕ ਕਰੋ",
+        "ur": "رابطہ کریں",
+    },
+    "In stock only": {
+        "pt": "Apenas em stock",
+        "es": "Solo en stock",
+        "fr": "En stock uniquement",
+        "nl": "Alleen op voorraad",
+        "hi": "केवल स्टॉक में",
+        "pa": "ਸਿਰਫ਼ ਸਟਾਕ ਵਿੱਚ",
+        "ur": "صرف اسٹاک میں",
+    },
+    "Mobile phones": {
+        "pt": "Telemóveis",
+        "es": "Teléfonos móviles",
+        "fr": "Téléphones mobiles",
+        "nl": "Mobiele telefoons",
+        "hi": "मोबाइल फ़ोन",
+        "pa": "ਮੋਬਾਈਲ ਫ਼ੋਨ",
+        "ur": "موبائل فون",
+    },
 }
 
 
 def _phrase_book_lookup(text: str, target: str) -> str:
-    code = _normalize_target(target)
-    row = _PHRASE_BOOK.get((text or "").strip())
+    code = _dict_code(_normalize_target(target))
+    raw = (text or "").strip()
+    row = _PHRASE_BOOK.get(raw)
+    if not row:
+        lowered = raw.lower()
+        for key, value in _PHRASE_BOOK.items():
+            if key.lower() == lowered:
+                row = value
+                break
     if not row:
         return ""
     return _usable(row.get(code, ""))
@@ -380,8 +684,22 @@ def _google_translate(text: str, target: str) -> str:
 
         code = _normalize_target(target)
         result = GoogleTranslator(source="auto", target=code).translate(text[:4500])
-        return _usable(result or "")
+        got = _usable(result or "")
+        if got:
+            return got
+        if code == "pt-PT":
+            result = GoogleTranslator(source="auto", target="pt").translate(text[:4500])
+            return _usable(result or "")
+        return ""
     except Exception:
+        if _normalize_target(target) == "pt-PT":
+            try:
+                from deep_translator import GoogleTranslator
+
+                result = GoogleTranslator(source="auto", target="pt").translate(text[:4500])
+                return _usable(result or "")
+            except Exception:
+                return ""
         return ""
 
 
@@ -420,6 +738,15 @@ def _mymemory_translate(text: str, target: str) -> str:
             timeout=15,
         )
         r.raise_for_status()
+        got = _usable(r.json().get("responseData", {}).get("translatedText", "") or "")
+        if got or code != "pt-PT":
+            return got
+        r = requests.get(
+            "https://api.mymemory.translated.net/get",
+            params={"q": text[:450], "langpair": "en|pt"},
+            timeout=15,
+        )
+        r.raise_for_status()
         return _usable(r.json().get("responseData", {}).get("translatedText", "") or "")
     except Exception:
         return ""
@@ -441,6 +768,18 @@ _GLOSSARY_WORDS: dict[str, dict[str, str]] = {
     "white": {"pt": "branco", "es": "blanco", "fr": "blanc", "nl": "wit", "hi": "सफेद", "pa": "ਚਿੱਟਾ", "ur": "سفید"},
     "black": {"pt": "preto", "es": "negro", "fr": "noir", "nl": "zwart", "hi": "काला", "pa": "ਕਾਲਾ", "ur": "سیاہ"},
     "blue": {"pt": "azul", "es": "azul", "fr": "bleu", "nl": "blauw", "hi": "नीला", "pa": "ਨੀਲਾ", "ur": "نیلا"},
+    "brown": {"pt": "castanho", "es": "marrón", "fr": "marron", "nl": "bruin", "hi": "भूरा", "pa": "ਭੂਰਾ", "ur": "بھورا"},
+    "orange": {"pt": "laranja", "es": "naranja", "fr": "orange", "nl": "oranje", "hi": "नारंगी", "pa": "ਸੰਤਰੀ", "ur": "نارنجی"},
+    "gray": {"pt": "cinzento", "es": "gris", "fr": "gris", "nl": "grijs", "hi": "धूसर", "pa": "ਸਲੇਟੀ", "ur": "سرمئی"},
+    "grey": {"pt": "cinzento", "es": "gris", "fr": "gris", "nl": "grijs", "hi": "धूसर", "pa": "ਸਲੇਟੀ", "ur": "سرمئی"},
+    "green": {"pt": "verde", "es": "verde", "fr": "vert", "nl": "groen", "hi": "हरा", "pa": "ਹਰਾ", "ur": "سبز"},
+    "red": {"pt": "vermelho", "es": "rojo", "fr": "rouge", "nl": "rood", "hi": "लाल", "pa": "ਲਾਲ", "ur": "سرخ"},
+    "gold": {"pt": "dourado", "es": "dorado", "fr": "or", "nl": "goud", "hi": "सुनहरा", "pa": "ਸੁਨਹਿਰੀ", "ur": "سنہری"},
+    "pink": {"pt": "rosa", "es": "rosa", "fr": "rose", "nl": "roze", "hi": "गुलाबी", "pa": "ਗੁਲਾਬੀ", "ur": "گلابی"},
+    "purple": {"pt": "roxo", "es": "morado", "fr": "violet", "nl": "paars", "hi": "बैंगनी", "pa": "ਜਾਮਨੀ", "ur": "جامنی"},
+    "yellow": {"pt": "amarelo", "es": "amarillo", "fr": "jaune", "nl": "geel", "hi": "पीला", "pa": "ਪੀਲਾ", "ur": "پیلا"},
+    "glass": {"pt": "vidro", "es": "cristal", "fr": "verre", "nl": "glas", "hi": "ग्लास", "pa": "ਗਲਾਸ", "ur": "گلاس"},
+    "new": {"pt": "novo", "es": "nuevo", "fr": "nouveau", "nl": "nieuw", "hi": "नया", "pa": "ਨਵਾਂ", "ur": "نیا"},
     "silver": {"pt": "prata", "es": "plata", "fr": "argent", "nl": "zilver", "hi": "सिल्वर", "pa": "ਸਿਲਵਰ", "ur": "سلور"},
     "repair": {"pt": "reparação", "es": "reparación", "fr": "réparation", "nl": "reparatie", "hi": "मरम्मत", "pa": "ਮੁਰੰਮਤ", "ur": "مرمت"},
     "tool": {"pt": "ferramenta", "es": "herramienta", "fr": "outil", "nl": "gereedschap", "hi": "उपकरण", "pa": "ਟੂਲ", "ur": "اوزار"},
@@ -454,7 +793,7 @@ _GLOSSARY_WORDS: dict[str, dict[str, str]] = {
 
 def _glossary_translate(text: str, target: str) -> str:
     """Replace common catalog English words when live APIs are rate-limited."""
-    code = _normalize_target(target)
+    code = _dict_code(_normalize_target(target))
     if code in {"en", "en-us", "en-gb"} or not text:
         return ""
     out = str(text)
@@ -490,6 +829,10 @@ def _translate_one_chunk(text: str, code: str) -> tuple[str, bool]:
     ):
         translated = _usable(fn(text, code))
         translated = _fix_sim_tray_corruption(str(text), translated or "") if translated else ""
+        if translated and code == "pt-PT":
+            translated = to_portugal_portuguese(translated)
+            if str(text)[:1].isupper() and translated[:1].islower():
+                translated = translated[:1].upper() + translated[1:]
         if not translated or _is_identity_poison(text, translated, code):
             continue
         if not durable and _mostly_still_english(text, translated):
@@ -508,7 +851,12 @@ def translate_text(text: str, target: str = "pt") -> str:
         return text
     key = f"{code}:{text}"
     cached = _usable(_cache.get(key, ""))
+    if not cached and code == "pt-PT":
+        cached = _usable(_cache.get(f"pt:{text}", ""))
     if cached and not _is_identity_poison(text, cached, code) and not _mostly_still_english(text, cached):
+        if code == "pt-PT":
+            cached = to_portugal_portuguese(cached)
+            _cache[key] = cached
         return cached
     if key in _cache:
         _cache.pop(key, None)
@@ -520,7 +868,12 @@ def translate_text(text: str, target: str = "pt") -> str:
     for piece in pieces:
         piece_key = f"{code}:{piece}"
         hit = _usable(_cache.get(piece_key, ""))
+        if not hit and code == "pt-PT":
+            hit = _usable(_cache.get(f"pt:{piece}", ""))
         if hit and not _is_identity_poison(piece, hit, code) and not _mostly_still_english(piece, hit):
+            if code == "pt-PT":
+                hit = to_portugal_portuguese(hit)
+                _cache[piece_key] = hit
             out_parts.append(hit)
             continue
         got, durable = _translate_one_chunk(piece, code)
@@ -536,6 +889,10 @@ def translate_text(text: str, target: str = "pt") -> str:
 
     translated = " ".join(out_parts).strip()
     translated = _fix_sim_tray_corruption(str(text), translated or "") if translated else ""
+    if translated and code == "pt-PT":
+        translated = to_portugal_portuguese(translated)
+        if str(text)[:1].isupper() and translated[:1].islower():
+            translated = translated[:1].upper() + translated[1:]
     # Never persist failed/identity/glossary-weak results — that froze storefront language.
     if (
         translated

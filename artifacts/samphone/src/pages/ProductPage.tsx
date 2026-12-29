@@ -25,7 +25,7 @@ import {
   wholesaleCatalogAmount,
 } from "@/lib/customer-price";
 import { isAdminUser, isStoreAdminSession } from "@/lib/admin-access";
-import { buildProductCopy, productBrandIsDeviceFamily } from "@/lib/product-copy";
+import { buildProductCopy, localizeCatalogCondition, productBrandIsDeviceFamily } from "@/lib/product-copy";
 import { applySeo } from "@/components/SeoHead";
 import { absoluteUrl, productJsonLd } from "@/lib/seo";
 import AdminCardPrices from "@/components/AdminCardPrices";
@@ -375,7 +375,10 @@ function WooProductView({
   const specs = wooProduct.specs ?? {};
   const brandForDevice = productBrandIsDeviceFamily(wooProduct) || Boolean(specs.For);
   const brandValue = wooProduct.brand || specs.For || specs.Brand;
-  push(t("pdp_condition"), specs.Condition || specs.condition || t("pdp_new"));
+  push(
+    t("pdp_condition"),
+    localizeCatalogCondition(specs.Condition || specs.condition || t("pdp_new"), lang === "pt" ? "pt" : "en"),
+  );
   push(brandForDevice ? t("pdp_for_brand") : t("pdp_brand"), brandValue);
   push(t("woo_sku"), wooProduct.sku || specs.SKU);
   push(t("pdp_type"), wooProduct.partType || specs.Type || primaryCat?.name);

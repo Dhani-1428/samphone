@@ -8,6 +8,7 @@ import {
   unmaskProtected,
 } from "@/lib/i18n-protect";
 import { translateCloudTexts } from "@/lib/samphone-cloud";
+import { toPortugalPortuguese } from "@/lib/portugal-pt";
 
 const memory = new Map<string, string>();
 
@@ -34,7 +35,8 @@ async function translateViaGoogle(texts: string[], lang: Lang): Promise<string[]
     }
     const { masked, tokens } = maskProtected(text);
     try {
-      const url = `https://translate.googleapis.com/translate_a/single?client=gtx&sl=auto&tl=${encodeURIComponent(lang)}&dt=t&q=${encodeURIComponent(masked)}`;
+      const target = lang === "pt" ? "pt-PT" : lang;
+      const url = `https://translate.googleapis.com/translate_a/single?client=gtx&sl=auto&tl=${encodeURIComponent(target)}&dt=t&q=${encodeURIComponent(masked)}`;
       const res = await fetch(url);
       if (!res.ok) {
         out.push(text);
@@ -46,7 +48,8 @@ async function translateViaGoogle(texts: string[], lang: Lang): Promise<string[]
         .map((row) => (Array.isArray(row) && typeof row[0] === "string" ? row[0] : ""))
         .join("");
       const restored = unmaskProtected(joined.trim() ? joined : masked, tokens);
-      out.push(restored.trim() ? restored : text);
+      const next = restored.trim() ? restored : text;
+      out.push(lang === "pt" ? toPortugalPortuguese(next) : next);
     } catch {
       out.push(text);
     }
@@ -58,6 +61,7 @@ async function translateBatch(texts: string[], lang: Lang): Promise<string[]> {
   let translated: string[] = texts;
   try {
     translated = await translateCloudTexts(texts, lang);
+    if (lang === "pt") translated = translated.map((dst) => toPortugalPortuguese(dst));
   } catch {
     translated = texts;
   }
@@ -73,7 +77,9 @@ async function translateBatch(texts: string[], lang: Lang): Promise<string[]> {
     }
     if (/^[\x00-\x7F]+$/.test(src) && /[A-Za-z]{4,}/.test(src)) needFallback.push(i);
   });
-  if (needFallback.length === 0) return translated;
+  if (needFallback.length === 0) {
+    return lang === "pt" ? translated.map((dst) => toPortugalPortuguese(dst)) : translated;
+  }
   const fallbackSrc = needFallback.map((i) => texts[i]);
   const fallbackDst = await translateViaGoogle(fallbackSrc, lang);
   const next = [...translated];
@@ -94,7 +100,7 @@ async function translateBatch(texts: string[], lang: Lang): Promise<string[]> {
     const glossed = applyCatalogGlossary(src, lang);
     if (glossed !== src) next[i] = glossed;
   });
-  return next;
+  return lang === "pt" ? next.map((dst) => toPortugalPortuguese(dst)) : next;
 }
 
 function flush() {
