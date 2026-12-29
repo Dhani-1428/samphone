@@ -156,6 +156,7 @@ export default function WooProductCard({ product, priceUnavailableLabel, compact
               inStock={inStock}
               maxQty={catalogMaxQty(product)}
               productId={String(product.cloudId || product.id)}
+              compact
             />
           ) : null
         ) : hideCart ? (

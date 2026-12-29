@@ -388,8 +388,9 @@ img.catalog-photo {
 
 .product-card-buy {
   display: flex;
-  flex-direction: column;
-  align-items: stretch;
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
   gap: 0.35rem;
   min-width: 0;
   max-width: 100%;
@@ -401,6 +402,16 @@ img.catalog-photo {
   position: relative;
   z-index: 1;
   max-width: 100%;
+}
+
+.product-card .product-card-add {
+  width: auto;
+  max-width: 52%;
+  height: 1.5rem;
+  min-height: 1.5rem;
+  font-size: 0.5625rem;
+  line-height: 1;
+  padding-inline: 0.4rem;
 }
 
 .pdp-buy-box {

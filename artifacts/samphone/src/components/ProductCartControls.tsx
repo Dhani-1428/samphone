@@ -80,6 +80,7 @@ export function CardQtyStepper({
   cartKey,
   minQty = 1,
   iconOnly = false,
+  compact = false,
   inStock = true,
   maxQty,
   productId,
@@ -87,6 +88,7 @@ export function CardQtyStepper({
   cartKey: string;
   minQty?: number;
   iconOnly?: boolean;
+  compact?: boolean;
   inStock?: boolean;
   maxQty?: number;
   productId?: string;
@@ -164,8 +166,10 @@ export function CardQtyStepper({
       <button
         type="button"
         className={cn(
-          "product-card-add flex w-full min-w-0 max-w-full items-center justify-center px-1.5 text-center transition-colors hover:bg-brand-dark",
-          "h-8 min-h-8 text-[10px] font-semibold leading-tight sm:text-[11px]",
+          "product-card-add flex min-w-0 items-center justify-center px-1.5 text-center transition-colors hover:bg-brand-dark",
+          compact
+            ? "h-6 min-h-6 w-auto max-w-[52%] shrink-0 text-[9px] font-semibold leading-none"
+            : "h-8 min-h-8 w-full max-w-full text-[10px] font-semibold leading-tight sm:text-[11px]",
           iconOnly && "h-6 w-6 shrink-0 px-0",
         )}
         onClick={addToCart}
@@ -175,7 +179,7 @@ export function CardQtyStepper({
         {iconOnly ? (
           <ShoppingBag className="h-3.5 w-3.5" strokeWidth={2} />
         ) : (
-          <span className="block max-w-full truncate px-0.5">{t("addToCart")}</span>
+          <span className="block max-w-full truncate px-0.5">{compact ? t("addToCartShort") : t("addToCart")}</span>
         )}
       </button>
     );
@@ -184,25 +188,28 @@ export function CardQtyStepper({
   return (
     <div
       className={cn(
-        "product-card-add flex w-full min-w-0 max-w-full items-center",
-        "h-8 min-h-8",
+        "product-card-add flex min-w-0 items-center",
+        compact ? "h-6 min-h-6 w-auto max-w-[58%] shrink-0" : "h-8 min-h-8 w-full max-w-full",
         iconOnly && "h-6 w-auto shrink-0",
       )}
       onClick={(e) => e.stopPropagation()}
     >
       <button
         type="button"
-        className="flex h-full w-8 shrink-0 items-center justify-center disabled:opacity-40"
+        className={cn(
+          "flex h-full shrink-0 items-center justify-center disabled:opacity-40",
+          compact ? "w-6" : "w-8",
+        )}
         onClick={onMinus}
         disabled={busy || (preview ? !canEditStock || stock <= 0 : qty <= 0)}
         aria-label="Decrease quantity"
       >
-        <Minus className="h-4 w-4" strokeWidth={2.4} />
+        <Minus className={compact ? "h-3 w-3" : "h-4 w-4"} strokeWidth={2.4} />
       </button>
       <QtyInput
         value={display}
         max={preview ? 9999 : catalogStock || 9999}
-        className="flex-1"
+        className={compact ? "w-6 flex-none text-[11px]" : "flex-1"}
         onCommit={(next) => {
           if (canEditStock) {
             void persistStock(next);
@@ -214,12 +221,15 @@ export function CardQtyStepper({
       />
       <button
         type="button"
-        className="flex h-full w-8 shrink-0 items-center justify-center disabled:opacity-40"
+        className={cn(
+          "flex h-full shrink-0 items-center justify-center disabled:opacity-40",
+          compact ? "w-6" : "w-8",
+        )}
         onClick={addToCart}
         disabled={busy || (preview ? !canEditStock : atMax)}
         aria-label="Increase quantity"
       >
-        <Plus className="h-4 w-4" strokeWidth={2.4} />
+        <Plus className={compact ? "h-3 w-3" : "h-4 w-4"} strokeWidth={2.4} />
       </button>
     </div>
   );

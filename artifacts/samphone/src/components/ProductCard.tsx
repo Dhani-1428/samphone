@@ -75,7 +75,7 @@ export default function ProductCard({
             €{price.toFixed(2).replace(".", ",")}
           </span>
         </div>
-        <CardQtyStepper cartKey={cartKey} />
+        <CardQtyStepper cartKey={cartKey} compact />
         </div>
 
         <p className="text-[10px] font-semibold uppercase tracking-wide text-emerald-700">{t("product_in_stock")}</p>
