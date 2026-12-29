@@ -1,0 +1,96 @@
+# Samphone rollback plan
+
+**Date (UTC):** 2026-12-29  
+**Scope:** Website frontend, webapi, myapi, database, mobile.  
+**This pass deployed nothing**, so no rollback is required for 2026-12-29 work.
+
+---
+
+## Hard stops
+
+- Do not restore `/root/samphone-frontend-backups/GOLDEN-LIVE-UI-DO-NOT-OVERWRITE` automatically. Inspect first.  
+- Do not `rsync --delete` the live public tree.  
+- Do not restore a dump onto live AppDB.  
+- Do not `chmod -R 777`.  
+- Do not disable Stripe, Clerk, DPD, or Woo to “roll back”.  
+- GitHub revert does not change samphone.eu UI.
+
+---
+
+## Frontend (samphone.eu)
+
+**Live path:** `/var/www/samphone-main/artifacts/samphone/dist/public`  
+**Lock:** `FRONTEND_DEPLOY_LOCK.txt`  
+**Golden copy:** `/root/samphone-frontend-backups/GOLDEN-LIVE-UI-DO-NOT-OVERWRITE`
+
+If a future approved UI deploy breaks the shop:
+
+1. Stop further deploys.  
+2. Compare live `index.html` + asset hashes with the last known-good snapshot and the golden copy.  
+3. Restore **only** with owner approval, file-by-file or from the golden copy, without `--delete` unless the owner names that flag and the lock.  
+4. Confirm HTTP 200, cart, login, product page.  
+5. Leave API processes untouched unless the incident is API-side.
+
+Local Mac `pnpm build` output is **not** a rollback source. Layout differs from the frozen live UI.
+
+---
+
+## Website API (webapi / cloud-api)
+
+1. Keep a dated copy of live files before any surgical patch (`/root/security-rollback-YYYYMMDD/` pattern used previously).  
+2. If 5xx or checkout failures spike after reload: restore the copied files, reload the same service, confirm `/cloud-api/health`.  
+3. Do not replace the live tree with the entire local `backend/` directory.  
+4. If a bad process has `USE_MEMORY=1` in production, restart onto MySQL after confirming AppDB connectivity — do not “fix” by truncating tables.
+
+---
+
+## App API (samphone.cloud / myapi)
+
+Same surgical restore as webapi. Confirm `/api/health` `catalog_ok`. Mobile clients must keep HTTPS to `https://samphone.cloud`.
+
+---
+
+## Database
+
+**No schema rollback is needed for this pass** (no migration applied).
+
+If a future approved migration fails:
+
+1. Stop API writes if the schema is half-applied.  
+2. Apply the matching `*_rollback.sql` if it exists and was tested on staging.  
+3. If data was damaged: restore the Gate B (or newer) dump to **scratch**, verify, then follow the owner-approved live restore runbook.  
+4. Never import onto live until scratch verification passes.
+
+Gate C (scratch restore of the 2026-12-25 dump) is still outstanding. Until it passes, treat live restore as unproven.
+
+---
+
+## Redis
+
+Redis is cache only. Flushing public catalog keys is safe for correctness (may cause a MySQL spike). Do not flush auth-revocation keys without understanding session impact. If Redis is down, APIs should fail open to MySQL; watch Hostinger connection limits.
+
+---
+
+## Stripe / Woo / DPD
+
+- Stripe: disable a bad webhook endpoint only with owner approval; keep signature verification. Replay events from the Stripe dashboard in **test** first.  
+- Woo: a 401 webhook is fail-closed; do not turn verification off.  
+- DPD: do not void live labels as a code rollback. Duplicate-create protection is a local source patch, not yet live.
+
+---
+
+## SSH / firewall
+
+Do not change `PermitRootLogin`, UFW, or Fail2ban without a second working admin session. Rollback for a lockout is the hosting panel / console, which must be confirmed **before** any sshd edit.
+
+---
+
+## Mobile
+
+Store rollback is a new binary or staged rollout halt. Backend API contracts must stay compatible with already-installed app version 1.0.8 until a forced update exists.
+
+---
+
+## Communication
+
+If live customers are affected: freeze deploys, restore last known-good, then write the incident timeline. Do not experiment on production.
