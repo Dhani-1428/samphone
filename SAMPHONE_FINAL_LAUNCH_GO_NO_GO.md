@@ -18,7 +18,7 @@ A healthy homepage, a local test run, or a partial API patch is not a coordinate
 | 4 | Domain roles | **MET as observed**. `samphone.eu` is the custom shop. `www.samphone.pt` redirects to `samphone.pt`, the WooCommerce/PHP site. DNS was not changed | VERIFIED LIVE |
 | 5 | Binary-safe dump exists (Gate B, 2026-12-25) | **MET**. SHA256 still `8d9a5a78d0610fa0bf9ba0e66029520686acc7c7248b7944b54ec0d4fa6e8cd9`. No newer dump | VERIFIED LIVE |
 | 6 | Isolated restore of latest dump (Gate C) | **MET**. 2026-12-25 dump restored to scratch only. 157 tables, 1,114,568 rows, matching counts and Wordfence hashes. No newer dump exists. See `SAMPHONE_GATE_C_RESTORE_PROOF.md` | VERIFIED SCRATCH |
-| 7 | Clerk custom-domain TLS | **NOT MET**. `clerk.samphone.eu` and `accounts.samphone.eu` still fail TLS alert 40. `clerk.samphone.cloud` returned HTTP 200 | RELEASE BLOCKER |
+| 7 | Clerk custom-domain TLS | **BLOCKED**. 29 December recheck: `clerk.samphone.eu` and `accounts.samphone.eu` still fail TLS alert 40 and HTTP 409 / Cloudflare 1001. `clerk.samphone.cloud` remains valid. See `SAMPHONE_CLERK_TLS_ROOT_CAUSE.md` | RELEASE BLOCKER |
 | 8 | Website API Clerk issuer | **NOT MET**. Live webapi `CLERK_JWT_ISSUER` is `https://clerk.samphone.eu`. Live homepage bundle did not reference that host | RELEASE BLOCKER until proven unused or repaired |
 | 9 | App API Clerk issuer | **PARTIAL**. Live myapi issuer is `https://clerk.samphone.cloud` | VERIFIED LIVE CONFIG |
 | 10 | SSH root login / alternate sudo admin | **NOT MET**. `PermitRootLogin yes`, password auth off. `sudo` group exists and has no members | RELEASE BLOCKER |
@@ -75,7 +75,7 @@ Next DPD work belongs in staging: authenticated pickup lookup, shipment creation
 5. Payment and authentication staging tests were not completed.
 6. Android and iPhone signed release builds were not produced or verified.
 7. Public launch, indexing, frontend publish, and store submission remain unapproved.
-8. No dump newer than 2026-12-25 exists, and no dump cron was found.
+8. No dump newer than 2026-12-25 exists, and no dump cron was found. Gate C still stands; a verified backup schedule is required before launch.
 
 The app API is further along than the morning audit recorded: stock fail-closed, production memory-fallback refusal, and duplicate DPD reuse are present on the live myapi files. That does not clear the website API, and file presence is not a staging checkout test.
 

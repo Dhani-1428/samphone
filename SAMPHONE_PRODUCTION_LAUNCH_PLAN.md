@@ -23,6 +23,15 @@ Updated live facts:
 
 Next gated step is Clerk TLS and non-root SSH. Gate C isolated restore is recorded in `SAMPHONE_GATE_C_RESTORE_PROOF.md`.
 
+## Backup schedule risks — 29 December 2026
+
+Gate C proved that the 25 December dump can be restored on scratch. Two launch risks remain:
+
+1. The latest available backup is from 25 December.
+2. No scheduled dump cron was found.
+
+These do not invalidate Gate C. Before launch, add a verified backup schedule, confirm each dump with SHA256 and gzip checks, and keep at least one recent dump that has passed an isolated restore. Do not restore onto the live database.
+
 ## DPD live audit update — 29 December 2026
 
 Confirmed:
