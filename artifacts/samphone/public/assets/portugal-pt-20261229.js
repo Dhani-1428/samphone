@@ -44,6 +44,13 @@
       "O seu parceiro de confiança em acessórios para telemóvel.",
     "Design cover": "Capa de design",
     "Tipo: Design cover": "Tipo: Capa de design",
+    "Decrease quantity": "Diminuir quantidade",
+    "Increase quantity": "Aumentar quantidade",
+    Quantity: "Quantidade",
+    "Switch to dark mode": "Mudar para modo escuro",
+    "Switch to light mode": "Mudar para modo claro",
+    "Show password": "Mostrar palavra-passe",
+    "Hide password": "Ocultar palavra-passe",
   };
 
   var TITLE_WORDS = {
@@ -82,6 +89,29 @@
     WITH: "COM",
     VARIOUS: "VÁRIOS",
     "MULTI-PURPOSE": "MULTIUSOS",
+    FOR: "PARA",
+    SIM: "SIM",
+    CARD: "CARTÃO",
+    CARDS: "CARTÕES",
+    CALLS: "CHAMADAS",
+    INTERNATIONAL: "INTERNACIONAIS",
+    BALANCE: "SALDO",
+    BONUS: "BÓNUS",
+    "TOP-UPS": "CARREGAMENTOS",
+    LANYARD: "CORDÃO",
+    MONTH: "MÊS",
+    MONTHS: "MESES",
+    DAYS: "DIAS",
+    DAY: "DIA",
+    AND: "E",
+    ONE: "UM",
+    OTHER: "OUTRAS",
+    NETWORKS: "REDES",
+    RECHARGE: "RECARGA",
+    MEMORY: "MEMÓRIA",
+    ADAPTER: "ADAPTADOR",
+    ADAPTORS: "ADAPTADORES",
+    TRANSPARENT: "TRANSPARENTE",
   };
 
   var PHRASES = [
@@ -136,6 +166,12 @@
   };
   var BADGE_RE = /^(new|news|novo|nouveau|nuevo|nieuw|न्यू|ਨਵਾਂ|نیا)$/i;
   var busy = false;
+  var origText = new WeakMap();
+  var origAria = new WeakMap();
+  var rewrittenText = new WeakMap();
+  var rewrittenAria = new WeakMap();
+  var titleOrig = "";
+  var titleRewritten = "";
 
   function lang() {
     var stored = "";
@@ -154,13 +190,49 @@
   }
 
   function rewriteTitle(text) {
-    if (!text || text.length > 140) return text;
-    if (!/\b(COVER|BROWN|ORANGE|BLACK|BLUE|WHITE|GRAY|GREY|GLASS|SCREEN|BATTERY|CHARGER|CABLE|SCREWDRIVER|ACCESSORIES)\b/.test(text)) {
+    if (!text || text.length > 180) return text;
+    if (!/\b(COVER|BROWN|ORANGE|BLACK|BLUE|WHITE|GRAY|GREY|GLASS|SCREEN|BATTERY|CHARGER|CABLE|SCREWDRIVER|ACCESSORIES|WITH|CARD|CALLS|BALANCE|LANYARD|MONTH|MONTHS|DAYS?|FOR|AND|ONE|OTHER|NETWORKS|RECHARGE|MEMORY|ADAPTER|TRANSPARENT|capa|preto|branco|USB TO|TO C|C TO|TO IP|TO TYPE|TO MICRO|TYPE-C TO|USB-A TO|MALE TO|A TO L)\b/i.test(text)) {
       return text;
     }
-    return text.replace(/\b[A-Z][A-Z-]*\b/g, function (token) {
-      return TITLE_WORDS[token] || token;
+    var next = text.replace(/\b[A-Za-z][A-Za-z-]*\b/g, function (token) {
+      var mapped = TITLE_WORDS[token.toUpperCase()];
+      if (!mapped) return token;
+      if (token === token.toUpperCase()) return mapped;
+      if (token[0] === token[0].toUpperCase()) return mapped.charAt(0) + mapped.slice(1).toLowerCase();
+      return mapped.toLowerCase();
     });
+    next = next
+      .replace(/\bcapa preto\b/gi, "capa preta")
+      .replace(/\bcapa branco\b/gi, "capa branca")
+      .replace(/\bcapa castanho\b/gi, "capa castanha")
+      .replace(/\bcapa cinzento\b/gi, "capa cinzenta")
+      .replace(/\bcapa vermelho\b/gi, "capa vermelha")
+      .replace(/\bcapa roxo\b/gi, "capa roxa")
+      .replace(/\bcapa amarelo\b/gi, "capa amarela")
+      .replace(/\bcapa dourado\b/gi, "capa dourada")
+      .replace(/\bcartão sim\b/gi, "cartão SIM")
+      .replace(/\bsim cartão\b/gi, "cartão SIM")
+      .replace(/\bFOR(\d)/gi, "PARA $1")
+      .replace(/\bDATA\b/g, "DADOS")
+      .replace(/\bUSB TO\b/gi, "USB PARA")
+      .replace(/\bTYPE-C TO\b/gi, "TYPE-C PARA")
+      .replace(/\bUSB-A TO\b/gi, "USB-A PARA")
+      .replace(/\bMALE TO\b/gi, "MACHO PARA")
+      .replace(/\bFEMALE\b/gi, "FÊMEA")
+      .replace(/\bA TO L\b/gi, "A PARA L")
+      .replace(/\bC TO C\b/gi, "C PARA C")
+      .replace(/\bC TO IP\b/gi, "C PARA IP")
+      .replace(/\bTO TYPE-C\b/gi, "PARA TYPE-C")
+      .replace(/\bTO TYPE C\b/gi, "PARA TYPE C")
+      .replace(/\bTO MICRO\b/gi, "PARA MICRO")
+      .replace(/\bTO IP\b/gi, "PARA IP")
+      .replace(/\bTO USB-C\b/gi, "PARA USB-C")
+      .replace(/\bTO C\b/gi, "PARA C")
+      .replace(/\bdia to\b/gi, "dia para")
+      .replace(/\bother networks\b/gi, "outras redes")
+      .replace(/\bOUTRAS REDES\b/g, "outras redes")
+      .replace(/\bpara um mês\b/gi, "para um mês");
+    return next;
   }
 
   function rewriteText(text) {
@@ -182,12 +254,25 @@
       if (tag === "SCRIPT" || tag === "STYLE" || tag === "TEXTAREA" || tag === "INPUT") return;
       var current = node.nodeValue || "";
       var rewritten = rewriteText(current);
-      if (rewritten !== current) node.nodeValue = rewritten;
+      if (rewritten !== current) {
+        if (!origText.has(node)) origText.set(node, current);
+        rewrittenText.set(node, rewritten);
+        node.nodeValue = rewritten;
+      }
       return;
     }
     if (node.nodeType !== 1) return;
     var el = node;
     if (el.tagName === "SCRIPT" || el.tagName === "STYLE") return;
+    if (el.hasAttribute && el.hasAttribute("aria-label")) {
+      var aria = el.getAttribute("aria-label") || "";
+      var ariaNext = rewriteText(aria);
+      if (ariaNext !== aria) {
+        if (!origAria.has(el)) origAria.set(el, aria);
+        rewrittenAria.set(el, ariaNext);
+        el.setAttribute("aria-label", ariaNext);
+      }
+    }
     var kids = el.childNodes;
     for (var i = 0; i < kids.length; i++) walk(kids[i]);
   }
@@ -206,7 +291,16 @@
 
   function paintNewPageTitle() {
     if (!/^\/new\/?$/.test(location.pathname)) return;
-    if (document.getElementById("samphone-new-arrivals-title")) return;
+    var existing = document.getElementById("samphone-new-arrivals-title");
+    if (existing) {
+      var heading = existing.querySelector("h1");
+      var subtitle = existing.querySelector("p");
+      var nextTitle = TITLE[lang()] || TITLE.pt;
+      var nextSub = SUB[lang()] || SUB.pt;
+      if (heading && heading.textContent !== nextTitle) heading.textContent = nextTitle;
+      if (subtitle && subtitle.textContent !== nextSub) subtitle.textContent = nextSub;
+      return;
+    }
     var grid = document.querySelector(".catalog-product-grid");
     if (!grid || !grid.parentElement) return;
     var wrap = document.createElement("div");
@@ -236,8 +330,42 @@
       .replace(/^Login \|/, "Entrar |")
       .replace(/^Checkout \|/, "Finalizar compra |")
       .replace(/^New arrivals \|/, "Novidades |");
+    if (/SAMPHONE — Smartphones and accessories in Lisbon/i.test(next)) {
+      next = "SAMPHONE — Telemóveis e acessórios em Lisboa";
+    }
     next = rewriteTitle(rewritePhrases(next));
-    if (next !== title) document.title = next;
+    if (next !== title) {
+      if (!titleOrig) titleOrig = title;
+      titleRewritten = next;
+      document.title = next;
+    }
+  }
+
+  function restoreNode(node) {
+    if (!node) return;
+    if (node.nodeType === 3) {
+      var rewritten = rewrittenText.get(node);
+      if (rewritten && node.nodeValue === rewritten && origText.has(node)) {
+        node.nodeValue = origText.get(node);
+      }
+      return;
+    }
+    if (node.nodeType !== 1) return;
+    if (node.hasAttribute && node.hasAttribute("aria-label") && rewrittenAria.has(node)) {
+      var ariaNow = node.getAttribute("aria-label") || "";
+      if (ariaNow === rewrittenAria.get(node) && origAria.has(node)) {
+        node.setAttribute("aria-label", origAria.get(node));
+      }
+    }
+    var kids = node.childNodes;
+    for (var i = 0; i < kids.length; i++) restoreNode(kids[i]);
+  }
+
+  function restorePortuguese() {
+    restoreNode(document.body);
+    if (titleRewritten && document.title === titleRewritten && titleOrig) {
+      document.title = titleOrig;
+    }
   }
 
   function apply() {
@@ -249,6 +377,8 @@
       if (lang() === "pt") {
         walk(document.body);
         paintTitle();
+      } else {
+        restorePortuguese();
       }
     } finally {
       busy = false;
