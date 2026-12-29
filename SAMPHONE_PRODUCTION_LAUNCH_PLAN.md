@@ -2,7 +2,138 @@
 
 **Date (UTC):** 2026-12-29  
 **Decision companion:** `SAMPHONE_FINAL_LAUNCH_GO_NO_GO.md` → **NO-GO**  
-**Rule:** Audit and staging first. No live frontend overwrite. No production DB writes. GitHub push does not update samphone.eu.
+**Rule:** Inspect and prepare first. No live frontend overwrite. No production DB writes. GitHub push does not update samphone.eu.
+
+## Revised launch priorities — 29 December 2026 evening
+
+This pass updated the launch order. It did **not** repeat the full security audit, repair Clerk certificates, change DNS, deploy, alter customer data, apply migrations, remove Clerk domains, or change mobile authentication.
+
+Business decision: investigate retirement of unused EU Clerk dependencies. Do **not** treat Clerk TLS repair as the next task.
+
+Keep `clerk.samphone.cloud` and mobile authentication working.
+
+### Priority 1 — Can EU Clerk be retired safely?
+
+**Current answer: not yet.**
+
+Re-verified 2026-12-29 ~18:18 UTC, read-only:
+
+| Check | Result |
+|---|---|
+| Live EU login page | Email and password. No Clerk widget |
+| `POST /cloud-api/auth/login` invalid credentials | 400 Incorrect email or password |
+| Unauthenticated `/cloud-api/auth/me` | 401 |
+| Live homepage | Loads Clerk stubs (`clerk-noclerk`). No `clerk.samphone.eu` in `index.html` |
+| Live account chunk | Still contains `/auth/clerk-sync` and `/auth/clerk-bootstrap` helpers |
+| Website API issuer | Still `https://clerk.samphone.eu` |
+| Website API systemd fallback | Still `https://positive-perch-42.clerk.accounts.dev` |
+| Website API `/auth/clerk-sync` | Live. Dummy token → 401 Invalid session |
+| App API issuer | `https://clerk.samphone.cloud` |
+| `clerk.samphone.cloud` TLS / JWKS | Valid. JWKS 200, 2 keys |
+| `clerk.samphone.eu` / `accounts.samphone.eu` TLS | Handshake failure. JWKS unreachable |
+| Shared publishable-key host on **both** APIs | Still decodes to `clerk.samphone.eu` |
+| `accounts.samphone.eu` code references | None found in current live API/frontend scan. DNS remains |
+
+Shopper login is email/password. The website API still names the broken EU Clerk issuer, still accepts Clerk JWT fallback, and still exposes Clerk sync/webhook paths. Both APIs still carry a publishable key whose Frontend API host is `clerk.samphone.eu`.
+
+Therefore:
+
+- Do **not** repair `clerk.samphone.eu` certificates as the launch path.
+- Do **not** retire `clerk.samphone.eu` or `accounts.samphone.eu` yet.
+- Keep the Clerk production instance, shared secret, and `clerk.samphone.cloud`.
+- Next proof required: production Android/iOS Clerk Frontend API host, then an approved website-API-only decoupling.
+
+Detail: `SAMPHONE_EU_CLERK_REMOVAL_AUDIT.md`.
+
+### Priority 2 — Secure non-root SSH
+
+Still required. Re-checked: `PermitRootLogin yes`, password auth off, empty sudo group, no UID ≥ 1000 users.
+
+Prepare a named non-root sudo user and prove a second session **before** any root-login change. Confirm hosting-console recovery first.
+
+### Priority 3 — Encrypted automated backups
+
+Still required. Latest dump remains `2026-12-25`. No dump cron. Dumps are gzip mode 600, not encrypted. Gate C isolated restore remains PASS and is not a substitute for a current schedule.
+
+Prepare daily encrypted dumps, independent storage, SHA256 + gzip checks, retention, failure alerts, and a newer isolated restore. Never restore onto live AppDB as a drill.
+
+### Priority 4 — Live website API stock, memory fallback, DPD
+
+Still required. Re-checked live website API files:
+
+- Stock still clamps with `max(0, current - qty)`.
+- Catalog failure path still sets `USE_MEMORY=1`.
+- `create_shipment_for_order` still calls DPD without returning an existing shipment first.
+
+Prepare surgical, staging-tested patches. Do not copy the whole local backend tree. App API already has file-level stock fail-closed, production memory-fallback refusal, and DPD reuse; leave `samphone.cloud` auth unchanged.
+
+### Priority 5 — Durable Stripe webhook protection
+
+Still required on both APIs. Unsigned webhooks are already rejected. Live handlers remain the older safety-net path. Website API has no live `payment_integrity.py`. Prepare durable replay protection and test-mode replay before any live deploy.
+
+### Priority 6 — Staging authentication, payments, and DPD
+
+Still required. No public staging host was found. Use test credentials and mocked DPD labels only. Never create a real shipping label. Never charge a live card.
+
+Also observed, outside the seven priorities but still a launch gap: live `POST /cloud-api/auth/password-reset/request` returns 404.
+
+### Priority 7 — Android and iOS security and signed builds
+
+Still required. No signed store builds. Keep `clerk.samphone.cloud` in the production app. Confirm the production publishable-key host before any EU Clerk domain retirement.
+
+---
+
+## Approval gates, revised order
+
+Each gate is a separate owner sentence. One approval does not cover the next. This pass executed none of them.
+
+| Order | Gate | Status |
+|---|---|---|
+| 1 | Confirm production mobile Clerk host; approve website-API-only EU Clerk decoupling; retire EU Clerk domains only after proof | Investigate. Domains stay |
+| 2 | Create and prove non-root sudo SSH user | Required. Not started |
+| 3 | Optional `PermitRootLogin no` after gate 2 proof | Later |
+| 4 | Encrypted backup schedule, independent storage, newer isolated restore | Required. Not installed |
+| 5 | Surgical live website API patch: stock, memory fallback, DPD reuse | Required. Not deployed |
+| 6 | Durable Stripe webhook protection on both APIs after test-mode replay | Required. Not deployed |
+| 7 | Staging auth, payment, and mocked DPD tests | Required. Not run |
+| 8 | Signed Android and iOS security/release testing | Required. Not built |
+| 9 | Owner legal copy and CAPTCHA decision | Still open |
+| 10 | Named `FRONTEND_DEPLOY_LOCK` override if UI must change | Separate |
+| 11 | Owner approves public indexing | Keep `Disallow: /` |
+| 12 | Store submission | Separate |
+
+Clerk TLS repair is **removed** from this sequence unless a later proof shows the EU issuer is still required.
+
+---
+
+## Actions requiring separate approval
+
+1. Confirm the production Android/iOS Clerk publishable-key / Frontend API host.
+2. Website-API-only change that stops depending on `clerk.samphone.eu`, without touching `samphone.cloud`.
+3. Clerk Dashboard retirement of `clerk.samphone.eu` and `accounts.samphone.eu`, only after gate 1 proof.
+4. DNS changes. None are approved.
+5. Create a non-root sudo SSH administrator and prove access.
+6. Disable root SSH login, only after gate 5 proof and console recovery.
+7. Install encrypted scheduled backups and independent storage.
+8. Take a fresh production dump.
+9. Isolated restore of that newer dump. Never onto live AppDB.
+10. Staging deploy of website API stock / memory / DPD fixes.
+11. Live surgical website API deploy of those fixes.
+12. Staging Stripe test-mode replay of durable webhook protection.
+13. Live Stripe integrity deploy on both APIs.
+14. Staging authentication, payment, and mocked DPD tests that use test accounts.
+15. Password-reset API repair, if the owner wants that gap closed before launch.
+16. Signed Android and iOS builds.
+17. Store submission.
+18. Frontend publish, only with a named `FRONTEND_DEPLOY_LOCK` override.
+19. Public indexing / robots Allow.
+20. 249-agent review or OSV scan.
+21. CAPTCHA enforcement or signed accepted risk.
+22. Owner-supplied legal copy.
+
+Not approved in this pass: production mutation, DNS, deploy, customer-data changes, migrations, Clerk domain removal, mobile auth changes.
+
+---
 
 ## Final security re-inspection 2026-12-29 evening
 
@@ -26,26 +157,7 @@ Updated live facts:
 
 See `SAMPHONE_FINAL_SECURITY_REPORT.md` and `SAMPHONE_SECURITY_REMEDIATION_REPORT.md`.
 
-Next gated steps: Clerk TLS, non-root SSH, then an approved backup schedule. Do not deploy yet.
-
-## Re-inspection 2026-12-29 evening
-
-This pass was read-only. It did not create a backup, restore a database, deploy code, change DNS, publish the frontend, or submit apps.
-
-Updated live facts:
-
-- `samphone.eu` shop and `samphone.pt` WooCommerce both returned HTTP 200. Roles were observed, not changed.
-- EU `robots.txt` remains `Disallow: /`. Homepage remains `noindex`.
-- App API files now contain stock fail-closed, production memory-fallback refusal, and duplicate DPD reuse.
-- Website API files still clamp stock, still enable in-memory fallback, and still create DPD shipments without returning an existing guia.
-- `clerk.samphone.eu` TLS still fails. Website API issuer is still that host. App API issuer is `clerk.samphone.cloud`.
-- SSH remains root-only. The `sudo` group has no members. Gate C isolated restore of the 2026-12-25 dump **PASS**. Latest dump remains 2026-12-25. No dump cron was found.
-- Live terms bundle still contains privacy-policy copy. Live checkout bundle still has no B2B cash button.
-- A root-only Android keystore exists on the VPS. No signed Android or iOS release artifact was found or built.
-- Local website source already refuses production memory fallback and fail-closes stock. The live website API does not.
-- DPD: live checkout bundle includes pickup support. Unauthenticated pickup lookup returns 401 on the EU website API and the app API. No live label was created. The seven-day DPD service log scan is incomplete and must not be treated as completed.
-
-Next gated step is Clerk TLS and non-root SSH. Gate C isolated restore is recorded in `SAMPHONE_GATE_C_RESTORE_PROOF.md`.
+The evening security report remains the evidence base. This revision changes the **order**, not the audit result. Coordinated launch remains **NO-GO**.
 
 ## Backup schedule risks — 29 December 2026
 
@@ -54,7 +166,7 @@ Gate C proved that the 25 December dump can be restored on scratch. Two launch r
 1. The latest available backup is from 25 December.
 2. No scheduled dump cron was found.
 
-These do not invalidate Gate C. Before launch, add a verified backup schedule, confirm each dump with SHA256 and gzip checks, and keep at least one recent dump that has passed an isolated restore. Do not restore onto the live database.
+These do not invalidate Gate C. Before launch, add a verified encrypted backup schedule, confirm each dump with SHA256 and gzip checks, store a copy independently of the VPS, and keep at least one recent dump that has passed an isolated restore. Do not restore onto the live database.
 
 ## DPD live audit update — 29 December 2026
 
@@ -94,13 +206,13 @@ Next steps:
 
 ---
 
-## Phase A — Audit (this pass)
+## Phase A — Audit
 
-Done: source inspection, public HTTP/TLS checks, VPS read-only re-audit, documents listed in the master prompt.
+Done: source inspection, public HTTP/TLS checks, VPS read-only re-audit, Gate C isolated restore, EU Clerk dependency re-check.
 
-Done later the same day: Gate C isolated restore of the 2026-12-25 dump.
+Not done: 249-agent unit review, OSV scan, payment and authentication staging tests, signed store builds.
 
-Not done: 248-agent unit review, OSV scan, payment and authentication staging tests, signed store builds.
+Do not repeat the full security audit unless the owner asks.
 
 ---
 
@@ -111,9 +223,10 @@ Allowed without production approval:
 - Checkout stock fail-closed
 - Production `USE_MEMORY` guard
 - Duplicate shipment short-circuit
-- App debug log / admin logout revoke
+- Durable Stripe webhook helpers
+- Website-only Clerk decoupling drafts
 - Unit tests
-- Audit documents
+- Launch documents
 
 Forbidden in this phase:
 
@@ -121,6 +234,7 @@ Forbidden in this phase:
 - `rsync` / rebuild into `/var/www/samphone-main/artifacts/samphone/dist/public`
 - Product/price/stock data changes
 - Stripe/Clerk/DPD/Woo disablement
+- Mobile Clerk issuer or publishable-key changes
 
 Backend files in this checkout also contain unrelated catalogue WIP. Any API deploy must be a **surgical** patch of reviewed hunks, not a full tree copy.
 
@@ -133,18 +247,19 @@ Backend files in this checkout also contain unrelated catalogue WIP. Any API dep
 3. Keep existing Redis catalog cache. Do not install a second cache.  
 4. Restore missing `redis_cache.py` on myapi only after live file comparison.  
 5. Do not raise MySQL pool sizes until limits are measured.  
-6. Gate C scratch restore.
+6. Gate C scratch restore remains the preserved proof. A newer dump still needs its own isolated restore after the backup schedule exists.
 
 ---
 
 ## Phase D — Mobile
 
 1. Confirm EAS signing vs local debug keystore.  
-2. Remove `SYSTEM_ALERT_WINDOW` from release.  
-3. Align legal entity strings.  
-4. Internal EAS build against `https://samphone.cloud`.  
-5. Test auth, cart, checkout (Stripe **test** mode), orders, deletion.  
-6. Do not submit to stores until that evidence exists.
+2. Confirm production Clerk Frontend API host. Keep `clerk.samphone.cloud`.  
+3. Remove `SYSTEM_ALERT_WINDOW` from release.  
+4. Align legal entity strings.  
+5. Internal EAS build against `https://samphone.cloud`.  
+6. Test auth, cart, checkout (Stripe **test** mode), orders, deletion.  
+7. Do not submit to stores until that evidence exists.
 
 ---
 
@@ -164,27 +279,8 @@ Minimum staging suite:
 - DPD create twice → one shipment (mocked)
 - Authenticated DPD pickup lookup, shipment create, duplicate prevention, label retrieval, and tracking, using staging or mocked labels only
 - Never create a real DPD shipping label for testing
-
----
-
-## Phase F — Production release (approval gates)
-
-Each gate is a separate owner sentence. One approval does not cover the next.
-
-| Order | Gate | Purpose |
-|---|---|---|
-| 1 | Scratch restore Gate C | Prove backup |
-| 2 | Clerk Dashboard TLS for `clerk.samphone.eu` | Auth domain |
-| 3 | Create + prove non-root sudo SSH user | Access safety |
-| 4 | Optional: `PermitRootLogin no` after (3) | Hardening |
-| 5 | Approved backup schedule, encryption, retention, alert, and a newer isolated restore | Recovery point age |
-| 6 | Surgical website API patch deploy (stock, USE_MEMORY, DPD idempotency). App API already has these file-level patches | Oversell / session integrity |
-| 7 | Surgical live Stripe payment-integrity deploy after test-mode replay | Duplicate payment protection |
-| 8 | CAPTCHA keys, then separately enforce **or** signed accepted risk | Abuse |
-| 9 | Legal page copy supplied by owner | GDPR / consumer law |
-| 10 | Named `FRONTEND_DEPLOY_LOCK` override if UI must change | Storefront |
-| 11 | Owner approves public indexing | SEO |
-| 12 | Store submission | Mobile |
+- EU email/password login after any website Clerk decoupling
+- Mobile Clerk login against `https://samphone.cloud` and `clerk.samphone.cloud`
 
 ---
 
@@ -197,10 +293,11 @@ Each gate is a separate owner sentence. One approval does not cover the next.
 - [ ] Rollback files staged on VPS  
 - [ ] Reload one API worker group; watch 5xx  
 - [ ] Confirm live frontend tree timestamps unchanged  
+- [ ] Confirm `clerk.samphone.cloud` JWKS and app `/api/auth/clerk-sync` still work  
 
 ## Monitoring before public launch
 
-Website/API uptime, 5xx, MySQL connections, Redis, Stripe webhook failures, Woo sync failures, DPD failures, disk. Dashboards authenticated. Alert on health `ok != true` and webhook 401/5xx spikes.
+Website/API uptime, 5xx, MySQL connections, Redis, Stripe webhook failures, Woo sync failures, DPD failures, disk, backup age. Dashboards authenticated. Alert on health `ok != true` and webhook 401/5xx spikes.
 
 ## SEO (prepare, do not enable)
 

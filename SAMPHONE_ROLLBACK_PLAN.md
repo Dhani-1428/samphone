@@ -1,12 +1,14 @@
 # Samphone rollback plan
 
 **Date (UTC):** 2026-12-29  
-**Scope:** Website frontend, webapi, myapi, database, mobile.  
-**This re-inspection deployed nothing**, so no rollback is required for this pass.
+**Scope:** Website frontend, webapi, myapi, database, mobile, Clerk domains.  
+**This revision deployed nothing**, so no rollback is required for this pass.
 
 The 29 December evening security audit also deployed nothing. Gate C evidence and the 19 December scratch restore leftovers remain in place. Do not delete those artifacts as part of rollback housekeeping.
 
 Earlier same-day API patches, if they must be reversed, use the dated copies already stored on the VPS. Do not restore a database dump onto the live AppDB. Do not overwrite the locked frontend.
+
+Clerk TLS on `clerk.samphone.eu` was **not** repaired. EU Clerk domains were **not** removed. If a later approved website-only Clerk decoupling is deployed, follow the Clerk rollback section below. Keep `clerk.samphone.cloud` untouched.
 
 ---
 
@@ -17,6 +19,7 @@ Earlier same-day API patches, if they must be reversed, use the dated copies alr
 - Do not restore a dump onto live AppDB.  
 - Do not `chmod -R 777`.  
 - Do not disable Stripe, Clerk, DPD, or Woo to “roll back”.  
+- Do not delete or disable `clerk.samphone.cloud`.  
 - GitHub revert does not change samphone.eu UI.
 
 ---
@@ -50,7 +53,31 @@ Local Mac `pnpm build` output is **not** a rollback source. Layout differs from 
 
 ## App API (samphone.cloud / myapi)
 
-Same surgical restore as webapi. Confirm `/api/health` `catalog_ok`. Mobile clients must keep HTTPS to `https://samphone.cloud`.
+Same surgical restore as webapi. Confirm `/api/health` `catalog_ok`. Mobile clients must keep HTTPS to `https://samphone.cloud`. Do not change the app API Clerk issuer `https://clerk.samphone.cloud` as part of an EU website rollback.
+
+---
+
+## Clerk
+
+This pass changed no Clerk setting.
+
+If a later approved website-only Clerk removal is deployed and must be reversed:
+
+1. Restore the previous website API files from the pre-change backup, including `server.py`, `website_routes.py`, and `clerk_webhooks.py`.
+2. Restore website API env issuer `CLERK_JWT_ISSUER=https://clerk.samphone.eu` only if that issuer was removed.
+3. Restore systemd fallback only if it was removed.
+4. Restart `samphone-webapi` only.
+5. Do **not** restart or edit `myapi` unless a rollback accidentally touched it.
+6. Recheck EU email/password login, EU `/auth/me`, app `/api/auth/clerk-sync`, and `https://clerk.samphone.cloud/.well-known/jwks.json`.
+
+If a Clerk Dashboard domain was retired by mistake:
+
+1. Re-add `clerk.samphone.eu` / `accounts.samphone.eu` in the same Clerk production instance.
+2. Keep DNS CNAMEs pointed at Clerk, not the VPS.
+3. Do not disable TLS verification.
+4. Do not rotate or delete the shared Clerk production secret. Mobile authentication depends on it.
+
+Do not repair EU Clerk certificates as a rollback action unless a later proof shows those domains are still required.
 
 ---
 
@@ -91,7 +118,7 @@ Do not change `PermitRootLogin`, UFW, or Fail2ban without a second working admin
 
 ## Mobile
 
-Store rollback is a new binary or staged rollout halt. Backend API contracts must stay compatible with already-installed app version 1.0.8 until a forced update exists.
+Store rollback is a new binary or staged rollout halt. Backend API contracts must stay compatible with already-installed app version 1.0.8 until a forced update exists. Mobile Clerk must continue to use `clerk.samphone.cloud`.
 
 ---
 

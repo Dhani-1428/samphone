@@ -8,15 +8,17 @@ This pass inspected current state and recorded proposed fixes. It did not deploy
 
 Local working-tree code already contains some safety patches that production is not running. Those local files also contain unrelated catalogue work. Any later API deploy must be a surgical patch of reviewed hunks, not a full tree copy.
 
+Launch order revision, 29 December evening: Clerk TLS repair is no longer the next task. Investigate EU Clerk retirement first. Do not repair unused Clerk domains unless a later proof shows they are still required. Keep `clerk.samphone.cloud`.
+
 ---
 
 ## Remediation status
 
 | ID | Finding | Local / staging | Production |
 |---|---|---|---|
-| FSEC-01 | Clerk TLS | Diagnostic only | BLOCKED. Clerk Dashboard repair required |
+| FSEC-01 | EU Clerk dependency | Investigate retirement. TLS diagnostic only | Do **not** repair yet. Website API still uses `clerk.samphone.eu`. Domains stay |
 | FSEC-02 | Non-root SSH | Plan only | Not changed. Approval required |
-| FSEC-03 | Backup schedule | Plan only | Not installed. Approval required |
+| FSEC-03 | Backup schedule | Plan only | Not installed. Approval required. Dumps still unencrypted |
 | FSEC-04 | Website stock fail-closed | Local source already raises `Insufficient stock` | Live website still clamps |
 | FSEC-05 | Website memory fallback | Local source refuses production fallback | Live website still enables `USE_MEMORY` |
 | FSEC-06 | Website DPD reuse | Local source returns existing shipment | Live website does not |
@@ -37,10 +39,12 @@ Local working-tree code already contains some safety patches that production is 
 ## Safe work allowed next, still without production mutation
 
 1. Keep Gate C evidence and the 19 December scratch restore.
-2. Prepare a staging payment and auth matrix with test credentials only.
-3. Prepare mocked DPD staging tests. Never create a real label.
-4. Rebuild the local Android/iOS release configuration around a private upload key, without store submission.
-5. Draft the backup timer, retention, encryption, and alert units for approval.
+2. Confirm the production mobile Clerk Frontend API host.
+3. Prepare a website-API-only EU Clerk decoupling draft. Do not deploy it.
+4. Prepare a staging payment and auth matrix with test credentials only.
+5. Prepare mocked DPD staging tests. Never create a real label.
+6. Rebuild the local Android/iOS release configuration around a private upload key, without store submission.
+7. Draft the encrypted backup timer, independent storage, retention, and alert units for approval.
 
 ---
 
@@ -49,6 +53,7 @@ Local working-tree code already contains some safety patches that production is 
 - Daily AppDB dump using the current binary-safe script.
 - SHA256 sidecar and `gzip -t` after each dump.
 - Store under root-only directory, then encrypt at rest.
+- Copy to independent storage off the VPS.
 - Retain 14 daily dumps; keep the Gate C dump until a newer dump has passed isolated restore.
 - Alert on dump failure or dump age over 26 hours.
 - Monthly isolated restore drill. Never restore onto live AppDB as a drill.
@@ -78,8 +83,4 @@ Local working-tree code already contains some safety patches that production is 
 
 A local PASS is not a live PASS. Every approved production fix must be re-verified on the live host after deployment.
 
----
-
-## Rollback
-
-Use `SAMPHONE_ROLLBACK_PLAN.md`. Do not restore a dump onto live AppDB as part of a code rollback. Do not overwrite the golden frontend automatically.
+Clerk domain retirement is not part of this API sequence.
