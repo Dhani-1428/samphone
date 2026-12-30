@@ -1,4 +1,5 @@
 import type { WooProduct } from "@/lib/woocommerce";
+import { isPackedCameraLensAccessory } from "@/lib/catalog-taxonomy";
 
 /** Filter tabs for model / family catalog pages (Woo product name + categories). */
 export type AccessoryBucketId =
@@ -65,15 +66,19 @@ function testScreenGlass(h: string): boolean {
 }
 
 function testCameraLens(h: string): boolean {
-  // Packaged retail camera-lens protectors only — bare OEM "CAMERA LENS" glass is a Part.
+  // Accessory bucket: boxed / cover / protector / 3-in-1 kits only (open lenses are Parts).
   if (/\b(front\s*camera|rear\s*camera|back\s*camera|camera\s*module)\b/i.test(h)) return false;
+  if (/\b(?:camera|c[aâ]mara|c[aâ]mera)\s*lens\s*pack\b/i.test(h)) return false;
   if (
-    /\b(3\s*in\s*1|lens\s*complete|lens\s*protect|protector|pack(?:aging|ed)?|kit)\b/i.test(h) &&
-    /\b(camera\s*lens|lente\s*c[aâ]mara|lens\s*ring|camera\s*glass|lens\s*glass|camera\s*cover)\b/i.test(h)
+    !/\b(3[\s-]*in[\s-]*1|lens\s*complete|lens\s*protect|protector|(?:camera|c[aâ]mara|c[aâ]mera)\s*lens\s*(?:kit|box|packaging|protector)|(?:camera|lens)\s*cover|lens\s*box|lens\s*kit|(?:with|in)\s*(?:box|cover|packaging)|boxed|packaging|embalagem)\b/i.test(
+      h,
+    )
   ) {
-    return true;
+    return false;
   }
-  return false;
+  return /\b((?:camera|c[aâ]mara|c[aâ]mera)\s*lens|lente\s*c[aâ]mara|lens\s*ring|camera\s*glass|lens\s*glass|camera\s*cover)\b/i.test(
+    h,
+  );
 }
 
 function testCables(h: string): boolean {
@@ -114,15 +119,21 @@ const testers: Record<Exclude<AccessoryBucketId, "all" | "other">, (h: string) =
 export function productMatchesAccessoryBucket(p: WooProduct, bucket: AccessoryBucketId): boolean {
   if (bucket === "all") return true;
   const h = productHaystack(p);
+  if (bucket === "camera_lens") {
+    if (isPackedCameraLensAccessory(p)) return true;
+    return testCameraLens(h);
+  }
   if (bucket === "other") {
-    return !ACCESSORY_BUCKET_IDS.some((id) => testers[id](h));
+    return !ACCESSORY_BUCKET_IDS.some((id) => (id === "camera_lens" ? productMatchesAccessoryBucket(p, id) : testers[id](h)));
   }
   return testers[bucket](h);
 }
 
 export function productMatchesAnyListedAccessoryBucket(p: WooProduct): boolean {
   const h = productHaystack(p);
-  return ACCESSORY_BUCKET_IDS.some((id) => testers[id](h));
+  return ACCESSORY_BUCKET_IDS.some((id) =>
+    id === "camera_lens" ? productMatchesAccessoryBucket(p, id) : testers[id](h),
+  );
 }
 
 export function countProductsByAccessoryBucket(products: WooProduct[]): Record<AccessoryBucketId, number> {
@@ -142,7 +153,8 @@ export function countProductsByAccessoryBucket(products: WooProduct[]): Record<A
     const h = productHaystack(p);
     let matched = false;
     for (const id of ACCESSORY_BUCKET_IDS) {
-      if (testers[id](h)) {
+      const hit = id === "camera_lens" ? productMatchesAccessoryBucket(p, id) : testers[id](h);
+      if (hit) {
         counts[id] += 1;
         matched = true;
       }

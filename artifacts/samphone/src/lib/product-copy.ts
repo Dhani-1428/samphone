@@ -104,6 +104,18 @@ function looksLikeTitleOnly(desc: string, title: string): boolean {
   return a.length < 24;
 }
 
+export function localizeCatalogCondition(value: string, lang: "pt" | "en"): string {
+  const raw = (value || "").trim();
+  const key = raw.toLowerCase();
+  if (lang !== "pt") return raw;
+  if (["new", "novo", "nova"].includes(key)) return "Novo";
+  if (["used", "usado", "usada"].includes(key)) return "Usado";
+  if (["refurbished", "reconditioned", "recondicionado", "recondicionada"].includes(key)) {
+    return "Recondicionado";
+  }
+  return raw;
+}
+
 /** Factual catalog rows only — never invent manufacturer marketing copy. */
 function catalogFactRows(
   product: Pick<
@@ -125,7 +137,7 @@ function catalogFactRows(
 
   const spec = product.specs ?? {};
   const condition = spec.Condition || spec.condition;
-  if (condition) push(lang === "pt" ? "Condição" : "Condition", condition);
+  if (condition) push(lang === "pt" ? "Condição" : "Condition", localizeCatalogCondition(condition, lang));
 
   const brand = product.brand || product.specs?.Brand || "";
   if (brand) push(lang === "pt" ? "Marca" : "Brand", brand);

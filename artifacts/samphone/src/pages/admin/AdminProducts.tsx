@@ -3,6 +3,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { adminBearerToken } from "@/config/samphone";
 import { fetchAdminProductList, patchAdminProduct } from "@/lib/samphone-cloud";
+import { adminStockQtyLabel } from "@/lib/admin-stock";
 import { useAuth } from "@/contexts/AuthContext";
 import AdminShell from "@/components/admin/AdminShell";
 
@@ -93,7 +94,7 @@ export default function AdminProducts() {
                   <td className="px-4 py-3 font-medium text-navy">{title}</td>
                   <td className="px-4 py-3 text-neutral-500">{String(p.sku || "—")}</td>
                   <td className="px-4 py-3">{p.price != null ? `€${p.price}` : "—"}</td>
-                  <td className="px-4 py-3">{p.stock_quantity != null ? String(p.stock_quantity) : p.in_stock ? "In stock" : "—"}</td>
+                  <td className="px-4 py-3">{adminStockQtyLabel(p, Boolean(p.in_stock) && Number(p.stock_quantity) !== 0)}</td>
                   <td className="px-4 py-3">
                     <Button
                       size="sm"

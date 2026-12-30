@@ -89,6 +89,14 @@ def filter_products(
         out = [p for p in out if p.get("subcategory") == subcategory]
     if model_wc_id is not None or model:
         out = filter_by_model(out, brand, model, model_wc_id)
+        try:
+            from model_gap_products import merge_gap_products
+
+            out = merge_gap_products(
+                out, model=model, model_wc_id=model_wc_id, brand=brand
+            )
+        except Exception:
+            pass
     if leaf_category:
         out = filter_by_leaf(out, leaf_category)
     if category_group:
@@ -126,15 +134,11 @@ def filter_products(
                     required_tokens=required,
                 )
             ]
-    from catalog_images import product_has_real_image
     from catalog_sort import sort_products
     from wholesale import sanitize_products
 
-    # Model pages keep full category membership (incl. Woo placeholders).
-    # Browse/search still hide placeholder-only SKUs for non-admins.
-    model_query = model_wc_id is not None or bool(model)
-    if not model_query and not (user and str(user.get("role") or "").lower() == "admin"):
-        out = [p for p in out if product_has_real_image(p)]
+    # PT parity: do not hide published products that lack a real photo.
+    # (Admins and storefront share the same membership rules.)
 
     out = sort_products(
         out,
@@ -184,6 +188,14 @@ def filter_products_page(
         out = [p for p in out if p.get("subcategory") == subcategory]
     if model_wc_id is not None or model:
         out = filter_by_model(out, brand, model, model_wc_id)
+        try:
+            from model_gap_products import merge_gap_products
+
+            out = merge_gap_products(
+                out, model=model, model_wc_id=model_wc_id, brand=brand
+            )
+        except Exception:
+            pass
     if leaf_category:
         out = filter_by_leaf(out, leaf_category)
     if category_group:
@@ -264,6 +276,19 @@ def filter_products_page(
     return product_page(page, total, limit=lim, offset=off)
 
 
+def new_arrivals(*, limit: int = 200, user: Optional[dict] = None) -> dict:
+    """Newest non-parts auto; parts only when the product is flagged New."""
+    from catalog_pagination import product_page
+    from new_arrival_rules import NEW_ARRIVAL_CAP, collect_from_catalog_rows
+
+    cap = max(1, min(int(limit or NEW_ARRIVAL_CAP), NEW_ARRIVAL_CAP))
+    items = collect_from_catalog_rows(list(_products), cap=cap)
+    prepared = sanitize_products(items, user)
+    for p in prepared:
+        p["new_arrival"] = True
+    return product_page(prepared, len(prepared), limit=cap, offset=0)
+
+
 def list_categories() -> list[dict]:
     counts: dict[tuple[str, str], int] = {}
     for p in _products:
@@ -312,10 +337,9 @@ def related_products(product_id: str, *, limit: int = 12, user: Optional[dict] =
         if score:
             scored.append((score, p))
     scored.sort(key=lambda x: -x[0])
-    from catalog_images import product_has_real_image
     from wholesale import sanitize_products
 
-    picked = [p for _, p in scored if product_has_real_image(p)][: max(1, min(limit, 24))]
+    picked = [p for _, p in scored][: max(1, min(limit, 24))]
     return sanitize_products(picked, user)
 
 
@@ -327,7 +351,7 @@ def home_rails(*, part: str = "all", limit: int = 8, user: Optional[dict] = None
     payload: dict = {"part": part_key, "limit": lim, "best": [], "fresh": [], "sections": []}
     if part_key in {"all", "priority"}:
         payload["best"] = filter_products(best_seller=True, limit=lim, offset=0, user=user)
-        payload["fresh"] = filter_products(new_arrival=True, limit=lim, offset=0, user=user)
+        payload["fresh"] = new_arrivals(limit=lim, user=user).get("items") or []
     if part_key in {"all", "sections"}:
         sections = []
         for key, title, group, query in (

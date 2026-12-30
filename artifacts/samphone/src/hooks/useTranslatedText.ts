@@ -1,7 +1,14 @@
 import { useEffect, useState } from "react";
 import { useLang, type Lang } from "@/contexts/LanguageContext";
 import { applyCatalogGlossary } from "@/lib/catalog-glossary";
+import {
+  isCatalogProductTitle,
+  isProtectedIdentity,
+  maskProtected,
+  unmaskProtected,
+} from "@/lib/i18n-protect";
 import { translateCloudTexts } from "@/lib/samphone-cloud";
+import { toPortugalPortuguese } from "@/lib/portugal-pt";
 
 const memory = new Map<string, string>();
 
@@ -21,8 +28,15 @@ function cacheKey(lang: Lang, text: string) {
 async function translateViaGoogle(texts: string[], lang: Lang): Promise<string[]> {
   const out: string[] = [];
   for (const text of texts) {
+    // Never machine-translate catalog titles / brand-only strings (Apple ≠ सेब).
+    if (isProtectedIdentity(text) || isCatalogProductTitle(text)) {
+      out.push(text);
+      continue;
+    }
+    const { masked, tokens } = maskProtected(text);
     try {
-      const url = `https://translate.googleapis.com/translate_a/single?client=gtx&sl=auto&tl=${encodeURIComponent(lang)}&dt=t&q=${encodeURIComponent(text)}`;
+      const target = lang === "pt" ? "pt-PT" : lang;
+      const url = `https://translate.googleapis.com/translate_a/single?client=gtx&sl=auto&tl=${encodeURIComponent(target)}&dt=t&q=${encodeURIComponent(masked)}`;
       const res = await fetch(url);
       if (!res.ok) {
         out.push(text);
@@ -33,7 +47,9 @@ async function translateViaGoogle(texts: string[], lang: Lang): Promise<string[]
       const joined = chunks
         .map((row) => (Array.isArray(row) && typeof row[0] === "string" ? row[0] : ""))
         .join("");
-      out.push(joined.trim() ? joined : text);
+      const restored = unmaskProtected(joined.trim() ? joined : masked, tokens);
+      const next = restored.trim() ? restored : text;
+      out.push(lang === "pt" ? toPortugalPortuguese(next) : next);
     } catch {
       out.push(text);
     }
@@ -45,6 +61,7 @@ async function translateBatch(texts: string[], lang: Lang): Promise<string[]> {
   let translated: string[] = texts;
   try {
     translated = await translateCloudTexts(texts, lang);
+    if (lang === "pt") translated = translated.map((dst) => toPortugalPortuguese(dst));
   } catch {
     translated = texts;
   }
@@ -60,7 +77,9 @@ async function translateBatch(texts: string[], lang: Lang): Promise<string[]> {
     }
     if (/^[\x00-\x7F]+$/.test(src) && /[A-Za-z]{4,}/.test(src)) needFallback.push(i);
   });
-  if (needFallback.length === 0) return translated;
+  if (needFallback.length === 0) {
+    return lang === "pt" ? translated.map((dst) => toPortugalPortuguese(dst)) : translated;
+  }
   const fallbackSrc = needFallback.map((i) => texts[i]);
   const fallbackDst = await translateViaGoogle(fallbackSrc, lang);
   const next = [...translated];
@@ -81,7 +100,7 @@ async function translateBatch(texts: string[], lang: Lang): Promise<string[]> {
     const glossed = applyCatalogGlossary(src, lang);
     if (glossed !== src) next[i] = glossed;
   });
-  return next;
+  return lang === "pt" ? next.map((dst) => toPortugalPortuguese(dst)) : next;
 }
 
 function flush() {
@@ -178,10 +197,8 @@ function skipTranslate(text: string): boolean {
   if (!t) return true;
   if (t.length < 2) return true;
   if (/^[\d\s.,+\-€$£#/]+$/.test(t)) return true;
-  // SKU / model titles (digits, storage, OEM codes) — glossary only, never /translate.
-  // Homepage used to fire dozens of these and stall for seconds on a cold cache.
-  if (/\d/.test(t) && /[A-Za-z]/.test(t)) return true;
-  if (/\b(\d+\s?(GB|TB|mm|mAh|W|Hz))\b/i.test(t)) return true;
+  // Brand-only / catalog product titles: never cloud or Google MT.
+  if (isProtectedIdentity(t) || isCatalogProductTitle(t)) return true;
   return false;
 }
 
@@ -216,7 +233,10 @@ function isWeakTranslation(lang: Lang, source: string, translated: string): bool
 }
 
 function immediateDisplay(raw: string, lang: Lang): string {
-  if (!raw || lang === "en" || skipTranslate(raw)) return raw;
+  if (!raw || lang === "en") return raw;
+  // Product / brand titles stay exactly as stored in catalog data.
+  if (isProtectedIdentity(raw) || isCatalogProductTitle(raw)) return raw;
+  if (skipTranslate(raw)) return raw;
   const glossed = applyCatalogGlossary(raw, lang);
   return glossed !== raw ? glossed : raw;
 }

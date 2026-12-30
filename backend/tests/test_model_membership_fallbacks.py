@@ -46,6 +46,14 @@ def test_apply_post_filters_keeps_placeholder_on_model_query():
     )
     assert {int(p["wc_id"]) for p in browse} == {1}
 
+    # Default (require_image=False) keeps PT membership for incomplete photos.
+    default = WooCommerceAPI._apply_post_filters(
+        api,
+        [placeholder, real],
+        brand="Apple",
+    )
+    assert {int(p["wc_id"]) for p in default} == {50653, 1}
+
 
 def test_memory_store_model_keeps_placeholder(monkeypatch):
     import memory_store
@@ -68,7 +76,8 @@ def test_memory_store_model_keeps_placeholder(monkeypatch):
     assert int(rows[0]["wc_id"]) == 50653
 
     browse = memory_store.filter_products(brand="Apple")
-    assert browse == []
+    assert len(browse) == 1
+    assert int(browse[0]["wc_id"]) == 50653
 
 
 def test_ipad_line_brand_keeps_wc_category_membership():

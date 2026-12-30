@@ -1,9 +1,9 @@
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Checkbox } from "@/components/ui/checkbox";
-import { PHONE_COUNTRIES, shippingCountryName } from "@/components/RegisterAuthExtras";
 import { useLang } from "@/contexts/LanguageContext";
 import type { AccountAddress } from "@/lib/account-store";
+import { PHONE_COUNTRIES, shippingCountryName } from "@/lib/shipping-country";
 import { cn } from "@/lib/utils";
 
 const fieldInput = "border-black/[0.08] bg-[#F4F6F8] focus-visible:ring-brand/30";
@@ -31,10 +31,20 @@ export default function AccountAddressForm({
   onIdentityChange,
 }: Props) {
   const { t } = useLang();
-  const set = (patch: Partial<AccountAddress>) => onChange({ ...address, ...patch });
-  const selected = shippingCountryName(address.country);
-  const countryNames = PHONE_COUNTRIES.map((c) => c.name);
+  const selected = shippingCountryName(address?.country);
+  const countryNames = PHONE_COUNTRIES.map((c) => c.name as string);
   const options = countryNames.includes(selected) ? countryNames : [selected, ...countryNames];
+  const safeAddress: AccountAddress = {
+    street: address?.street ?? "",
+    street2: address?.street2 ?? "",
+    zip: address?.zip ?? "",
+    city: address?.city ?? "",
+    country: selected || "Portugal",
+    phone: address?.phone ?? "",
+    company: address?.company ?? "",
+    useForDelivery: address?.useForDelivery !== false,
+  };
+  const set = (patch: Partial<AccountAddress>) => onChange({ ...safeAddress, ...patch });
 
   return (
     <div className="space-y-4">
@@ -75,7 +85,7 @@ export default function AccountAddressForm({
           <Input
             id="acc-company"
             className={fieldInput}
-            value={address.company}
+            value={safeAddress.company}
             onChange={(e) => set({ company: e.target.value })}
           />
         </div>
@@ -88,7 +98,7 @@ export default function AccountAddressForm({
         <Input
           id="acc-street"
           className={fieldInput}
-          value={address.street}
+          value={safeAddress.street}
           onChange={(e) => set({ street: e.target.value })}
         />
       </div>
@@ -100,7 +110,7 @@ export default function AccountAddressForm({
         <Input
           id="acc-street2"
           className={fieldInput}
-          value={address.street2}
+          value={safeAddress.street2}
           onChange={(e) => set({ street2: e.target.value })}
         />
       </div>
@@ -110,13 +120,13 @@ export default function AccountAddressForm({
           <Label htmlFor="acc-zip" className={fieldLabel}>
             {t("account_field_zip")}
           </Label>
-          <Input id="acc-zip" className={fieldInput} value={address.zip} onChange={(e) => set({ zip: e.target.value })} />
+          <Input id="acc-zip" className={fieldInput} value={safeAddress.zip} onChange={(e) => set({ zip: e.target.value })} />
         </div>
         <div className="space-y-2">
           <Label htmlFor="acc-city" className={fieldLabel}>
             {t("account_field_city")}
           </Label>
-          <Input id="acc-city" className={fieldInput} value={address.city} onChange={(e) => set({ city: e.target.value })} />
+          <Input id="acc-city" className={fieldInput} value={safeAddress.city} onChange={(e) => set({ city: e.target.value })} />
         </div>
       </div>
 
@@ -149,7 +159,7 @@ export default function AccountAddressForm({
             type="tel"
             className={fieldInput}
             placeholder="01 45 96 32 25"
-            value={address.phone}
+            value={safeAddress.phone}
             onChange={(e) => set({ phone: e.target.value })}
           />
         </div>
@@ -158,7 +168,7 @@ export default function AccountAddressForm({
       {showDeliveryCheckbox ? (
         <label className="flex items-center gap-2 text-sm text-foreground cursor-pointer">
           <Checkbox
-            checked={address.useForDelivery}
+            checked={safeAddress.useForDelivery}
             onCheckedChange={(v) => set({ useForDelivery: v === true })}
           />
           {t("account_use_delivery_address")}

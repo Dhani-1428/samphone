@@ -1,0 +1,17 @@
+
+.nav-new-highlight {
+  color: #111111 !important;
+  background-color: #f2aa3e !important;
+  border-bottom-color: #e59a2e !important;
+  font-weight: 700;
+}
+.nav-new-highlight__icon {
+  display: inline-flex;
+  animation: none !important;
+}
+.product-card-add {
+  width: 100%;
+  min-width: 0;
+  box-sizing: border-box;
+  text-transform: uppercase;
+}

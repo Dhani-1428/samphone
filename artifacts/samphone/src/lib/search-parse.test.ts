@@ -55,28 +55,34 @@ describe("catalog taxonomy", () => {
     assert.equal(lcd.subcategory, "screen");
   });
 
-  it("puts OEM camera lens glass in Parts; packaged protectors stay Accessories", () => {
+  it("puts open CAMERA LENS and PACK in Parts; boxed kits in Accessories", () => {
     for (const name of [
-      "IPHONE 18 PRO MAX CAMERA LENS",
       "XIAOMI MI 10 LITE 5G CAMERA LENS BLACK",
-      "Xiaomi Mi 10 Lite 5g Camera Lens Black",
       "SAMSUNG A04S/A047 CAMERA LENS BLACK",
+      "SAMSUNG GALAXY S24 FE/S721 CAMERA LENS BLACK",
+      "IPHONE 16 PRO MAX CAMERA LENS PACK",
+      "IPHONE 17 PRO MAX CAMERA LENS PACK",
+      "IPHONE 17 PRO MAX câmara LENS PACK",
+      "SAMSUNG A04S CAMERA LENS PACK",
     ]) {
       for (const catalogGroup of ["Accessories", "Original Accessories", "Phone Parts", ""]) {
-        const p = { name, catalogGroup, taxonomyTop: "accessories" as const };
+        const p = { name, catalogGroup, taxonomyTop: "parts" as const };
         const cls = classifyCatalogProduct(p);
         assert.equal(cls.category, "parts", `${name} (${catalogGroup})`);
-        assert.equal(isCustomerAccessoryProduct(p), false, name);
+        assert.equal(cls.typeId, "camera-lens", name);
         assert.equal(isRepairPartProduct(p), true, name);
+        assert.equal(isCustomerAccessoryProduct(p), false, name);
       }
     }
-    const lens = classifyCatalogProduct({ name: "IPHONE 18 PRO MAX CAMERA LENS" });
-    assert.equal(lens.subcategory, "camera");
-    assert.equal(lens.typeId, "camera-lens");
-    const a04s = classifyCatalogProduct({ name: "SAMSUNG A04S/A047 CAMERA LENS BLACK" });
-    assert.equal(a04s.category, "parts");
-    assert.equal(a04s.typeId, "camera-lens");
-    assert.equal(isCustomerAccessoryProduct({ name: "SAMSUNG A04S/A047 CAMERA LENS BLACK" }), false);
+    const packedLens = {
+      id: 53327,
+      name: "IPHONE 18 PRO MAX CAMERA LENS - Blue",
+      catalogGroup: "Phone Parts",
+      taxonomyTop: "accessories" as const,
+    };
+    assert.equal(classifyCatalogProduct(packedLens).category, "accessories");
+    assert.equal(isCustomerAccessoryProduct(packedLens), true);
+    assert.equal(isRepairPartProduct(packedLens), false);
     for (const name of [
       "XIAOMI MI 10 LITE 5G BACK COVER DREAM WHITE",
       "XIAOMI MI 10 LITE 5G BACK COVER COSMIC GRAY",
@@ -89,6 +95,18 @@ describe("catalog taxonomy", () => {
     assert.equal(classifyCatalogProduct({ name: "iPhone 15 Pro Max Rear Camera" }).category, "parts");
     assert.equal(
       classifyCatalogProduct({ name: "Xiaomi Mi 10 Lite 5G Camera Lens 3-IN-1" }).category,
+      "accessories",
+    );
+    assert.equal(
+      classifyCatalogProduct({ name: "Samsung S24 Camera Lens Cover Black" }).category,
+      "accessories",
+    );
+    assert.equal(
+      classifyCatalogProduct({ name: "IPHONE 16 CAMERA LENS WITH BOX" }).category,
+      "accessories",
+    );
+    assert.equal(
+      classifyCatalogProduct({ name: "SAMSUNG A56 CAMERA LENS PACKAGING BLACK" }).category,
       "accessories",
     );
   });
@@ -145,6 +163,15 @@ describe("catalog taxonomy", () => {
     assert.equal(classifyCatalogProduct({ name: "Antishock Cover iPhone 17 Pro Max" }).category, "accessories");
     assert.equal(classifyCatalogProduct({ name: "Camera Lens 3 in 1 iPhone 17 Pro Max" }).category, "accessories");
     assert.equal(classifyCatalogProduct({ name: "Camera Lens iPhone 17 Pro Max" }).category, "parts");
+    assert.equal(classifyCatalogProduct({ name: "Camera Lens Pack iPhone 17 Pro Max" }).category, "parts");
+    assert.equal(
+      classifyCatalogProduct({
+        id: 53327,
+        name: "IPHONE 18 PRO MAX CAMERA LENS - Blue",
+        taxonomyTop: "accessories",
+      }).category,
+      "accessories",
+    );
     assert.equal(classifyCatalogProduct({ name: "iPhone 17 Pro Max", partType: "Battery" }).category, "parts");
     assert.equal(classifyCatalogProduct({ name: "iPhone 17 Pro Max 256GB", partType: "Battery" }).category, "parts");
     assert.equal(classifyCatalogProduct({ name: "Sim Tray iPhone 17 Pro Max" }).category, "parts");

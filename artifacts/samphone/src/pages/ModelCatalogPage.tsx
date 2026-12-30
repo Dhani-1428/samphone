@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
-import { useParams } from "wouter";
+import { useLocation, useParams } from "wouter";
 import type { LucideIcon } from "lucide-react";
 import {
   Aperture,
@@ -23,11 +23,12 @@ import ModelHeroBanner from "@/components/ModelHeroBanner";
 import { CatalogBackLink, CatalogSectionHeading, CatalogTypeChip } from "@/components/CatalogPageChrome";
 import CatalogLoading from "@/components/CatalogLoading";
 import type { WooProduct } from "@/lib/woocommerce";
-import { fetchCloudProductsForModel, peekModelCatalogMemory } from "@/lib/samphone-cloud";
+import { fetchCloudProductList, fetchCloudProductsForModel, peekModelCatalogMemory } from "@/lib/samphone-cloud";
 import {
   classifyModelProduct,
   displayBrandName,
   modelSearchNames,
+  dedupeCatalogProducts,
   productBelongsToModel,
   productConflictsWithModelPage,
   splitModelCatalog,
@@ -36,6 +37,8 @@ import {
 import { useProductCatalog } from "@/contexts/ProductCatalogContext";
 import { useAuth } from "@/contexts/AuthContext";
 import { filterCatalogForCustomer, pricingAudience } from "@/lib/customer-price";
+import { resolveModelCatalogParams } from "@/lib/model-route-params";
+import { borrowPlaceholderImages } from "@/lib/placeholder-image-borrow";
 
 function parseModelName(slug: string): string {
   if (slug === "iphones") return "iPhones";
@@ -179,15 +182,19 @@ function SectionHeading({
 
 export default function ModelCatalogPage() {
   const params = useParams<{ brand: string; family?: string; model: string }>();
-  const brand = params.brand ?? "iphone";
-  const family = params.family ?? params.model ?? "iphones";
-  const model = params.family ? params.model : undefined;
+  const [pathname] = useLocation();
+  // /model/:brand/:model → second segment is the model (fetch products).
+  // /model/:brand/:family/:model → three-segment nav links.
+  // Previous logic treated two-segment URLs as family-only and skipped the API
+  // fetch, which emptied live model pages like /model/apple/iphone-17-pro-max.
+  // Pathname fallback covers stale production builds that drop params.model.
+  const { brand, family, model } = resolveModelCatalogParams(params, pathname);
   const { t } = useLang();
   const { user } = useAuth();
   const audience = pricingAudience(user);
-  const { products, loading: catalogLoading, error: catalogError } = useProductCatalog();
+  const { products, error: catalogError } = useProductCatalog();
   const [remote, setRemote] = useState<WooProduct[] | null>(null);
-  const [modelFetching, setModelFetching] = useState(() => Boolean(params.family && params.model));
+  const [modelFetching, setModelFetching] = useState(() => Boolean(params.model));
   const [partType, setPartType] = useState<string | null>(null);
   const [accType, setAccType] = useState<string | null>(null);
 
@@ -200,9 +207,23 @@ export default function ModelCatalogPage() {
 
   useEffect(() => {
     if (!model) {
+      let alive = true;
       setRemote(null);
-      setModelFetching(false);
-      return;
+      setModelFetching(true);
+      const q = `${displayBrandName(brand)} ${parseModelName(family)}`.trim();
+      void fetchCloudProductList({ q }, 48)
+        .then((page) => {
+          if (alive) setRemote(page.items);
+        })
+        .catch(() => {
+          if (alive) setRemote([]);
+        })
+        .finally(() => {
+          if (alive) setModelFetching(false);
+        });
+      return () => {
+        alive = false;
+      };
     }
     let alive = true;
     const names = modelSearchNames(brand, model);
@@ -257,16 +278,16 @@ export default function ModelCatalogPage() {
           seen.add(key);
           out.push(p);
         }
-        return out;
+        return dedupeCatalogProducts(out);
       }
-      return products.filter(
-        (p) =>
-          productBelongsToModel(p, familyLabel, brand) ||
-          productBelongsToModel(p, `${brandLabel} ${familyLabel}`, brand),
-      );
+      const familyHit = (p: WooProduct) =>
+        productBelongsToModel(p, familyLabel, brand) ||
+        productBelongsToModel(p, `${brandLabel} ${familyLabel}`, brand);
+      return dedupeCatalogProducts([...(remote ?? []).filter(familyHit), ...products.filter(familyHit)]);
     })();
     // Keep placeholder-only SKUs — backend model membership already includes them.
-    return filterCatalogForCustomer(raw, user, { requireImage: false });
+    // Borrow same-model/same-colour sibling photos when Woo only has placeholder.
+    return borrowPlaceholderImages(filterCatalogForCustomer(raw, user));
   }, [model, remote, products, brand, family, user]);
 
   const { parts, accessories } = useMemo(() => splitModelCatalog(modelProducts), [modelProducts]);
@@ -287,9 +308,7 @@ export default function ModelCatalogPage() {
   const title = modelLabel ?? `${brandName} ${familyName}`;
   const crumbBrand =
     brand === "iphone" && /^(ipad|iwatch|macbook)/i.test(family) ? "Apple" : brandName;
-  const loading = model
-    ? modelFetching && modelProducts.length === 0 && (remote == null || remote.length === 0)
-    : catalogLoading && modelProducts.length === 0;
+  const loading = modelFetching && modelProducts.length === 0 && (remote == null || remote.length === 0);
   const error = model ? null : catalogError;
   const priceLabel = t("woo_price_na");
 

@@ -3,12 +3,7 @@ import RegisterBoy, { boyReaction, type BoyMood } from "@/components/RegisterBoy
 import { Link } from "wouter";
 import { LEGAL_LINKS } from "@/config/samphone";
 import { useLang } from "@/contexts/LanguageContext";
-import { isClerkEnabled } from "@/lib/clerk-runtime";
-import { authContinueHref, nextPathFromSearch } from "@/lib/safeRedirect";
 import { cn } from "@/lib/utils";
-import { Smartphone } from "lucide-react";
-import { AuthSocialCircles } from "@/components/AuthSocialCircles";
-import { ClerkSocialHost } from "@/components/ClerkSocialHost";
 import {
   PHONE_COUNTRIES,
   shippingCountryName,
@@ -22,56 +17,6 @@ export {
   toE164,
   isValidE164,
 };
-
-type SocialProps = {
-  accountType: "b2c" | "b2b";
-  redirectPath: string;
-  onMobileOtp: () => void;
-};
-
-function socialCompleteUrl(redirectPath: string, accountType: "b2c" | "b2b"): string {
-  if (redirectPath.startsWith("/auth/continue")) return redirectPath;
-  const qIdx = redirectPath.indexOf("?");
-  const search = qIdx >= 0 ? redirectPath.slice(qIdx) : "";
-  const next = nextPathFromSearch(search, "/");
-  return authContinueHref(next, accountType);
-}
-
-function ClerkSocialButtons({ redirectPath, accountType, onMobileOtp }: SocialProps) {
-  const complete = socialCompleteUrl(redirectPath, accountType);
-  return (
-    <div className="flex items-center justify-center gap-4">
-      <ClerkSocialHost mode="sign-up" completeUrl={complete} accountType={accountType} />
-      <button
-        type="button"
-        className="flex h-12 w-12 items-center justify-center rounded-full border-2 border-[#E8A838] bg-white shadow-[0_2px_10px_rgba(15,23,42,0.08)] hover:bg-neutral-50"
-        onClick={onMobileOtp}
-        aria-label="Phone"
-      >
-        <Smartphone className="h-5 w-5 text-[#111]" strokeWidth={1.75} />
-      </button>
-    </div>
-  );
-}
-
-function FallbackSocialButtons({ onMobileOtp }: Pick<SocialProps, "onMobileOtp">) {
-  return (
-    <AuthSocialCircles
-      onGoogle={() => {
-        window.location.href = "/login";
-      }}
-      onApple={() => {
-        window.location.href = "/login";
-      }}
-      onPhone={onMobileOtp}
-    />
-  );
-}
-
-export function RegisterSocialButtons(props: SocialProps) {
-  if (isClerkEnabled()) return <ClerkSocialButtons {...props} />;
-  return <FallbackSocialButtons onMobileOtp={props.onMobileOtp} />;
-}
 
 type TermsProps = {
   checked: boolean;
@@ -276,19 +221,21 @@ export function PhoneField({
   national,
   onNationalChange,
   id = "reg-mobile",
+  label,
 }: {
   dialCode: string;
   onDialChange: (dial: string, countryCode: string) => void;
   national: string;
   onNationalChange: (v: string) => void;
   id?: string;
+  label?: string;
 }) {
   const { t } = useLang();
   const selected = PHONE_COUNTRIES.find((c) => c.dial === dialCode) ?? PHONE_COUNTRIES[0];
   return (
     <div className="space-y-1.5">
       <label htmlFor={id} className="typo-form-label text-[#111111]">
-        {t("reg_mobile")} <span className="text-red-500">*</span>
+        {label || t("reg_mobile")} <span className="text-red-500">*</span>
       </label>
       <div className="flex gap-2">
         <select

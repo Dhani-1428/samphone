@@ -1,7 +1,7 @@
 import { getWooStoreDisplayUrl } from "@/config/woocommerce";
 
 export function absoluteUrl(path: string): string {
-  const base = (typeof window !== "undefined" ? window.location.origin : getWooStoreDisplayUrl() || "https://samphone.eu").replace(
+  const base = (typeof window !== "undefined" ? window.location.origin : getWooStoreDisplayUrl() || "https://www.samphone.pt").replace(
     /\/$/,
     "",
   );

@@ -139,7 +139,7 @@ def main() -> int:
                 public,
                 title="Test price drop alert",
                 message="This is a test catalog alert. You can ignore it.",
-                cta_url="https://www.samphone.eu/new",
+                cta_url="https://www.samphone.pt/new",
                 cta_label="Open Samphone",
             ),
         ),

@@ -98,7 +98,8 @@ export default function AdminPricing() {
     }
     setError(null);
     try {
-      const data = await fetchAdminUserDiscounts(token, selectedCustomer);
+      const customer = customers.find((c) => c.id === selectedCustomer);
+      const data = await fetchAdminUserDiscounts(token, selectedCustomer, customer?.email);
       setRules(data.items.map(asDiscount).filter((r): r is DiscountRow => Boolean(r?.id)));
     } catch (e) {
       setError(e instanceof Error ? e.message : "Could not load discounts.");
@@ -122,13 +123,13 @@ export default function AdminPricing() {
   const productRules = rules.filter((r) => r.applies === "product");
   const categoryRules = rules.filter((r) => r.applies === "category" || r.applies === "all");
 
-  const addRule = async (scope: "product" | "category") => {
+  const addRule = async (scope: "product" | "category" | "all") => {
     if (!token || !selectedCustomer) {
-      setError("Select a customer first.");
+      setError("Select a customer first (or All customers).");
       return;
     }
     const target = targetId.trim();
-    if (!target) {
+    if (scope !== "all" && !target) {
       setError(scope === "product" ? "Enter a product ID." : "Enter a category slug or name.");
       return;
     }
@@ -138,13 +139,19 @@ export default function AdminPricing() {
       return;
     }
     setError(null);
+    const customer = customers.find((c) => c.id === selectedCustomer);
     try {
       await createAdminUserDiscount(token, selectedCustomer, {
         discount_type: ruleType,
         discount_value: value,
         applies_to: scope,
-        target_ids: [target],
+        target_ids: scope === "all" ? undefined : [target],
         is_active: true,
+        email: customer?.email || undefined,
+        reason:
+          selectedCustomer === "__all__"
+            ? "Site-wide discount (all customers)"
+            : "Admin pricing discount",
       });
       setTargetId("");
       setPercent("");
@@ -223,6 +230,7 @@ export default function AdminPricing() {
                     <SelectValue placeholder="Select customer…" />
                   </SelectTrigger>
                   <SelectContent>
+                    <SelectItem value="__all__">All customers (everyone signed in)</SelectItem>
                     {filteredCustomers.map((c) => (
                       <SelectItem key={c.id} value={c.id}>
                         {c.name || c.email} ({c.email})
@@ -267,9 +275,12 @@ export default function AdminPricing() {
                     <Input className="mt-1" value={fixedEur} onChange={(e) => setFixedEur(e.target.value)} />
                   </div>
                 )}
-                <div className="flex items-end">
+                <div className="flex flex-col gap-2 sm:flex-row sm:items-end lg:col-span-1">
                   <Button type="button" className="w-full" onClick={() => void addRule(tab)}>
                     Add rule
+                  </Button>
+                  <Button type="button" variant="secondary" className="w-full" onClick={() => void addRule("all")}>
+                    All products
                   </Button>
                 </div>
               </div>

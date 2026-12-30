@@ -45,7 +45,7 @@ export default function AdminStockToggle({
     setOn(next);
     // In-stock with no real qty → leave stock unmanaged so buyers can order freely.
     // Exact qty (>1) keeps managed stock. Out-of-stock always zeros qty.
-    const keepExact = next && stockQuantity > 1;
+    const keepExact = next && stockQuantity >= 1 && stockQuantity !== 999 && stockQuantity < 9999;
     const qty = next ? (keepExact ? stockQuantity : 0) : 0;
     onChanged?.({ inStock: next, stockQuantity: qty });
     try {
@@ -67,7 +67,10 @@ export default function AdminStockToggle({
 
   return (
     <div
-      className={cn("inline-flex w-fit max-w-full shrink-0 self-start rounded-lg bg-[#EEF1F8] p-0.5", className)}
+      className={cn(
+        "admin-seg inline-flex w-fit max-w-full shrink-0 self-start rounded-lg bg-[#EEF1F8] p-0.5",
+        className,
+      )}
       onClick={(e) => e.stopPropagation()}
       role="group"
       aria-label="Stock status"

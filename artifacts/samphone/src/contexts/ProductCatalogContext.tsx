@@ -21,8 +21,8 @@ import { filterCatalogForCustomer, pricingAudience } from "@/lib/customer-price"
 import { searchCatalogProducts } from "@/lib/model-search";
 
 /** Bump when product payload shape changes (e.g. gallery normalization for GSMArena viewer). */
-const CACHE_KEY = "samphone-products-cache-json-v11-cloud";
-const CACHE_META_KEY = "samphone-products-cache-meta-v11-cloud";
+const CACHE_KEY = "samphone-products-cache-json-v12-lens-parts";
+const CACHE_META_KEY = "samphone-products-cache-meta-v12-lens-parts";
 const PER_PAGE = 200;
 const CAT_CACHE_KEY = "samphone-woo-categories-cache-v2-cloud";
 const CAT_META_KEY = "samphone-woo-categories-meta-v2-cloud";
@@ -35,7 +35,8 @@ interface ProductCatalogValue {
   categoriesError: string | null;
   /** Background pagination still fetching after first page. */
   syncingMore: boolean;
-  refreshNow: (opts?: { silent?: boolean }) => Promise<void>;
+  refreshNow: (opts?: { silent?: boolean; force?: boolean }) => Promise<void>;
+  ensureCatalog: (opts?: { silent?: boolean }) => Promise<void>;
   lastUpdated: number | null;
   hasCache: boolean;
   searchProducts: (q: string, limit?: number) => WooProduct[];
@@ -49,6 +50,7 @@ const DEFAULT_PRODUCT_CATALOG_VALUE: ProductCatalogValue = {
   categoriesError: null,
   syncingMore: false,
   refreshNow: async () => {},
+  ensureCatalog: async () => {},
   lastUpdated: null,
   hasCache: false,
   searchProducts: () => [],
@@ -59,6 +61,11 @@ const ProductCatalogContext = createContext<ProductCatalogValue>(DEFAULT_PRODUCT
 export function ProductCatalogProvider({ children }: { children: ReactNode }) {
   const { isAuthenticated, user } = useAuth();
   const audience = pricingAudience(user);
+  // Personal discounts must never sit in a shared audience cache (other shoppers
+  // on the same browser would see that user's prices). Key by email when signed in.
+  const catalogCacheAudience = user?.email
+    ? `${audience}:${user.email.trim().toLowerCase()}`
+    : audience;
   const [products, setProducts] = useState<WooProduct[]>([]);
   const [categories, setCategories] = useState<WooCategory[]>([]);
   /** True until first catalog paint when Woo is configured (avoids empty flash before effect). */
@@ -70,13 +77,14 @@ export function ProductCatalogProvider({ children }: { children: ReactNode }) {
   const mounted = useRef(true);
   const productsLenRef = useRef(0);
   const fetchAbortRef = useRef<AbortController | null>(null);
+  const refreshInflightRef = useRef<Promise<void> | null>(null);
 
   productsLenRef.current = products.length;
 
   const readCache = useCallback((): WooProduct[] | null => {
     try {
-      const key = `${CACHE_KEY}-${audience}`;
-      const metaKey = `${CACHE_META_KEY}-${audience}`;
+      const key = `${CACHE_KEY}-${catalogCacheAudience}`;
+      const metaKey = `${CACHE_META_KEY}-${catalogCacheAudience}`;
       const raw = sessionStorage.getItem(key) ?? localStorage.getItem(key);
       const metaRaw = sessionStorage.getItem(metaKey) ?? localStorage.getItem(metaKey);
       if (!raw || !metaRaw) return null;
@@ -87,14 +95,14 @@ export function ProductCatalogProvider({ children }: { children: ReactNode }) {
     } catch {
       return null;
     }
-  }, [audience]);
+  }, [catalogCacheAudience]);
 
   const writeCache = useCallback((items: WooProduct[]) => {
     const at = Date.now();
     const json = JSON.stringify(items);
     const meta = JSON.stringify({ at });
-    const key = `${CACHE_KEY}-${audience}`;
-    const metaKey = `${CACHE_META_KEY}-${audience}`;
+    const key = `${CACHE_KEY}-${catalogCacheAudience}`;
+    const metaKey = `${CACHE_META_KEY}-${catalogCacheAudience}`;
     try {
       sessionStorage.setItem(key, json);
       sessionStorage.setItem(metaKey, meta);
@@ -104,7 +112,7 @@ export function ProductCatalogProvider({ children }: { children: ReactNode }) {
       /* ignore quota */
     }
     setLastUpdated(at);
-  }, [audience]);
+  }, [catalogCacheAudience]);
 
   const readCategoryCache = useCallback((): WooCategory[] | null => {
     try {
@@ -131,9 +139,11 @@ export function ProductCatalogProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const refreshNow = useCallback(
-    async (opts?: { silent?: boolean }) => {
-      if (!hasWooCommerceConfig()) return;
+    (opts?: { silent?: boolean; force?: boolean }): Promise<void> => {
+      if (!hasWooCommerceConfig()) return Promise.resolve();
+      if (refreshInflightRef.current && opts?.force !== true) return refreshInflightRef.current;
 
+      const run = (async () => {
       const silent = opts?.silent === true;
       const blocking = !silent && productsLenRef.current === 0;
 
@@ -153,7 +163,9 @@ export function ProductCatalogProvider({ children }: { children: ReactNode }) {
       try {
         const [cr, first] = await Promise.allSettled([
           fetchCategories(),
-          fetchCloudProductList({ offset: "0", sort: "date_desc" }, PER_PAGE),
+          fetchCloudProductList({ offset: "0", sort: "date_desc" }, PER_PAGE, undefined, {
+            fresh: opts?.force === true,
+          }),
         ]);
         if (ac.signal.aborted || !mounted.current) return;
 
@@ -164,30 +176,37 @@ export function ProductCatalogProvider({ children }: { children: ReactNode }) {
           firstHasMore = first.value.hasMore;
           setProducts(firstBatch);
           writeCache(firstBatch);
+          setError(null);
         } else {
-          const e = first.reason;
-          const msg =
-            e instanceof WooCommerceFetchError
-              ? e.message
-              : e instanceof Error
+          // Keep cached products painted — never flash a fetch/network error over a working grid.
+          if (productsLenRef.current === 0) {
+            const e = first.reason;
+            const raw =
+              e instanceof WooCommerceFetchError
                 ? e.message
-                : "Unknown error";
-          setError(msg);
-          if (productsLenRef.current === 0) setProducts([]);
+                : e instanceof Error
+                  ? e.message
+                  : "Unknown error";
+            const soft =
+              /failed to fetch|network|internal server error|temporarily busy|paused after hostinger|load failed/i.test(
+                raw,
+              )
+                ? "Catalog is warming up. Retry in a moment."
+                : raw;
+            setError(soft);
+            setProducts([]);
+          } else {
+            setError(null);
+          }
         }
 
         if (cr.status === "fulfilled") {
           setCategories(cr.value);
           writeCategoryCache(cr.value);
+          setCategoriesError(null);
         } else {
-          const e = cr.reason;
-          const msg =
-            e instanceof WooCommerceFetchError
-              ? e.message
-              : e instanceof Error
-                ? e.message
-                : "Unknown error";
-          setCategoriesError(msg);
+          // Keep last good category list; never surface raw fetch failures.
+          setCategoriesError(null);
         }
       } finally {
         if (mounted.current && blocking) setLoading(false);
@@ -225,8 +244,23 @@ export function ProductCatalogProvider({ children }: { children: ReactNode }) {
       } finally {
         if (mounted.current) setSyncingMore(false);
       }
+      })();
+      refreshInflightRef.current = run;
+      return run.finally(() => {
+        if (refreshInflightRef.current === run) refreshInflightRef.current = null;
+      });
     },
-    [writeCache, writeCategoryCache, audience],
+    [writeCache, writeCategoryCache, catalogCacheAudience],
+  );
+
+  const ensureCatalog = useCallback(
+    async (opts?: { silent?: boolean }) => {
+      if (!hasWooCommerceConfig()) return;
+      if (refreshInflightRef.current) return refreshInflightRef.current;
+      if (productsLenRef.current > 0 && opts?.silent !== false) return;
+      await refreshNow({ silent: opts?.silent ?? productsLenRef.current > 0 });
+    },
+    [refreshNow],
   );
 
   useEffect(() => {
@@ -242,12 +276,18 @@ export function ProductCatalogProvider({ children }: { children: ReactNode }) {
     }
     const catCached = readCategoryCache();
     if (catCached?.length) setCategories(catCached);
-    if (hasWooCommerceConfig()) void refreshNow({ silent: Boolean(cached?.length) });
+    // Paint cached catalog immediately. Delay the full ~16k pagination so listing
+    // pages can fetch their own first page without competing with the whole catalog.
+    const delayMs = cached?.length ? 1600 : 700;
+    const timer = window.setTimeout(() => {
+      if (hasWooCommerceConfig()) void ensureCatalog({ silent: Boolean(cached?.length) });
+    }, delayMs);
     return () => {
+      window.clearTimeout(timer);
       mounted.current = false;
       fetchAbortRef.current?.abort();
     };
-  }, [readCache, readCategoryCache, refreshNow, isAuthenticated, audience]);
+  }, [readCache, readCategoryCache, ensureCatalog, isAuthenticated, catalogCacheAudience]);
 
   const searchProducts = useCallback(
     (q: string, limit = 10): WooProduct[] => {
@@ -269,6 +309,7 @@ export function ProductCatalogProvider({ children }: { children: ReactNode }) {
       categoriesError,
       syncingMore,
       refreshNow,
+      ensureCatalog,
       lastUpdated,
       hasCache,
       searchProducts,
@@ -281,6 +322,7 @@ export function ProductCatalogProvider({ children }: { children: ReactNode }) {
       categoriesError,
       syncingMore,
       refreshNow,
+      ensureCatalog,
       lastUpdated,
       hasCache,
       searchProducts,

@@ -503,7 +503,7 @@ export const LEGAL_PAGES: LegalDoc[] = [
     blocks: [
       {
         type: "p",
-        text: "This website is a React storefront (samphone.eu) that talks to Samphone Cloud / WooCommerce APIs. We did not find Google Analytics, Google Tag Manager, Meta Pixel, Google Ads, or similar advertising pixels in this codebase. Optional analytics/marketing categories in the consent banner are stored for a future tool — they do not currently load extra tracking scripts.",
+        text: "This website is a React storefront (samphone.pt) that talks to Samphone Cloud / WooCommerce APIs. We did not find Google Analytics, Google Tag Manager, Meta Pixel, Google Ads, or similar advertising pixels in this codebase. Optional analytics/marketing categories in the consent banner are stored for a future tool — they do not currently load extra tracking scripts.",
       },
       { type: "h", text: "Necessary" },
       {
@@ -515,7 +515,7 @@ export const LEGAL_PAGES: LegalDoc[] = [
           "samphone-cart-items-v1 — shopping cart.",
           "samphone-orders — local order tracking fallback.",
           "samphone-api-jwt (session/local storage) — API session after login.",
-          "Clerk authentication cookies/storage — sign-in session (clerk.samphone.cloud) when Clerk is enabled.",
+          "Website authentication uses Samphone session storage for the FastAPI JWT. Google/Apple/Clerk sign-in applies only in the Samphone mobile app.",
           "Stripe — payment fields and checkout are processed by Stripe; card numbers are not stored on this website.",
         ],
       },

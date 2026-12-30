@@ -1,19 +1,15 @@
-import { AuthenticateWithRedirectCallback } from "@clerk/clerk-react";
-import { isClerkEnabled } from "@/lib/clerk-runtime";
+import { useEffect } from "react";
+import { useLocation } from "wouter";
 
-/** Clerk OAuth handshake lands here, then continues to /auth/continue. */
+/** Legacy Clerk OAuth landing — website no longer uses Clerk; send users to JWT login. */
 export default function SsoCallback() {
-  if (!isClerkEnabled()) {
-    window.location.replace("/login");
-    return null;
-  }
+  const [, setLocation] = useLocation();
+  useEffect(() => {
+    setLocation("/login");
+  }, [setLocation]);
   return (
     <div className="flex min-h-[50vh] items-center justify-center px-4 py-16">
-      <AuthenticateWithRedirectCallback
-        signInForceRedirectUrl="/auth/continue"
-        signUpForceRedirectUrl="/auth/continue"
-      />
-      <p className="text-sm text-muted-foreground">Signing you in…</p>
+      <p className="text-sm text-muted-foreground">Redirecting to login…</p>
     </div>
   );
 }

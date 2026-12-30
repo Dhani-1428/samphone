@@ -120,7 +120,7 @@ export default function NotifyMeButton({
           disabled={busy}
           className={cn(
             "product-card-add inline-flex items-center justify-center disabled:opacity-60",
-            tall ? "h-11 gap-1 px-2 text-xs uppercase" : "h-7 w-7 shrink-0",
+            tall ? "h-9 gap-1 px-2 text-xs uppercase" : "h-6 w-6 shrink-0",
           )}
           aria-label={t("notify_me")}
         >
@@ -140,7 +140,7 @@ export default function NotifyMeButton({
         onClick={onButton}
         className={cn(
           "product-card-add inline-flex items-center justify-center disabled:opacity-60",
-          tall ? "h-12 w-full gap-1.5 px-2 text-sm uppercase" : "h-7 w-7 shrink-0",
+          tall ? "h-9 w-full gap-1.5 px-2 text-xs uppercase" : "h-6 w-6 shrink-0",
         )}
         aria-label={t("notify_me")}
       >

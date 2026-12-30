@@ -66,8 +66,8 @@ function baseDeviceProducts(products: WooProduct[]): WooProduct[] {
 }
 
 function isLikelySparePart(name: string): boolean {
-  // Bare ``camera lens`` titles are OEM spare glass (Parts). Packaged protectors stay Accessories.
-  return /\b(parts?|spare|replacement|screen|display|lcd|oled|digitizer|touch\s*panel|touch\s*\+\s*incell|incell|flex|volume\s*flex|volumeflex|power\s*flex|power\s*\+\s*volume\s*flex|power\s*\+\s*volumeflex|camera module|rear camera|front camera|back camera|camera\s*lens|housing|battery for|ringer|buzzer|vibrat(?:or|er)|sim\s*(tray|reader)|sim\s*dream|charging port|charging board|charging flex|sub board|daughter board|connector|ic|mic|microphone sensor|earpiece|ear[\s-]?speaker|loudspeaker|\bspeaker\b|flashlight|flash[\s-]?light|back glass|back cover|rear cover|battery cover|motherboard|mainboard|logic board|board|pcb|fingerprint sensor|home button|action button|taptic)\b/i.test(
+  // Open ``CAMERA LENS`` rings and packs are Parts; boxed/protector kits stay Accessories.
+  return /\b(parts?|spare|replacement|screen|display|lcd|oled|digitizer|touch\s*panel|touch\s*\+\s*incell|incell|flex|volume\s*flex|volumeflex|power\s*flex|power\s*\+\s*volume\s*flex|power\s*\+\s*volumeflex|camera module|rear camera|front camera|back camera|camera\s*lens(?:\s*pack)?|housing|battery for|ringer|buzzer|vibrat(?:or|er)|sim\s*(tray|reader)|sim\s*dream|charging port|charging board|charging flex|sub board|daughter board|connector|ic|mic|microphone sensor|earpiece|ear[\s-]?speaker|loudspeaker|\bspeaker\b|flashlight|flash[\s-]?light|back glass|back cover|rear cover|battery cover|motherboard|mainboard|logic board|board|pcb|fingerprint sensor|home button|action button|taptic)\b/i.test(
     name,
   );
 }
@@ -84,14 +84,16 @@ function isLikelyAccessory(name: string): boolean {
   ) {
     return false;
   }
-  // Bare OEM camera lens glass is a Part; only packaged protectors/kits count as accessories.
+  // Open camera lenses / packs are Parts; only kits/protectors/covers/packaging stay Accessories.
   if (
-    /\bcamera\s*lens\b/i.test(name) &&
-    !/\b(3[\s-]*in[\s-]*1|lens\s*complete|lens\s*protect|protector|pack(?:aging|ed)?|kit)\b/i.test(name)
+    /\b(?:camera|c[aâ]mara|c[aâ]mera)\s*lens(?:\s*pack)?\b/i.test(name) &&
+    !/\b(3[\s-]*in[\s-]*1|lens\s*complete|protector|(?:camera|c[aâ]mara|c[aâ]mera)\s*lens\s*(?:kit|box|packaging|protector)|(?:camera|lens)\s*cover|lens\s*box|(?:with|in)\s*(?:box|cover|packaging)|boxed|packaging|embalagem)\b/i.test(
+      name,
+    )
   ) {
     return false;
   }
-  return /\b(cover|case|wallet case|flip cover|silicon soft jelly|jelly|magsafe|charger|charging cable|cable|adapter|earphone|headphone|earbuds?|headset|handsfree|tempered glass|protector|screen protector|camera protector|camera\s*lens|film|power bank|holder|mount|car charger|usb-c|type-c|lightning cable)\b/i.test(
+  return /\b(cover|case|wallet case|flip cover|silicon soft jelly|jelly|magsafe|charger|charging cable|cable|adapter|earphone|headphone|earbuds?|headset|handsfree|tempered glass|protector|screen protector|camera protector|(?:camera|c[aâ]mara|c[aâ]mera)\s*lens\s*(?:protector|kit|box|complete|packaging)|(?:camera|lens)\s*cover|film|power bank|holder|mount|car charger|usb-c|type-c|lightning cable)\b/i.test(
     name,
   );
 }
@@ -520,7 +522,8 @@ const TITLE_TO_RAIL: Record<string, HomeRailKey> = {
 
 /** True when a product belongs on a homepage accessory rail (never LCD/display parts in glass). */
 export function productMatchesHomeRail(p: WooProduct, key: HomeRailKey): boolean {
-  if (isRepairPartProduct(p)) return false;
+  // Repair-tools rail includes shop tools even if a few SKUs are mis-tagged as parts.
+  if (key !== "repair-tools" && isRepairPartProduct(p)) return false;
   const hay = productSearchHaystack(p);
   switch (key) {
     case "screen-protectors":
@@ -582,12 +585,20 @@ export function productMatchesHomeRail(p: WooProduct, key: HomeRailKey): boolean
       return /\b(car\s*(support|mount|holder|stand|charger)|dashboard\s*mount|vent\s*mount)\b/i.test(hay);
     case "memory-cards":
       return /\b(memory\s*card|micro\s*sd|microsd|sd\s*card|tf\s*card|sdhc|sdxc|sim\s*card|nano\s*sim)\b/i.test(hay);
-    case "repair-tools":
-      return (
-        /\b(repair(ing)?\s*tool|screwdriver|spudger|opening\s*tool|suction\s*cup|tweezer|pry\s*tool|iflx|mechanic\s*tool)\b/i.test(
+    case "repair-tools": {
+      if (LCD_DISPLAY_PART.test(hay)) return false;
+      const groupHay = `${p.catalogGroup ?? ""} ${p.subcategory ?? ""} ${p.taxonomyTop ?? ""} ${(p.categories ?? [])
+        .map((c) => `${c.name} ${c.slug}`)
+        .join(" ")}`;
+      const fromGroup =
+        /\b(repair(ing)?\s*tools?|tools)\b/i.test(groupHay) ||
+        String(p.taxonomyTop || "").toLowerCase() === "tools";
+      const fromTitle =
+        /\b(repair(ing)?\s*tools?|screwdriver|spudger|opening\s*tool|suction\s*cup|tweezer|pry\s*tool|iflx|mechanic|relife|jakemy|sanda|bst-|2uul|soldering|solder|flux|blade|screw\s*set|precision\s*(tool|screwdriver)|disassembl|desassembl|screen\s*repair|tip\s*doctor|cleanroom|wiper|rosin|tweezers?|suction|heat\s*gun|uv\s*lamp|glue\s*remover)\b/i.test(
           hay,
-        ) && !LCD_DISPLAY_PART.test(hay)
-      );
+        );
+      return fromGroup || fromTitle;
+    }
     default:
       return false;
   }
@@ -602,9 +613,12 @@ export function pickHomeRailItems(products: WooProduct[], key: HomeRailKey, limi
     seen.add(p.id);
     matched.push(p);
   }
-  if (matched.length < Math.min(4, products.length)) {
+  // Fill from the already-scoped pool when keyword match is thin (e.g. Repair Tools
+  // titles like "MECHANIC … BLADE" that omit the word "tool").
+  if (matched.length < Math.min(limit, products.length)) {
     for (const p of products) {
       if (seen.has(p.id)) continue;
+      if (key !== "repair-tools" && isRepairPartProduct(p)) continue;
       const hay = productSearchHaystack(p);
       if (LCD_DISPLAY_PART.test(hay) && (key === "screen-protectors" || key === "cables" || key === "chargers")) continue;
       seen.add(p.id);

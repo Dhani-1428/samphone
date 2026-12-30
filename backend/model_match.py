@@ -78,6 +78,126 @@ def is_bare_generation_alias(alias: str) -> bool:
     return bool(_BARE_GENERATION_RE.match((alias or "").strip()))
 
 
+_IPHONE_BASE_G_RE = re.compile(
+    r"^(?:apple\s+)?(?:iphone\s+)?(\d{1,2})\s*g?(?:\s+new)?$",
+    re.I,
+)
+
+
+def iphone_base_generation(name: str) -> Optional[str]:
+    """Return the base iPhone generation for 'iPhone 15' / 'iPhone 15G' / '15G'."""
+    text = re.sub(r"[-_]+", " ", (name or "").strip().lower())
+    text = re.sub(r"\s+", " ", text)
+    text = re.sub(r"\bi\s*phone\b", "iphone", text)
+    match = _IPHONE_BASE_G_RE.match(text)
+    return match.group(1) if match else None
+
+
+def iphone_models_equivalent(left: str, right: str) -> bool:
+    gen_left = iphone_base_generation(left)
+    gen_right = iphone_base_generation(right)
+    return bool(gen_left and gen_right and gen_left == gen_right)
+
+
+_HARDWARE_CODE_TOKEN_RE = re.compile(r"\b([a-z]?\d{3,4}[a-z]{0,3})\b", re.I)
+
+
+def hardware_codes_in_name(name: str) -> tuple[str, ...]:
+    """Parenthetical / inline shop hardware codes (A146, A146B, A145F, …)."""
+    text = name or ""
+    out: list[str] = []
+    seen: set[str] = set()
+    for match in re.finditer(r"\(([^)]+)\)", text):
+        for part in re.split(r"[,/]+", match.group(1)):
+            token = part.strip().lower()
+            if _HARDWARE_CODE_TOKEN_RE.fullmatch(token) and token not in seen:
+                seen.add(token)
+                out.append(token)
+    if not out:
+        for match in _HARDWARE_CODE_TOKEN_RE.finditer(text):
+            token = match.group(1).lower()
+            if token not in seen and re.search(r"\d{3,4}", token):
+                seen.add(token)
+                out.append(token)
+    return tuple(out)
+
+
+def hardware_code_base(code: str) -> str:
+    """A146B / A145F → A146 / A145; leaves A146 unchanged."""
+    token = (code or "").strip().lower()
+    match = re.fullmatch(r"([a-z]?\d{3,4})[a-z]+", token)
+    return match.group(1) if match else token
+
+
+def hardware_codes_compatible(left: str, right: str, *, known_codes: set[str] | None = None) -> bool:
+    """True when codes are equal, or one is a letter-suffix variant of the other.
+
+    Letter suffixes (B/F/N/…) often appear in nav/titles while Woo keeps the base
+    category code (A146B parts live under A146). If the longer code is itself a
+    known catalog model (A146P), treat it as a distinct phone.
+    """
+    a = (left or "").strip().lower()
+    b = (right or "").strip().lower()
+    if not a or not b:
+        return False
+    if a == b:
+        return True
+    short, long = (a, b) if len(a) <= len(b) else (b, a)
+    if not long.startswith(short):
+        return False
+    rest = long[len(short) :]
+    if not rest or not rest.isalpha() or len(rest) > 3:
+        return False
+    known = {c.lower() for c in (known_codes or set()) if c}
+    if long in known and short in known and long != short:
+        return False
+    if long in known and short not in known:
+        # Longer token is its own model — not a soft variant of the shorter one.
+        return False
+    return True
+
+
+def model_names_equivalent(left: str, right: str, brand: str | None = None) -> bool:
+    """True for the same phone written with different spacing, codes, or iPhone G."""
+    a = (left or "").strip()
+    b = (right or "").strip()
+    if not a or not b:
+        return False
+    if a.lower() == b.lower():
+        return True
+    if iphone_models_equivalent(a, b):
+        return True
+    compact_a = re.sub(r"[^a-z0-9]+", "", a.lower())
+    compact_b = re.sub(r"[^a-z0-9]+", "", b.lower())
+    if len(compact_a) >= 4 and compact_a == compact_b:
+        return True
+
+    codes_a = hardware_codes_in_name(a)
+    codes_b = hardware_codes_in_name(b)
+    if codes_a and codes_b:
+        known: set[str] = set()
+        brand_key = (brand or "").strip()
+        if brand_key:
+            for other in _brand_model_names(brand_key):
+                known.update(hardware_codes_in_name(other))
+        for ca in codes_a:
+            for cb in codes_b:
+                if hardware_codes_compatible(ca, cb, known_codes=known):
+                    # Require the same marketing line once codes are stripped.
+                    strip_a = re.sub(r"\([^)]*\)", " ", a.lower())
+                    strip_b = re.sub(r"\([^)]*\)", " ", b.lower())
+                    strip_a = re.sub(r"[^a-z0-9]+", "", strip_a)
+                    strip_b = re.sub(r"[^a-z0-9]+", "", strip_b)
+                    if strip_a and strip_a == strip_b:
+                        return True
+                    # Nav often omits Galaxy / network tokens vs WC names.
+                    base_a = hardware_code_base(ca)
+                    base_b = hardware_code_base(cb)
+                    if base_a and base_a == base_b:
+                        return True
+    return False
+
+
 _NOTE_LINE_RE = re.compile(r"\bnote\b", re.I)
 
 
@@ -112,7 +232,11 @@ _MODEL_EXTENDERS = (
 )
 
 _NETWORK_RE = re.compile(r"\b(?:5g|4g|lte|dual\s*sim|wi-?fi)\b", re.I)
-_HARDWARE_CODE_RE = re.compile(r"\b([a-z]{1,3}\d{3,4}[a-z]{0,2})\b", re.I)
+# CPH2387, A576, and 4-letter shop codes such as PFTM20 / PFUM10.
+_HARDWARE_CODE_RE = re.compile(
+    r"\b((?:[a-z]{2,6}\d{2,5}|[a-z]\d{3,4})[a-z0-9]{0,3})\b",
+    re.I,
+)
 
 _BRAND_PREFIXES = (
     "Samsung",
@@ -172,6 +296,13 @@ def model_aliases(model_name: str, brand: str) -> tuple[str, ...]:
 
     name = model_name.strip()
     add(name)
+    # Live model URLs drop parentheses: "Oppo A57 5G (PFTM20)" arrives as
+    # "Oppo A57 5g Pftm20". Keep the phone name without that trailing code.
+    code_stripped = _HARDWARE_CODE_RE.sub(" ", name)
+    code_stripped = re.sub(r"[()]", " ", code_stripped)
+    code_stripped = re.sub(r"\s+", " ", code_stripped).strip()
+    if code_stripped and code_stripped.lower() != name.lower():
+        add(code_stripped)
 
     stripped = name
     prefixes: list[str] = []
@@ -251,6 +382,13 @@ def model_aliases(model_name: str, brand: str) -> tuple[str, ...]:
         add(f"iPhone {rest}".strip())
         if rest:
             add(rest)
+        # Shop titles use both "iPhone 15" and "iPhone 15G" for the same base model.
+        gen = iphone_base_generation(name) or iphone_base_generation(f"iPhone {rest}")
+        if gen:
+            add(f"iPhone {gen}")
+            add(f"iPhone {gen}G")
+            add(f"iPhone {gen} G")
+            add(f"{gen}G")
 
     fold = re.search(r"\bz\s*fold\s*(\d+)", name, re.I)
     if fold:
@@ -328,7 +466,7 @@ def title_matches_model(title: str, model_name: str, brand: str) -> bool:
     want_l = model_name.strip().lower()
     want_c = _compact_alnum(model_name)
     for other in _brand_model_names(brand):
-        if other.strip().lower() == want_l:
+        if other.strip().lower() == want_l or model_names_equivalent(other, model_name, brand):
             continue
         for alias in model_aliases(other, brand):
             if len(alias) > len(best) and _alias_in_title(alias, t, t_compact):
@@ -351,11 +489,22 @@ def title_matches_model(title: str, model_name: str, brand: str) -> bool:
             break
         end = pos + len(best_l)
         if end < len(t) and t[end].isalnum():
-            return False
+            # Allow commerce G spellings: "iPhone 15" matches "IPHONE 15G …".
+            glued_g = (
+                t[end] == "g"
+                and (end + 1 >= len(t) or not t[end + 1].isalnum())
+                and bool(iphone_base_generation(best) or iphone_base_generation(model_name))
+            )
+            if not glued_g:
+                return False
         idx = end
     # Compact-only tails (title used "Reno10" not "Reno 10"): allow 5G/4G, reject "13c".
     if best_l not in t and best_c and best_c in t_compact:
         rest = t_compact.split(best_c, 1)[-1]
+        if rest.startswith("g") and (iphone_base_generation(best) or iphone_base_generation(model_name)):
+            rest = rest[1:]
+            if rest.startswith("new"):
+                rest = rest[3:]
         if rest and not rest.startswith(("5g", "4g", "lte")) and re.match(r"^[a-z]{1,3}\d*$", rest):
             return False
     return True
@@ -404,12 +553,14 @@ def product_matches_model(
     prod_model = (product.get("model") or "").strip()
     want_model = (model_name or "").strip()
     # Assigned to another known model name for this brand → exclude.
+    brand_key = brand or product.get("brand") or ""
+    if want_model and prod_model and model_names_equivalent(want_model, prod_model, brand_key):
+        return True
     if want_model and prod_model and prod_model.lower() != want_model.lower():
-        brand_key = brand or product.get("brand") or ""
         for other in _brand_model_names(brand_key):
-            if other.lower() == want_model.lower():
+            if other.lower() == want_model.lower() or model_names_equivalent(other, want_model, brand_key):
                 continue
-            if other.lower() == prod_model.lower():
+            if other.lower() == prod_model.lower() or model_names_equivalent(other, prod_model, brand_key):
                 return False
 
     if brand and product.get("brand") != brand:

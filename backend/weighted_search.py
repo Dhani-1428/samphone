@@ -173,8 +173,27 @@ _QUERY_REWRITES: tuple[tuple[re.Pattern[str], str], ...] = (
     (re.compile(r"\bcoques\b", re.I), "cover"),
     (re.compile(r"\bcoque\b", re.I), "cover"),
     (re.compile(r"\bh[uü]lle\b", re.I), "cover"),
+    (re.compile(r"\bhoes(?:je)?\b", re.I), "cover"),
+    (re.compile(r"\b(?:ecrã|ecra|écran|ecran|pantalla|scherm)\b", re.I), "screen"),
+    (re.compile(r"\b(?:bateria|batería|batterie|batterij)\b", re.I), "battery"),
+    (re.compile(r"\b(?:carregador|cargador|chargeur|oplader)\b", re.I), "charger"),
+    (re.compile(r"\b(?:película|pelicula|beschermglas)\b", re.I), "tempered glass"),
+    # Hindi / Punjabi / Urdu shop words → catalog English.
+    (re.compile(r"आईफोन|ਆਈਫੋਨ|آئی فون|آئیفون"), "iPhone"),
+    (re.compile(r"सैमसंग|ਸੈਮਸੰਗ|سام سنگ|سامسنگ"), "Samsung"),
+    (re.compile(r"कवर|केस|کور|کیس|ਕਵਰ|ਕੇਸ"), "soft jelly cover"),
+    (re.compile(r"स्क्रीन|डिस्प्ले|ਸਕਰੀਨ|ਸਕ੍ਰੀਨ|ڈسپلے|اسکرین"), "screen"),
+    (re.compile(r"बैटरी|ਬੈਟਰੀ|بیٹری"), "battery"),
+    (re.compile(r"चार्जर|ਚਾਰਜਰ|چارجر"), "charger"),
+    (re.compile(r"कैमरा लेंस|कैमरा|ਕੈਮਰਾ|کیمرہ لینس|کیمرہ"), "camera lens"),
+    (re.compile(r"ईयरफोन|इयरफोन|ਈਅਰਫੋਨ|ایئر فون|ائرفون"), "earphone"),
     # Whisper often mishears brand "Hoco" as Hokko / Hocco / etc.
     (re.compile(r"\b(hokko|hocco|hocko|hawko|hoko|ho\s*co)\b", re.I), "Hoco"),
+)
+
+_SPOKEN_FILLER_RE = re.compile(
+    r"(?:\b(?:ka|ki|ke|ko|mein|me|hai|chahiye|mujhe|dikhao|please|quero|quiero)\b|का|की|के|को|में|से|और|मुझे|चाहिए|दिखाओ|ਦਾ|ਦੀ|ਦੇ|ਮੈਨੂੰ|ਚਾਹੀਦਾ|کا|کی|کے|کو|میں|مجھے|چاہیے)",
+    re.I,
 )
 
 
@@ -185,6 +204,7 @@ def rewrite_shop_query(text: str) -> str:
         return out
     for pat, repl in _QUERY_REWRITES:
         out = pat.sub(repl, out)
+    out = _SPOKEN_FILLER_RE.sub(" ", out)
     return re.sub(r"\s+", " ", out).strip()
 
 

@@ -10,8 +10,12 @@ import {
 import { Lens } from "@/components/ui/lens";
 import CatalogImage from "@/components/CatalogImage";
 import { useLang } from "@/contexts/LanguageContext";
-import { normalizeCatalogImageUrl } from "@/config/samphone";
+import { normalizeCatalogImageUrl, preferOriginalUpload } from "@/config/samphone";
 import { cn } from "@/lib/utils";
+
+function imageKey(src: string): string {
+  return preferOriginalUpload(normalizeCatalogImageUrl(src, { size: "original" }) || src);
+}
 
 type Props = {
   images: string[];
@@ -42,11 +46,17 @@ export default function ProductImageGallery({
     return () => mq.removeEventListener("change", apply);
   }, []);
 
-  const preferredNorm = preferredSrc ? normalizeCatalogImageUrl(preferredSrc) || preferredSrc : "";
+  const preferredNorm = preferredSrc ? imageKey(preferredSrc) : "";
   const displayImages = (() => {
-    if (!preferredNorm) return images;
-    const has = images.some((src) => (normalizeCatalogImageUrl(src) || src) === preferredNorm);
-    return has ? images : [preferredSrc as string, ...images];
+    const sized = images.map(
+      (src) => normalizeCatalogImageUrl(src, { size: "detail" }) || src,
+    );
+    if (!preferredNorm) return sized;
+    const has = sized.some((src) => imageKey(src) === preferredNorm);
+    if (has) return sized;
+    const preferred =
+      normalizeCatalogImageUrl(preferredSrc as string, { size: "detail" }) || (preferredSrc as string);
+    return [preferred, ...sized];
   })();
   const displayKey = displayImages.join("\n");
 
@@ -55,7 +65,7 @@ export default function ProductImageGallery({
       setActive(0);
       return;
     }
-    const i = displayImages.findIndex((src) => (normalizeCatalogImageUrl(src) || src) === preferredNorm);
+    const i = displayImages.findIndex((src) => imageKey(src) === preferredNorm);
     setActive(i >= 0 ? i : 0);
   }, [preferredNorm, displayKey]);
 
@@ -74,6 +84,10 @@ export default function ProductImageGallery({
       )}
       loading="eager"
       decoding="async"
+      fetchPriority="high"
+      width={768}
+      height={768}
+      sizes="(max-width: 768px) 90vw, 480px"
     />
   );
 
@@ -91,7 +105,15 @@ export default function ProductImageGallery({
               i === active ? "border-[#111111]" : "border-black/[0.08] hover:border-[#111111]/50",
             )}
           >
-            <CatalogImage src={src} alt="" className="h-full w-full object-contain p-1" />
+            <CatalogImage
+              src={normalizeCatalogImageUrl(src, { size: "thumb" }) || src}
+              alt=""
+              className="h-full w-full object-contain p-1"
+              loading="lazy"
+              decoding="async"
+              width={150}
+              height={150}
+            />
           </button>
         ))}
         {extra > 0 ? (
@@ -170,7 +192,15 @@ export default function ProductImageGallery({
                     i === active ? "border-[#111111]" : "border-black/[0.08]",
                   )}
                 >
-                  <CatalogImage src={src} alt="" className="h-full w-full object-contain p-1" />
+                  <CatalogImage
+                    src={normalizeCatalogImageUrl(src, { size: "thumb" }) || src}
+                    alt=""
+                    className="h-full w-full object-contain p-1"
+                    loading="lazy"
+                    decoding="async"
+                    width={150}
+                    height={150}
+                  />
                 </button>
               ))}
             </div>

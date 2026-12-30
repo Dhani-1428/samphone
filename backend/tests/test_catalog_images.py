@@ -28,3 +28,6 @@ def test_product_has_real_image():
     assert product_has_real_image(
         {"image": "https://x/woocommerce-placeholder.png", "images": ["https://cdn.example.com/cover.jpg"]}
     )
+    assert product_has_real_image({"image": {"src": "https://cdn.example.com/cover.jpg"}})
+    assert product_has_real_image({"override_image_url": "https://cdn.example.com/override.jpg", "images": []})
+    assert not product_has_real_image({"image": {"src": "https://x/woocommerce-placeholder.png"}})

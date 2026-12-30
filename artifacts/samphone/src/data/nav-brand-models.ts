@@ -140,7 +140,7 @@ export const SAMSUNG_A_SERIES_MODELS = [
   "Samsung Galaxy A13 5G (A136)",
   "Samsung Galaxy A14 4G (A145F)",
   "Samsung Galaxy A14 4G (A145P/R)",
-  "Samsung Galaxy A14 5G (A146B)",
+  "Samsung Galaxy A14 5G (A146)",
   "Samsung Galaxy A14 5G (A146P)",
   "Samsung Galaxy A15 4G (A155)",
   "Samsung Galaxy A15 5G (A156)",

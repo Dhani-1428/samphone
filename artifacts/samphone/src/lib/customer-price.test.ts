@@ -21,13 +21,13 @@ describe("filterCatalogForCustomer", () => {
     images: [{ id: 0, src: "https://cdn.example.com/a.jpg", name: "", alt: "" }],
   });
 
-  it("browse default hides placeholder-only products", () => {
+  it("default keeps placeholder-only products (PT parity)", () => {
     const out = filterCatalogForCustomer([placeholder, withPhoto], null);
-    expect(out.map((p) => p.id)).toEqual([1]);
+    expect(out.map((p) => p.id).sort()).toEqual([1, 50653]);
   });
 
-  it("model pages keep placeholder membership", () => {
-    const out = filterCatalogForCustomer([placeholder, withPhoto], null, { requireImage: false });
-    expect(out.map((p) => p.id).sort()).toEqual([1, 50653]);
+  it("requireImage:true still hides placeholders when asked", () => {
+    const out = filterCatalogForCustomer([placeholder, withPhoto], null, { requireImage: true });
+    expect(out.map((p) => p.id)).toEqual([1]);
   });
 });

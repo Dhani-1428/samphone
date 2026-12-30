@@ -207,11 +207,23 @@
     -webkit-font-smoothing: antialiased;
     -moz-osx-font-smoothing: grayscale;
   }
+  /* html.dark — ThemeContext toggles class on <html> */
+  html.dark body {
+    color: #E8EDF5;
+  }
   h1, h2, h3, h4, h5, h6 {
     font-family: "Roboto", sans-serif;
     letter-spacing: 0;
     font-weight: 800;
     color: #243F9F;
+  }
+  html.dark h1,
+  html.dark h2,
+  html.dark h3,
+  html.dark h4,
+  html.dark h5,
+  html.dark h6 {
+    color: #FFFFFF;
   }
   .font-display,
   .font-sans,
@@ -367,6 +379,116 @@ img.catalog-photo {
   color: #ffffff;
   background-color: #2050b3;
   border-radius: 0;
+  width: 100%;
+  min-width: 0;
+  max-width: 100%;
+  box-sizing: border-box;
+  overflow: visible;
+}
+
+.product-card-buy {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.35rem;
+  min-width: 0;
+  max-width: 100%;
+}
+
+.product-card .product-card-buy {
+  display: flex !important;
+  flex-direction: row !important;
+  align-items: center !important;
+  justify-content: space-between !important;
+  gap: 0.35rem !important;
+}
+
+.product-card .product-card-buy > :first-child {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.product-card .product-card-buy > .product-card-add,
+.product-card .product-card-buy > div:last-child {
+  flex: 0 0 auto;
+}
+
+.product-card-buy .product-card-price,
+.pdp-buy-box .product-card-price,
+.pdp-buy-box .text-3xl {
+  position: relative;
+  z-index: 1;
+  max-width: 100%;
+}
+
+.product-card .product-card-add {
+  width: max-content;
+  min-width: 0;
+  max-width: calc(100% - 3.35rem);
+  height: auto;
+  min-height: 1.9rem;
+  font-size: 0.6875rem;
+  font-weight: 700;
+  line-height: 1.12;
+  padding: 0.22rem 0.42rem;
+  white-space: normal;
+  overflow: visible;
+  text-overflow: unset;
+}
+
+.product-card div.product-card-add {
+  width: 5.55rem;
+  max-width: 100%;
+  min-width: 0;
+  overflow: hidden;
+}
+
+.product-card div.product-card-add > button {
+  width: 1.7rem;
+  min-width: 1.7rem;
+  flex: 0 0 1.7rem;
+}
+
+.pdp-buy-box {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 0.65rem;
+  min-width: 0;
+}
+
+.pdp-buy-box .product-card-add {
+  height: auto;
+  min-height: 2.75rem;
+  font-size: 0.9375rem;
+  font-weight: 700;
+  line-height: 1.2;
+  padding-inline: 0.75rem;
+}
+
+@media (max-width: 639px) {
+  .product-card-add {
+    font-size: 10px;
+    line-height: 1.15;
+    padding-inline: 0.35rem;
+  }
+
+  .product-card .product-card-add {
+    min-width: 0;
+    min-height: 1.85rem;
+    font-size: 0.6875rem;
+    font-weight: 700;
+    line-height: 1.12;
+    padding: 0.2rem 0.38rem;
+  }
+
+  .pdp-buy-box .product-card-add {
+    height: auto;
+    min-height: 2.6rem;
+    font-size: 0.875rem;
+    font-weight: 700;
+  }
 }
 
 .product-card .product-card-price,
@@ -378,6 +500,8 @@ img.catalog-photo {
   color: #C47A12;
   -webkit-text-stroke: 0;
   padding-left: 0.45rem;
+  min-width: 0;
+  max-width: 100%;
 }
 
 .nav-bar-item {
@@ -537,20 +661,96 @@ img.catalog-photo {
   animation: catalog-spin 0.7s linear infinite;
 }
 
-/* Keep Clerk Google/Apple as circle icons; hide email/password chrome. */
-.login-clerk-social .cl-footer,
-.login-clerk-social .cl-footerAction,
-.login-clerk-social .cl-header,
-.login-clerk-social .cl-headerTitle,
-.login-clerk-social .cl-headerSubtitle,
-.login-clerk-social .cl-dividerRow,
-.login-clerk-social .cl-form,
-.login-clerk-social .cl-internal-b3fm6y {
-  display: none !important;
+/* Navbar NEW: orange pill + soft pulse */
+@keyframes samphoneSoftPulse {
+  0%,
+  100% {
+    box-shadow: 0 0 0 0 rgba(249, 115, 22, 0.55);
+  }
+  50% {
+    box-shadow: 0 0 0 9px rgba(249, 115, 22, 0);
+  }
 }
-.login-clerk-social .cl-card {
-  box-shadow: none !important;
-  background: transparent !important;
-  border: none !important;
-  padding: 0 !important;
+
+.samphone-new-btn,
+.nav-new-highlight {
+  position: relative;
+  border-radius: 9999px;
+  background: linear-gradient(135deg, #ea580c, #f97316) !important;
+  color: #ffffff !important;
+  border-bottom-color: transparent !important;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  animation: samphoneSoftPulse 2.2s ease-in-out infinite;
 }
+
+.samphone-new-btn:hover,
+.nav-new-highlight:hover,
+.nav-new-highlight.nav-new-highlight--active {
+  background: linear-gradient(135deg, #c2410c, #ea580c) !important;
+  color: #ffffff !important;
+  border-bottom-color: transparent !important;
+}
+
+.nav-new-highlight__icon {
+  display: inline-flex;
+  color: #ffffff !important;
+}
+
+.nav-new-highlight--drawer {
+  border-radius: 9999px;
+  margin: 4px 8px;
+  background: linear-gradient(135deg, #ea580c, #f97316) !important;
+  color: #ffffff !important;
+  font-weight: 800;
+  animation: samphoneSoftPulse 2.2s ease-in-out infinite;
+}
+
+.nav-new-highlight--drawer .nav-new-highlight__icon {
+  color: #ffffff !important;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .samphone-new-btn,
+  .nav-new-highlight,
+  .nav-new-highlight--drawer {
+    animation: none;
+  }
+}
+
+/*
+  Dark mode text: base layer hardcodes navy/#4A4A4A which beat utilities.
+  ThemeContext sets class "dark" on <html> — force readable light text.
+*/
+html.dark body {
+  color: #e8edf5 !important;
+}
+html.dark h1,
+html.dark h2,
+html.dark h3,
+html.dark h4,
+html.dark h5,
+html.dark h6 {
+  color: #ffffff !important;
+}
+html.dark .text-brand,
+html.dark .text-navy,
+html.dark .text-brand-dark {
+  color: #f2f5fa !important;
+}
+html.dark .text-muted-foreground {
+  color: #c5d0e8 !important;
+}
+html.dark .typo-header-action,
+html.dark .typo-footer-heading,
+html.dark .typo-footer-link,
+html.dark .typo-newsletter-title,
+html.dark .typo-policy-link {
+  color: #f2f5fa !important;
+}
+/* Keep brand fills (nav bar, buttons) blue — only text utilities above flip. */
+html.dark .bg-brand,
+html.dark .bg-navy {
+  color: #ffffff !important;
+}
+

@@ -1,7 +1,14 @@
 /** Minimal product shape used by taxonomy + search tests (WooProduct is compatible). */
-import type { AccessoriesSubcategory as BrowseAcc, PartsSubcategory as BrowsePart, TopCategory } from "./product-taxonomy.ts";
+import type {
+  AccessoriesSubcategory as BrowseAcc,
+  BrowseSubcategory,
+  PartsSubcategory as BrowsePart,
+  TopCategory,
+} from "./product-taxonomy.ts";
+import { PACKED_CAMERA_LENS_IDS, isPackedCameraLensImage } from "./camera-lens-packaging.ts";
 
 export type TaxonomyProduct = {
+  id?: number;
   name: string;
   partType?: string;
   catalogGroup?: string;
@@ -9,6 +16,7 @@ export type TaxonomyProduct = {
   taxonomyTop?: string;
   specs?: Record<string, string>;
   categories?: { name: string }[];
+  images?: { src?: string }[];
 };
 
 /** Top-level catalog split on model pages. */
@@ -40,7 +48,7 @@ export type CatalogClassification = {
   category: CatalogTopCategory;
   subcategory: CatalogSubcategory;
   browseTop: TopCategory;
-  browseSub: BrowsePart | BrowseAcc;
+  browseSub: BrowseSubcategory;
   /** Existing model-page chip id. */
   typeId: string;
   issues: string[];
@@ -87,7 +95,7 @@ function hay(p: TaxonomyProduct): string {
 }
 
 const ACCESSORY_RE =
-  /\b(jelly|silicone?|magsafe|tempered|full glue|privacy glass|screen protect|protector|wallet|flip cover|antishock|popsocket|holder|earphones?|headset|earbuds|tws|charger|carregador|adaptador|wall charg|power bank|usb-c cable|lightning cable|data cable|capa|capas|capinha|funda|covers?|cases?|design cover|soft jelly|pel[ií]cula|3[\s-]*in[\s-]*1|lens complete)\b/i;
+  /\b(jelly|silicone?|magsafe|tempered|full glue|privacy glass|screen protect|protector|wallet|flip cover|antishock|popsocket|holder|earphones?|headset|earbuds|tws|charger|carregador|adaptador|wall charg|power bank|usb-c cable|lightning cable|data cable|capa|capas|capinha|funda|covers?|cases?|design cover|soft jelly|pel[ií]cula|3[\s-]*in[\s-]*1|lens complete|camera\s*lens\s*(?:protector|kit|box|complete)|(?:camera|lens)\s*cover)\b/i;
 
 /** Soft protective cases worn on the outside of the phone — always accessories. */
 const OUTER_CASE_RE =
@@ -101,10 +109,10 @@ function isReplacementBackCoverName(n: string): boolean {
 }
 
 /** Internal repair hardware — never an accessory, even if the title starts with a phone model.
- *  Plain ``camera lens`` titles are OEM spare glass (Parts). Packaged protectors stay Accessories.
+ *  Open ``CAMERA LENS`` rings and ``CAMERA LENS PACK`` are Parts; boxed/protector kits are Accessories.
  */
 const PART_RE =
-  /\b(touch\s*\+|lcd|oled|incell|tft|digitizer|service pack|display assembly|replacement screen|\bscreen\b|battery(?!\s*cover)|front camera|rear camera|back camera|camera module|camera\s*lens|charging (flex|port|board)|charge flex|usb flex|dock flex|sim tray|sim reader|housing|chassis|middle frame|sub[\s-]?board|charging coil|power button|volume button|home button|face id|buzzer|ringer|vibrat(?:or|er|ion)|taptic|earpiece|ear[\s-]?speaker|loud[\s-]?speaker|\bspeaker\b|flashlight|flash[\s-]?light|flash (?:flex|lamp)|motherboard|logic board|mainboard|back glass|rear glass|(?:main|volume|power|antenna|fingerprint|finger)\s*flex|\bflex\b|proximity|\bmic\b|microphone|peças?)\b/i;
+  /\b(touch\s*\+|lcd|oled|incell|tft|digitizer|service pack|display assembly|replacement screen|\bscreen\b|battery(?!\s*cover)|front camera|rear camera|back camera|camera module|(?:camera|c[aâ]mara|c[aâ]mera)\s*lens(?:\s*pack)?|charging (flex|port|board)|charge flex|usb flex|dock flex|sim tray|sim reader|housing|chassis|middle frame|sub[\s-]?board|charging coil|power button|volume button|home button|face id|buzzer|ringer|vibrat(?:or|er|ion)|taptic|earpiece|ear[\s-]?speaker|loud[\s-]?speaker|\bspeaker\b|flashlight|flash[\s-]?light|flash (?:flex|lamp)|motherboard|logic board|mainboard|back glass|rear glass|(?:main|volume|power|antenna|fingerprint|finger)\s*flex|\bflex\b|proximity|\bmic\b|microphone|peças?)\b/i;
 
 const AUDIO_ACCESSORY_RE =
   /\b(bluetooth\s*speaker|bt\s*speaker|portable\s*speaker|soundbar|earphones?|headset|earbuds|\btws\b|handsfree|neck earphone)\b/i;
@@ -142,26 +150,68 @@ function isInternalJackPart(n: string): boolean {
   return true;
 }
 
-/** Packaged retail camera-lens protectors (Accessories). Plain ``CAMERA LENS`` OEM glass is a Part. */
+/** Match ``camera`` / Portuguese ``câmara`` / ``câmera`` before ``lens``. */
+const CAMERA_WORD = String.raw`(?:camera|c[aâ]mara|c[aâ]mera)`;
+
+/** Spare-part ``CAMERA LENS PACK`` (Parts). */
+export function isCameraLensPackPart(n: string): boolean {
+  if (/\b(front\s*camera|rear\s*camera|back\s*camera|camera\s*module)\b/i.test(n)) return false;
+  return new RegExp(String.raw`\b${CAMERA_WORD}\s*lens\s*pack\b`, "i").test(n);
+}
+
+/** Retail packaging / cover / kit signals (not spare ``CAMERA LENS PACK``). */
+const CAMERA_LENS_PACKAGED_RE = new RegExp(
+  String.raw`\b(?:` +
+    String.raw`3[\s-]*in[\s-]*1|lens\s*complete|${CAMERA_WORD}\s*lens\s*complete|lens\s*protect|protector|` +
+    String.raw`${CAMERA_WORD}\s*lens\s*(?:protector|kit|box|packaging)|` +
+    String.raw`${CAMERA_WORD}\s*lens\s*(?:with\s*)?(?:box|cover|packaging)|` +
+    String.raw`(?:camera|lens)\s*cover|lens\s*box|lens\s*kit|` +
+    String.raw`(?:with|in)\s*(?:box|cover|packaging)|boxed|packaging|embalagem` +
+    String.raw`)\b`,
+  "i",
+);
+
+/**
+ * Packaged retail camera-lens accessories: 3-in-1 / complete / protector / cover / box kits.
+ * Open ``CAMERA LENS`` rings and ``CAMERA LENS PACK`` are Parts — not accessories.
+ */
 export function isExternalCameraLensProtector(n: string): boolean {
   if (/\b(front\s*camera|rear\s*camera|back\s*camera|camera\s*module)\b/i.test(n)) return false;
-  // Retail kits / protectors with packing — not bare spare lens glass.
-  if (
-    /\b(3[\s-]*in[\s-]*1|lens\s*complete|camera\s*lens\s*complete|lens\s*protect|protector|pack(?:aging|ed)?|kit)\b/i.test(
-      n,
-    )
-  ) {
-    return /\b(camera\s*lens|lente\s*c[aâ]mara|lens\s*ring|camera\s*glass|lens\s*glass)\b/i.test(n);
-  }
+  if (isCameraLensPackPart(n)) return false;
+  const lensToken = String.raw`(?:${CAMERA_WORD}\s*lens|lente\s*c[aâ]mara|lens\s*ring|camera\s*glass|lens\s*glass)`;
+  if (!CAMERA_LENS_PACKAGED_RE.test(n)) return false;
+  return (
+    new RegExp(String.raw`\b${lensToken}\b`, "i").test(n) ||
+    /\b(?:camera|lens)\s*cover\b/i.test(n) ||
+    /\bprotector\b/i.test(n)
+  );
+}
+
+/** Open OEM camera lens rings / packs (Parts). Excludes boxed retail kits and protectors. */
+export function isOemCameraLensPart(n: string): boolean {
+  if (/\b(front\s*camera|rear\s*camera|back\s*camera|camera\s*module)\b/i.test(n)) return false;
+  if (isExternalCameraLensProtector(n)) return false;
+  if (isCameraLensPackPart(n)) return true;
+  const lensToken = String.raw`(?:${CAMERA_WORD}\s*lens|lente\s*c[aâ]mara|lens\s*ring|camera\s*glass|lens\s*glass)`;
+  return new RegExp(String.raw`\b${lensToken}\b`, "i").test(n);
+}
+
+/** Retail blister or box camera lens. Bare glass stays a repair part. */
+export function isPackedCameraLensAccessory(p: TaxonomyProduct): boolean {
+  const n = p.name || "";
+  if (!isOemCameraLensPart(n) && !isCameraLensPackPart(n)) return false;
+  if (isExternalCameraLensProtector(n)) return false;
+  if ((p.taxonomyTop || "").trim().toLowerCase() === "accessories") return true;
+  if (typeof p.id === "number" && PACKED_CAMERA_LENS_IDS.has(p.id)) return true;
+  if ((p.images || []).some((img) => isPackedCameraLensImage(img?.src))) return true;
   return false;
 }
 
-/** OEM replacement camera lens glass (spare part) — not a packaged protector. */
-export function isOemCameraLensPart(n: string): boolean {
-  if (!/\bcamera\s*lens\b/i.test(n)) return false;
-  if (isExternalCameraLensProtector(n)) return false;
-  if (/\b(front\s*camera|rear\s*camera|back\s*camera|camera\s*module)\b/i.test(n)) return false;
-  return true;
+/** Bare camera lens glass with no retail packaging. */
+export function isBareCameraLensPart(p: TaxonomyProduct): boolean {
+  const n = p.name || "";
+  if (!isOemCameraLensPart(n)) return false;
+  return !isPackedCameraLensAccessory(p);
 }
 
 function isPartName(n: string): boolean {
@@ -189,7 +239,7 @@ function isPartName(n: string): boolean {
  */
 /** Accessory / glass / lens titles that include a phone model name are not finished devices. */
 const FINISHED_DEVICE_BLOCK_RE =
-  /\b(cover|case|jelly|capa|capinha|funda|tempered|protector|full glue|privacy glass|charger|carregador|cable|cabo|earphone|headset|earbuds|tws|power bank|camera lens|lens complete|lens 3|3[\s-]*in[\s-]*1|cam(?:era)?\s*lens|back glass|rear glass|housing|digitizer|incell|oled|lcd)\b/i;
+  /\b(cover|case|jelly|capa|capinha|funda|tempered|protector|full glue|privacy glass|charger|carregador|cable|cabo|earphone|headset|earbuds|tws|power bank|camera lens|lens complete|lens 3|3[\s-]*in[\s-]*1|(?:cam(?:era)?|c[aâ]mara|c[aâ]mera)\s*lens|back glass|rear glass|housing|digitizer|incell|oled|lcd)\b/i;
 
 export function looksLikeFinishedDevice(name: string, extraHay = ""): boolean {
   const h = `${name} ${extraHay}`.toLowerCase();
@@ -222,11 +272,12 @@ function isAccessoryName(n: string): boolean {
 }
 
 function accessorySub(h: string): AccessoriesSubcategory {
-  if (looksLikeFinishedDevice(h)) return "device";
-  if (/\b(tempered|privacy glass|full glue|screen protect|normal glass|curved glass|pel[ií]cula|vidro templado)\b/i.test(h) && !/\b(lcd|oled|digitizer)\b/i.test(h)) {
+  // Lens colour rings / protectors before finished-device heuristic (titles still contain iPhone/Samsung).
+  if (isExternalCameraLensProtector(h)) {
     return "screen-protector";
   }
-  if (isExternalCameraLensProtector(h)) {
+  if (looksLikeFinishedDevice(h)) return "device";
+  if (/\b(tempered|privacy glass|full glue|screen protect|normal glass|curved glass|pel[ií]cula|vidro templado)\b/i.test(h) && !/\b(lcd|oled|digitizer)\b/i.test(h)) {
     return "screen-protector";
   }
   if (OUTER_CASE_RE.test(h)) {
@@ -268,7 +319,7 @@ function partSub(h: string): PartsSubcategory {
   return "other-parts";
 }
 
-function browseSubFor(category: CatalogTopCategory, subcategory: CatalogSubcategory, h: string): BrowsePart | BrowseAcc {
+function browseSubFor(category: CatalogTopCategory, subcategory: CatalogSubcategory, h: string): BrowseSubcategory {
   if (category === "parts") {
     if (subcategory === "screen") return "screens";
     if (subcategory === "battery") return "batteries";
@@ -350,7 +401,11 @@ export function classifyCatalogProduct(p: TaxonomyProduct): CatalogClassificatio
 
   const apiTop = (p.taxonomyTop || "").trim().toLowerCase();
   let category: CatalogTopCategory;
-  if (isExternalCameraLensProtector(n)) {
+  if (isPackedCameraLensAccessory(p)) {
+    category = "accessories";
+  } else if (isOemCameraLensPart(n)) {
+    category = "parts";
+  } else if (isExternalCameraLensProtector(n)) {
     category = "accessories";
   } else if (accessoryNamed && partNamed) {
     category = /\b(lcd|oled|incell|digitizer|charging (port|flex)|back glass|rear glass|housing|frame|magnet|flash|back\s*cover|rear\s*cover|battery\s*cover)\b/i.test(n) &&
@@ -385,11 +440,15 @@ export function classifyCatalogProduct(p: TaxonomyProduct): CatalogClassificatio
     issues.push("api-type-conflict:lcd-vs-glass");
   }
 
+  const storedTop = (p.taxonomyTop || "").trim().toLowerCase();
+  const browseTop: TopCategory = storedTop === "tools" ? "tools" : category;
+  const browseSub = storedTop === "tools" ? "repair-tools" : browseSubFor(category, subcategory, h);
+
   return {
     category,
     subcategory,
-    browseTop: category,
-    browseSub: browseSubFor(category, subcategory, h),
+    browseTop,
+    browseSub,
     typeId: typeIdFor(category, subcategory, h),
     issues,
   };
@@ -417,7 +476,7 @@ export function suggestedTaxonomyFields(p: TaxonomyProduct): {
   category: CatalogTopCategory;
   subcategory: CatalogSubcategory;
   browseTop: TopCategory;
-  browseSub: BrowsePart | BrowseAcc;
+  browseSub: BrowseSubcategory;
 } {
   const cls = classifyCatalogProduct(p);
   return { category: cls.category, subcategory: cls.subcategory, browseTop: cls.browseTop, browseSub: cls.browseSub };

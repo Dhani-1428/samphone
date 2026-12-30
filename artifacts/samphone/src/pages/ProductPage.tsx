@@ -12,7 +12,9 @@ import { useVatDisplayCountries } from "@/hooks/useVatDisplayCountries";
 import { toDisplayedCatalogPrice, vatShelfNoteKey } from "@/lib/vat-display";
 import { buildProductGallery } from "@/data/product-media";
 import { fetchProductById, fetchRelatedProducts, swatchesWithOwnPhoto, wooCartKey, colorCartSlug, catalogInStock, catalogMaxQty, type WooProduct } from "@/lib/woocommerce";
+import { peekRememberedWooPreview, rememberWooPreview } from "@/lib/product-preview-cache";
 import { normalizeCatalogImageUrl } from "@/config/samphone";
+import { borrowPlaceholderImages } from "@/lib/placeholder-image-borrow";
 import {
   catalogCompareAtPrice,
   formatEuroTight,
@@ -23,7 +25,7 @@ import {
   wholesaleCatalogAmount,
 } from "@/lib/customer-price";
 import { isAdminUser, isStoreAdminSession } from "@/lib/admin-access";
-import { buildProductCopy, productBrandIsDeviceFamily } from "@/lib/product-copy";
+import { buildProductCopy, localizeCatalogCondition, productBrandIsDeviceFamily } from "@/lib/product-copy";
 import { applySeo } from "@/components/SeoHead";
 import { absoluteUrl, productJsonLd } from "@/lib/seo";
 import AdminCardPrices from "@/components/AdminCardPrices";
@@ -51,12 +53,17 @@ function normalizePathname(location: string): string {
 }
 
 function cachedWooPreview(id: number): WooProduct | null {
+  const remembered = peekRememberedWooPreview(id);
+  if (remembered) return remembered;
   const home = readStorefrontHome();
   if (!home) return null;
   const lists = [home.best, home.fresh, home.featured, ...home.sections.map((section) => section.items)];
   for (const list of lists) {
     const hit = list.find((product) => product.id === id);
-    if (hit) return hit;
+    if (hit) {
+      rememberWooPreview(hit);
+      return hit;
+    }
   }
   return null;
 }
@@ -71,6 +78,7 @@ function formatEuro(value: string | number | null | undefined): string | null {
 function groupHref(group?: string | null, taxonomyTop?: string | null): string | undefined {
   if (taxonomyTop === "parts") return undefined;
   if (taxonomyTop === "accessories") return "/accessories";
+  if (taxonomyTop === "tools") return "/tools";
   const g = (group ?? "").toLowerCase();
   if (!g) return undefined;
   if (g.includes("accessor")) return "/accessories";
@@ -136,6 +144,7 @@ export default function ProductPage() {
         if (!alive) return;
         fetchedFor.current = wooId;
         if (p) {
+          rememberWooPreview(p);
           const latest = catalogRef.current.find((row) => row.id === wooId) ?? cached;
           const distinct = (swatches?: { image?: string | null }[]) =>
             new Set((swatches ?? []).map((s) => (s.image || "").trim()).filter(Boolean)).size;
@@ -274,7 +283,7 @@ function specLabel(
 
 function WooProductView({
   cartKey,
-  wooProduct,
+  wooProduct: wooProductRaw,
   related,
   catalog,
   colorIdx,
@@ -287,6 +296,11 @@ function WooProductView({
   colorIdx: number;
   setColorIdx: (n: number) => void;
 }) {
+  const wooProduct = useMemo(() => {
+    const pool = [wooProductRaw, ...related, ...catalog];
+    return borrowPlaceholderImages(pool)[0] ?? wooProductRaw;
+  }, [wooProductRaw, related, catalog]);
+
   const { t, lang } = useLang();
   const { user } = useAuth();
   const { displayFormatted, displayCents } = useCustomerProductPrice(wooProduct);
@@ -310,7 +324,9 @@ function WooProductView({
   const gallery = (
     colorPhotos.length > 0
       ? [preferredSrc, ...colorPhotos.filter((src) => src !== preferredSrc)]
-      : (wooProduct.images ?? []).map((img) => normalizeCatalogImageUrl(img.src) || img.src)
+      : (wooProduct.images ?? []).map(
+          (img) => normalizeCatalogImageUrl(img.src, { size: "detail" }) || img.src,
+        )
   ).filter((src, i, all): src is string => typeof src === "string" && Boolean(src) && !/woocommerce-placeholder/i.test(src) && all.indexOf(src) === i);
   const catalogPrice = displayCents > 0 ? formatEuroTight(displayCents / 100) : displayFormatted;
   const compareAtRaw = catalogCompareAtPrice(wooProduct, user);
@@ -359,7 +375,10 @@ function WooProductView({
   const specs = wooProduct.specs ?? {};
   const brandForDevice = productBrandIsDeviceFamily(wooProduct) || Boolean(specs.For);
   const brandValue = wooProduct.brand || specs.For || specs.Brand;
-  push(t("pdp_condition"), specs.Condition || specs.condition || t("pdp_new"));
+  push(
+    t("pdp_condition"),
+    localizeCatalogCondition(specs.Condition || specs.condition || t("pdp_new"), lang === "pt" ? "pt" : "en"),
+  );
   push(brandForDevice ? t("pdp_for_brand") : t("pdp_brand"), brandValue);
   push(t("woo_sku"), wooProduct.sku || specs.SKU);
   push(t("pdp_type"), wooProduct.partType || specs.Type || primaryCat?.name);

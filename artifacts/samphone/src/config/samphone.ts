@@ -6,7 +6,7 @@ export const SAMPHONE_CLOUD_ORIGIN = (
 
 /** Absolute origin for shared hero images (website + Android app via /banners API). */
 export const SITE_PUBLIC_ORIGIN = (
-  import.meta.env.VITE_SITE_PUBLIC_ORIGIN ?? "https://samphone.eu"
+  import.meta.env.VITE_SITE_PUBLIC_ORIGIN ?? "https://www.samphone.pt"
 ).replace(/\/$/, "");
 
 function resolveSamphoneApiBase(): string {
@@ -29,24 +29,6 @@ function resolveSamphoneApiBase(): string {
 /** Same-origin `/cloud-api` on samphone.eu (website backend), or absolute `https://samphone.eu/api`. */
 export const SAMPHONE_API_BASE = resolveSamphoneApiBase();
 
-export const CLERK_JS_URL =
-  import.meta.env.VITE_CLERK_JS_URL ??
-  undefined;
-
-export const CLERK_PUBLISHABLE_KEY =
-  import.meta.env.VITE_CLERK_PUBLISHABLE_KEY ??
-  import.meta.env.NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY ??
-  "pk_live_Y2xlcmsuc2FtcGhvbmUuZXUk";
-
-export const CLERK_FRONTEND_API =
-  import.meta.env.VITE_CLERK_FRONTEND_API ?? "https://clerk.samphone.eu";
-
-/** @deprecated Satellite mode removed — samphone.eu is the primary Clerk app. */
-export const CLERK_IS_SATELLITE = false;
-
-export const CLERK_SIGN_IN_URL = "/login";
-export const CLERK_SIGN_UP_URL = "/register";
-
 export const STRIPE_PUBLISHABLE_KEY =
   import.meta.env.VITE_STRIPE_PUBLISHABLE_KEY ??
   "pk_live_51TsRh0IFNHslwSxObrZX8Fx7eneUwyjSeSj0QmbJJKB39lmLDrwNzGOjfk646Y4hacs0jyT9bJSPpGuk4hlojYTy00Ir71HQaq";
@@ -64,7 +46,7 @@ export const LEGAL_LINKS = {
   livro: "https://www.livroreclamacoes.pt/Inicio",
 } as const;
 
-export const SITE_URL = (import.meta.env.VITE_SITE_URL ?? "https://samphone.eu").replace(/\/$/, "");
+export const SITE_URL = (import.meta.env.VITE_SITE_URL ?? "https://www.samphone.pt").replace(/\/$/, "");
 /** App Store / Play listing page — no public APK sideload. */
 export const ANDROID_APP_VERSION = import.meta.env.VITE_ANDROID_APP_VERSION ?? "2.1.0";
 export const ANDROID_DOWNLOAD_PAGE = "/download/android";
@@ -105,7 +87,10 @@ function decodeJwtPayload(token: string): Record<string, unknown> | null {
   }
 }
 
-/** Clerk session JWTs cannot call FastAPI /admin — they 401 and empty the lists. */
+/**
+ * Reject Clerk session JWTs if they ever land in website storage.
+ * Website auth is FastAPI JWT only; Clerk remains mobile-app only.
+ */
 export function isClerkSessionJwt(token: string): boolean {
   const payload = decodeJwtPayload(token);
   if (!payload) return false;
@@ -183,12 +168,17 @@ export function setStoredApiJwt(token: string | null): void {
 }
 
 export function isPlaceholderImage(src: string): boolean {
-  return /woocommerce-placeholder|display-banner-samphone/i.test(src);
+  return /woocommerce-placeholder|display-banner-samphone|placeholder\.(jpe?g|png|webp|gif)/i.test(
+    src,
+  );
 }
 
-export function preferOriginalUpload(src: string): string {
-  return src.replace(/-\d+x\d+(?=\.(?:png|jpe?g|webp|gif))/i, "");
-}
+export type { CatalogImageSize } from "@/lib/catalog-image-url";
+export { preferOriginalUpload, preferSizedUpload } from "@/lib/catalog-image-url";
+import {
+  preferSizedUpload as preferSizedUploadImpl,
+  type CatalogImageSize,
+} from "@/lib/catalog-image-url";
 
 /** Shared hero slides — same paths for website + app (`GET /banners`). */
 export const SITE_HOME_LOCAL_BANNERS = [
@@ -234,7 +224,8 @@ export const SITE_HOME_LOCAL_BANNERS = [
 export const SITE_HOME_BANNER_VERSION = "20261123a";
 
 export function siteHomeBannerUrl(file: string): string {
-  return `${SITE_PUBLIC_ORIGIN}/banners/${file}?v=${SITE_HOME_BANNER_VERSION}`;
+  // Same-origin files live in /banners on this site. www.samphone.pt/banners 404s.
+  return `/banners/${file}?v=${SITE_HOME_BANNER_VERSION}`;
 }
 
 /** Featured first slide on the storefront hero. */
@@ -252,18 +243,26 @@ export const SITE_HOME_REPLACED_BANNER_URLS = [
 /** Absolute URLs — same payload the Android app receives from `/banners`. */
 export const SITE_HOME_BANNERS = SITE_HOME_LOCAL_BANNERS.map((b) => siteHomeBannerUrl(b.file));
 
-export function normalizeCatalogImageUrl(src: string | null | undefined): string | null {
+export function normalizeCatalogImageUrl(
+  src: string | null | undefined,
+  opts?: { size?: CatalogImageSize },
+): string | null {
   const raw = typeof src === "string" ? src.trim() : "";
   if (!raw || isPlaceholderImage(raw)) return null;
   // Keep curated hero paths as-is (website + app share /banners/*).
-  if (raw.startsWith("/banners/")) return `${SITE_PUBLIC_ORIGIN}${raw}`;
+  if (raw.startsWith("/banners/")) return raw;
+  const size = opts?.size ?? "original";
   try {
     const u = new URL(raw, SITE_PUBLIC_ORIGIN);
-    if (u.hostname === "samphone.pt") u.hostname = "www.samphone.pt";
+    if (u.hostname === "samphone.pt" || u.hostname === "www.samphone.pt") {
+      const upload = u.pathname.match(/\/wp-content\/uploads\/(.+)$/i);
+      if (upload) return preferSizedUploadImpl(`${SITE_PUBLIC_ORIGIN}/media/wp-content/uploads/${upload[1]}`, size);
+      return null;
+    }
     if (u.hostname === "www.samphone.eu") u.hostname = "samphone.eu";
-    return preferOriginalUpload(u.toString());
+    return preferSizedUploadImpl(u.toString(), size);
   } catch {
-    const cleaned = preferOriginalUpload(raw);
+    const cleaned = preferSizedUploadImpl(raw, size);
     return cleaned.startsWith("http") ? cleaned : null;
   }
 }
@@ -274,6 +273,6 @@ export function normalizeCatalogImageUrl(src: string | null | undefined): string
  */
 export function catalogImageReferrerPolicy(src: string): "no-referrer" | "strict-origin-when-cross-origin" {
   if (/tudo4mobile|woocommerce-placeholder/i.test(src)) return "no-referrer";
-  if (/samphone\.(pt|eu)/i.test(src) || src.startsWith("/banners/")) return "strict-origin-when-cross-origin";
+  if (/samphone\.eu/i.test(src) || src.startsWith("/banners/") || src.startsWith("/media/")) return "strict-origin-when-cross-origin";
   return "no-referrer";
 }

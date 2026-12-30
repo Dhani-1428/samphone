@@ -1,0 +1,97 @@
+/* Smaller add-to-cart. Price stays above the button when language labels grow. */
+
+.product-card-add {
+  max-width: 100%;
+  min-width: 0;
+  box-sizing: border-box;
+  overflow: hidden;
+}
+
+/* Live cards keep price and button in one row — stack them so long labels cannot cover the price. */
+.product-card .flex.min-h-7.shrink-0.items-center.justify-between,
+.product-card .product-card-buy {
+  display: flex !important;
+  flex-direction: column !important;
+  align-items: stretch !important;
+  justify-content: flex-start !important;
+  gap: 0.3rem !important;
+  min-width: 0;
+  max-width: 100%;
+  overflow: hidden;
+}
+
+.product-card .product-card-price {
+  position: relative;
+  z-index: 2;
+  display: block;
+  max-width: 100%;
+  min-width: 0;
+}
+
+.product-card .flex.h-7.shrink-0.items-center.justify-end,
+.product-card .product-card-buy > .product-card-add,
+.product-card .product-card-buy > div {
+  width: 100% !important;
+  min-width: 0 !important;
+  height: auto !important;
+  max-width: 100%;
+}
+
+.product-card .product-card-add:not(.h-7):not(.w-7) {
+  width: 100% !important;
+  max-width: 100% !important;
+  height: 2rem !important;
+  min-height: 2rem !important;
+  font-size: 0.6875rem !important;
+  line-height: 1.15;
+  padding-inline: 0.4rem !important;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  position: relative;
+  z-index: 1;
+}
+
+/* Product page buy box: smaller full-width button, never cover the price */
+aside .product-card-add,
+.product-card-add.h-12,
+a.product-card-add.h-12,
+.pdp-buy-box .product-card-add {
+  height: 2.25rem !important;
+  min-height: 2.25rem !important;
+  max-height: 2.35rem;
+  width: 100% !important;
+  max-width: 100%;
+  font-size: 0.75rem !important;
+  line-height: 1.2;
+  padding: 0 0.6rem !important;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  position: relative;
+  z-index: 0;
+}
+
+aside .text-3xl,
+.pdp-buy-box .text-3xl {
+  position: relative;
+  z-index: 1;
+}
+
+@media (max-width: 639px) {
+  .product-card .product-card-add:not(.h-7):not(.w-7) {
+    height: 1.85rem !important;
+    min-height: 1.85rem !important;
+    font-size: 0.625rem !important;
+  }
+
+  aside .product-card-add,
+  .product-card-add.h-12,
+  a.product-card-add.h-12,
+  .pdp-buy-box .product-card-add {
+    height: 2.125rem !important;
+    min-height: 2.125rem !important;
+    font-size: 0.6875rem !important;
+    padding-inline: 0.45rem !important;
+  }
+}

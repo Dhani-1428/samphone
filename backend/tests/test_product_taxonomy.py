@@ -1,4 +1,4 @@
-from product_taxonomy import assign_taxonomy, validate_taxonomy
+from product_taxonomy import assign_taxonomy, public_taxonomy, validate_taxonomy
 
 
 def test_parts_not_accessories():
@@ -39,6 +39,12 @@ def test_validate_rejects_typos():
         pass
     validate_taxonomy("parts", "screens")
     validate_taxonomy("accessories", "cases")
+    validate_taxonomy("tools", "repair-tools")
+    try:
+        validate_taxonomy("tools", "holders")
+        assert False
+    except ValueError:
+        pass
 
 
 def test_oem_back_cover_housing_is_parts():
@@ -72,16 +78,35 @@ def test_cable_vs_port():
     assert port["top"] == "parts" and port["sub"] == "charging-ports"
 
 
-def test_oem_camera_lens_are_parts_packaged_protectors_are_accessories():
+def test_open_camera_lenses_are_parts_boxed_kits_are_accessories():
     for title in (
-        "IPHONE 18 PRO MAX CAMERA LENS",
         "XIAOMI MI 10 LITE 5G CAMERA LENS BLACK",
         "Xiaomi Mi 10 Lite 5g Camera Lens Black",
         "SAMSUNG A04S/A047 CAMERA LENS BLACK",
+        "SAMSUNG GALAXY S24 FE/S721 CAMERA LENS BLACK",
+        "IPHONE 17 PRO MAX CAMERA LENS PACK",
+        "IPHONE 16 PRO MAX CAMERA LENS PACK",
+        "IPHONE 15 CAMERA LENS PACK",
+        "SAMSUNG A04S CAMERA LENS PACK",
     ):
         asg = assign_taxonomy(title=title, category="Accessories")
         assert asg["top"] == "parts", title
         assert asg["sub"] == "cameras", title
+    packed = assign_taxonomy(
+        title="IPHONE 18 PRO MAX CAMERA LENS - Blue",
+        category="Phone Parts",
+        wc_id=53327,
+        image="https://www.samphone.pt/wp-content/uploads/2026/09/blue-2.png",
+    )
+    assert packed["top"] == "accessories"
+    assert packed["reason"] == "camera-lens-packed"
+    bare = assign_taxonomy(
+        title="SAMSUNG A07/A075 CAMERA LENS BLACK",
+        category="Phone Parts",
+        wc_id=38080,
+    )
+    assert bare["top"] == "parts"
+    assert bare["sub"] == "cameras"
     for title in (
         "XIAOMI MI 10 LITE 5G BACK COVER DREAM WHITE",
         "XIAOMI MI 10 LITE 5G BACK COVER COSMIC GRAY",
@@ -94,8 +119,24 @@ def test_oem_camera_lens_are_parts_packaged_protectors_are_accessories():
     # Internal camera modules remain Parts.
     rear = assign_taxonomy(title="iPhone 15 Pro Max Rear Camera")
     assert rear["top"] == "parts" and rear["sub"] == "cameras"
-    # Packaged retail kits stay Accessories.
+    # Packaged retail kits / protectors / covers stay Accessories.
     kit = assign_taxonomy(title="Xiaomi Mi 10 Lite 5G Camera Lens 3-IN-1", category="Phone Parts")
     assert kit["top"] == "accessories"
-    pack = assign_taxonomy(title="iPhone 15 Camera Lens Protector Pack")
-    assert pack["top"] == "accessories"
+    protector = assign_taxonomy(title="iPhone 15 Camera Lens Protector Pack")
+    assert protector["top"] == "accessories"
+    boxed = assign_taxonomy(title="Samsung S24 Camera Lens Cover Black")
+    assert boxed["top"] == "accessories"
+    with_box = assign_taxonomy(title="IPHONE 16 CAMERA LENS WITH BOX", category="Phone Parts")
+    assert with_box["top"] == "accessories"
+    packaging = assign_taxonomy(title="SAMSUNG A56 CAMERA LENS PACKAGING BLACK", category="Phone Parts")
+    assert packaging["top"] == "accessories"
+
+
+def test_stored_tools_taxonomy_is_kept():
+    asg = public_taxonomy(
+        title="Precision Screwdriver Set",
+        stored_top="tools",
+        stored_sub="repair-tools",
+    )
+    assert asg["top"] == "tools"
+    assert asg["sub"] == "repair-tools"

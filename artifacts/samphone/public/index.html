@@ -1,0 +1,203 @@
+<!DOCTYPE html>
+<html lang="en" style="color-scheme: light dark">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1" />
+    <meta name="color-scheme" content="light dark" />
+    <script>
+      (function () {
+        // Chrome 69 (Android emulator Google APIs) shims
+        if (typeof globalThis === "undefined") {
+          window.globalThis = window;
+        }
+        if (typeof queueMicrotask !== "function") {
+          window.queueMicrotask = function (cb) {
+            Promise.resolve()
+              .then(cb)
+              .catch(function (e) {
+                setTimeout(function () {
+                  throw e;
+                }, 0);
+              });
+          };
+        }
+        if (typeof Object.fromEntries !== "function") {
+          Object.fromEntries = function (iterable) {
+            return Array.from(iterable).reduce(function (obj, entry) {
+              obj[entry[0]] = entry[1];
+              return obj;
+            }, {});
+          };
+        }
+        if (typeof Object.hasOwn !== "function") {
+          Object.hasOwn = function (obj, prop) {
+            return Object.prototype.hasOwnProperty.call(obj, prop);
+          };
+        }
+        if (typeof Promise.allSettled !== "function") {
+          Promise.allSettled = function (promises) {
+            return Promise.all(
+              Array.from(promises).map(function (p) {
+                return Promise.resolve(p).then(
+                  function (value) {
+                    return { status: "fulfilled", value: value };
+                  },
+                  function (reason) {
+                    return { status: "rejected", reason: reason };
+                  }
+                );
+              })
+            );
+          };
+        }
+        if (!Array.prototype.flat) {
+          Array.prototype.flat = function (depth) {
+            depth = depth === undefined ? 1 : Math.floor(depth);
+            if (depth < 1) return Array.prototype.slice.call(this);
+            return Array.prototype.reduce.call(
+              this,
+              function (acc, val) {
+                return acc.concat(
+                  Array.isArray(val) ? val.flat(depth - 1) : val
+                );
+              },
+              []
+            );
+          };
+        }
+        if (!Array.prototype.flatMap) {
+          Array.prototype.flatMap = function (fn, thisArg) {
+            return Array.prototype.map.call(this, fn, thisArg).flat();
+          };
+        }
+        if (!String.prototype.replaceAll) {
+          String.prototype.replaceAll = function (search, replacement) {
+            if (Object.prototype.toString.call(search) === "[object RegExp]") {
+              if (!search.global) {
+                throw new TypeError(
+                  "String.prototype.replaceAll called with a non-global RegExp"
+                );
+              }
+              return this.replace(search, replacement);
+            }
+            return this.split(String(search)).join(String(replacement));
+          };
+        }
+        if (!Array.prototype.at) {
+          Array.prototype.at = function (n) {
+            n = Math.trunc(n) || 0;
+            if (n < 0) n += this.length;
+            if (n < 0 || n >= this.length) return undefined;
+            return this[n];
+          };
+        }
+        if (!String.prototype.at) {
+          String.prototype.at = Array.prototype.at;
+        }
+        if (typeof structuredClone !== "function") {
+          window.structuredClone = function (v) {
+            return JSON.parse(JSON.stringify(v));
+          };
+        }
+        try {
+          var __t = localStorage.getItem("samphone-theme");
+          if (__t !== "dark" && __t !== "light") __t = "light";
+          document.documentElement.classList.toggle("dark", __t === "dark");
+          document.documentElement.style.colorScheme = __t;
+          localStorage.setItem("samphone-theme", __t);
+        } catch (e) {}
+      })();
+    </script>
+    <title>SAMPHONE — Smartphones and accessories in Lisbon</title>
+    <meta name="description" content="Buy smartphones, tablets, screens, and accessories from SAMPHONE in Lisbon. Online shop, business wholesale, DPD delivery, and in-store pickup on Rua da Palma." />
+    <meta name="robots" content="noindex, nofollow" />
+    <meta name="author" content="SAMPHONE" />
+    <meta name="geo.region" content="PT-11" />
+    <meta name="geo.placename" content="Lisboa" />
+    <meta name="theme-color" content="#1B6BFF" />
+    <link rel="canonical" href="https://www.samphone.pt/" />
+    <link rel="alternate" hreflang="x-default" href="https://www.samphone.pt/" />
+    <link rel="alternate" hreflang="en" href="https://www.samphone.pt/" />
+    <link rel="alternate" hreflang="pt" href="https://www.samphone.pt/" />
+    <meta property="og:site_name" content="SAMPHONE" />
+    <meta property="og:title" content="SAMPHONE — Smartphones and accessories in Lisbon" />
+    <meta property="og:description" content="Smartphones, tablets, and accessories in Lisbon. Shop online or visit Rua da Palma N.221-223." />
+    <meta property="og:url" content="https://www.samphone.pt/" />
+    <meta property="og:type" content="website" />
+    <meta property="og:locale" content="en_PT" />
+    <meta property="og:locale:alternate" content="pt_PT" />
+    <meta property="og:image" content="https://www.samphone.pt/opengraph.jpg" />
+    <meta property="og:image:width" content="1200" />
+    <meta property="og:image:height" content="630" />
+    <meta name="twitter:card" content="summary_large_image" />
+    <meta name="twitter:title" content="SAMPHONE — Smartphones and accessories in Lisbon" />
+    <meta name="twitter:description" content="Smartphones, tablets, and accessories in Lisbon. Shop online or visit Rua da Palma." />
+    <meta name="twitter:image" content="https://www.samphone.pt/opengraph.jpg" />
+    <link rel="icon" type="image/png" sizes="128x128" href="/favicon.png?v=5" />
+    <link rel="apple-touch-icon" href="/apple-touch-icon.png?v=5" />
+    <link rel="manifest" href="/manifest.webmanifest" />
+    <script type="application/ld+json" id="samphone-ld-org">
+      {"@context":"https://schema.org","@type":["Organization","ElectronicsStore","LocalBusiness"],"name":"SAMPHONE","legalName":"RECURSÓBVIO – UNIPESSOAL LDA","url":"https://www.samphone.pt","logo":"https://www.samphone.pt/samphone-logo.png","image":"https://www.samphone.pt/opengraph.jpg","email":"samphone.pt@gmail.com","telephone":"+351 937 119 295","address":{"@type":"PostalAddress","streetAddress":"Rua da Palma N.221-223","addressLocality":"Lisboa","postalCode":"1100-391","addressCountry":"PT"},"sameAs":["https://www.tiktok.com/@samphone.pt","https://www.instagram.com/samphone.pt"],"priceRange":"€€","areaServed":["PT","EU"]}
+    </script>
+    <script type="application/ld+json" id="samphone-ld-website">
+      {"@context":"https://schema.org","@type":"WebSite","name":"SAMPHONE","url":"https://www.samphone.pt","potentialAction":{"@type":"SearchAction","target":"https://www.samphone.pt/search?q={search_term_string}","query-input":"required name=search_term_string"}}
+    </script>
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      rel="stylesheet"
+      href="https://fonts.googleapis.com/css2?family=Lato:ital,wght@0,400;0,700;0,900;1,400;1,700&family=Open+Sans:ital,wght@0,300;0,400;0,500;0,600;0,700;0,800;1,400&family=Roboto:wght@400;500;600;700;900&display=swap"
+      media="print"
+      onload="this.media='all'"
+    />
+    <noscript>
+      <link
+        rel="stylesheet"
+        href="https://fonts.googleapis.com/css2?family=Lato:ital,wght@0,400;0,700;0,900;1,400;1,700&family=Open+Sans:ital,wght@0,300;0,400;0,500;0,600;0,700;0,800;1,400&family=Roboto:wght@400;500;600;700;900&display=swap"
+      />
+    </noscript>
+    <script>
+      (function () {
+        var path = (location.pathname || "/").replace(/\/$/, "") || "/";
+        if (path !== "/") return;
+        try {
+          if (localStorage.getItem("samphone-api-jwt") || sessionStorage.getItem("samphone-api-jwt")) return;
+        } catch (e) {
+          return;
+        }
+        function get(url) {
+          return fetch(url, { headers: { Accept: "application/json" } }).then(function (res) {
+            return res.ok ? res.json() : null;
+          }).catch(function () {
+            return null;
+          });
+        }
+        window.__SAMPHONE_PREFETCH__ = {
+          rails: get("/cloud-api/home-rails?part=all&limit=18"),
+          banners: get("/cloud-api/banners?limit=8"),
+          featured: get("/cloud-api/featured?limit=18"),
+        };
+      })();
+    </script>
+    <script type="module" crossorigin src="/assets/index-C0r9tieV-open25r3-stable2k13.js?v=stable2k13"></script>
+    <link rel="modulepreload" crossorigin href="/assets/react-sVsCwg5q.js">
+    <link rel="modulepreload" crossorigin href="/assets/clerk-noclerk-stable2k9.js">
+    <link rel="modulepreload" crossorigin href="/assets/react-dom-h-RguuhH.js">
+    <link rel="modulepreload" crossorigin href="/assets/icons-B9_8PME7.js">
+<link rel="modulepreload" crossorigin href="/assets/radix-umKkUU-Y.js">
+    <link rel="modulepreload" crossorigin href="/assets/query-hxYgdSR9.js">
+    <link rel="modulepreload" crossorigin href="/assets/motion-BtKoHOlg.js">
+    <link rel="stylesheet" crossorigin href="/assets/index-BlMVVH5u.css">
+    <link rel="stylesheet" href="/assets/cart-btn-fit-20261229h.css?v=20261229cart8" />
+      <link rel="stylesheet" href="/assets/theme-toggle-20261224theme5.css?v=20261224theme5" />
+      <link rel="stylesheet" href="/assets/dark-mode-text.css?v=20261228scrollfix1" />
+        <link rel="stylesheet" href="/assets/nav-new-btn-pulse-stable2k5.css?v=stable2k5" />
+<link rel="stylesheet" href="/assets/scroll-reveal-stable2.css?v=stable2k4" />
+  </head>
+  <body>
+    <div id="root"></div>
+      <script defer src="/assets/theme-toggle-20261225stable1.js?v=20261225stable1"></script>
+      <script defer src="/assets/new-badge-20261229.js?v=20261229new1"></script>
+      <script defer src="/assets/portugal-pt-20261229.js?v=20261229pt8"></script>
+  </body>
+</html>

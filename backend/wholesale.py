@@ -128,13 +128,16 @@ def is_accessory_for_public_pricing(product: Optional[dict]) -> bool:
         return True
 
     cat = (product.get("category") or "").strip()
+    leaf = (product.get("leaf_category") or product.get("part_type") or "").strip()
+    leaf_l = leaf.lower()
+    # Packed retail lenses move to Accessories, but the Camera Lens leaf keeps parts pricing.
+    if leaf_l in {"camera lens", "camera lens pack"}:
+        return False
     if cat in _PUBLIC_BAND_CATEGORIES:
         return True
     if cat == "Smartphones":
         return False
 
-    leaf = (product.get("leaf_category") or product.get("part_type") or "").strip()
-    leaf_l = leaf.lower()
 
     # Screwdrivers, openers, kits — public bands even if leaf/category is mis-tagged.
     if leaf_l in {"repair tools", "repairing tools", "laptop tools"}:
@@ -329,6 +332,14 @@ def is_business_account(user: Optional[dict]) -> bool:
     if status == "pending" and (account == "b2b" or business):
         return True
     return False
+
+
+def preserve_business_account_type(user: Optional[dict], preferred: str = "b2b") -> str:
+    """Keep existing dealers as B2B when Clerk sync supplies a weaker account type."""
+    if is_business_account(user):
+        return "b2b"
+    raw = str(preferred or "b2c").strip().lower()
+    return raw if raw in {"b2b", "b2c"} else "b2c"
 
 
 def is_wholesale_approved(user: Optional[dict]) -> bool:

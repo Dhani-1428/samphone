@@ -2,9 +2,8 @@ import { useEffect, useState, type MouseEvent } from "react";
 import {
   AlertCircle,
   Heart,
-  ShoppingBag,
 } from "lucide-react";
-import { Link, useLocation } from "wouter";
+import { Link } from "wouter";
 import type { WooProduct } from "@/lib/woocommerce";
 import { catalogInStock, catalogMaxQty, getPrimaryImageUrl, wooCartKey, wooProductHref } from "@/lib/woocommerce";
 import { cn } from "@/lib/utils";
@@ -19,6 +18,8 @@ import { CardQtyStepper } from "@/components/ProductCartControls";
 import NotifyMeButton from "@/components/NotifyMeButton";
 import AdminStockToggle from "@/components/AdminStockToggle";
 import { hideStoreCart } from "@/lib/storefront-preview";
+import { prefetchWooProduct } from "@/lib/product-preview-cache";
+import { prefetchPath } from "@/lib/route-pages";
 
 const PLACEHOLDER =
   "data:image/svg+xml," +
@@ -36,12 +37,12 @@ export default function WooProductCard({ product, priceUnavailableLabel, compact
   const [imgOk, setImgOk] = useState(true);
   const { user } = useAuth();
   const { t } = useLang();
-  const [loc] = useLocation();
   const { has: wishHas, toggle: wishToggle } = useWishlist();
-  const { displayFormatted, hasCustomPrice, catalogCents } = useCustomerProductPrice(product);
+  const { displayFormatted, hasCustomPrice, catalogCents, discountPercent, baseFormatted } =
+    useCustomerProductPrice(product);
   const showPrice = catalogCents > 0 || hasCustomPrice;
   const canBuyDealer = !product.dealerOnly || seesWholesalePrices(user);
-  const imageUrl = getPrimaryImageUrl(product);
+  const imageUrl = getPrimaryImageUrl(product, { size: "card" });
   const productHref = wooProductHref(product.id);
   const cartKey = wooCartKey(product.id);
   const wishKey = `woo:${product.id}`;
@@ -53,10 +54,9 @@ export default function WooProductCard({ product, priceUnavailableLabel, compact
     setInStock(listedInStock);
   }, [listedInStock, product.id]);
   const hideCart = hideStoreCart();
-  const canAdd = Boolean((user || hideCart) && showPrice && canBuyDealer);
-  const showLoginBuy = Boolean(!user && !hideCart && canBuyDealer);
+  // Guests can add to cart at retail; B2B/dealer-only SKUs still need approved wholesale.
+  const canAdd = Boolean(showPrice && canBuyDealer);
   const priceLabel = showPrice ? displayFormatted : null;
-  const loginHref = `/login?next=${encodeURIComponent(loc)}`;
 
   const toggleWish = (e: MouseEvent) => {
     e.preventDefault();
@@ -84,17 +84,45 @@ export default function WooProductCard({ product, priceUnavailableLabel, compact
           <Heart className={cn("h-4 w-4", wishlisted ? "fill-brand text-brand" : "")} strokeWidth={2.2} />
         </button>
 
-        <Link href={productHref} className="absolute inset-0 z-10 flex items-center justify-center overflow-hidden bg-white">
+        <Link
+          href={productHref}
+          className="absolute inset-0 z-10 flex items-center justify-center overflow-hidden bg-white"
+          onMouseEnter={() => {
+            prefetchPath(productHref);
+            prefetchWooProduct(product.id);
+          }}
+          onFocus={() => {
+            prefetchPath(productHref);
+            prefetchWooProduct(product.id);
+          }}
+        >
           <CatalogImage
             key={imageUrl || "placeholder"}
             src={imgOk && imageUrl ? imageUrl : PLACEHOLDER}
-            alt={product.images?.[0]?.alt || product.name}
+            alt={
+              imageUrl
+                ? (() => {
+                    const alt = product.images?.[0]?.alt?.trim() || "";
+                    return alt && !/placeholder|awaiting product image/i.test(alt) ? alt : title;
+                  })()
+                : title
+            }
             className="h-full w-full object-contain object-center"
-            loading="eager"
+            loading="lazy"
             decoding="async"
+            fetchPriority="low"
+            width={300}
+            height={300}
+            sizes="(max-width: 640px) 45vw, 200px"
             onError={() => setImgOk(false)}
           />
         </Link>
+
+        {product.newArrival ? (
+          <span className="pointer-events-none absolute left-1.5 top-1.5 z-20 max-w-[calc(100%-2.75rem)] bg-brand px-1.5 py-0.5 text-[10px] font-bold uppercase leading-tight tracking-wide text-white">
+            {t("badge_new")}
+          </span>
+        ) : null}
 
         {!inStock ? (
           <div className="pointer-events-none absolute inset-0 z-[15] flex items-center justify-center bg-black/20">
@@ -111,10 +139,25 @@ export default function WooProductCard({ product, priceUnavailableLabel, compact
           compact ? "px-1.5 pb-1.5 pt-1" : "px-2 pb-1.5 pt-1 sm:px-2.5",
         )}
       >
-        <div className="flex h-7 shrink-0 items-center justify-between gap-1">
+        <div className="product-card-buy flex flex-row items-center justify-between gap-1.5">
+        <div className="flex min-h-7 min-w-0 flex-1 items-center">
           {showPrice && priceLabel ? (
             <span className="product-card-price min-w-0 tabular-nums leading-none">
-              {priceLabel}
+              <span className="flex min-w-0 flex-col gap-0.5">
+                <span className="flex min-w-0 items-baseline gap-1.5">
+                  <span className="truncate">{priceLabel}</span>
+                  {hasCustomPrice && discountPercent != null && discountPercent > 0 ? (
+                    <span className="shrink-0 text-[11px] font-semibold text-emerald-700">
+                      −{discountPercent}%
+                    </span>
+                  ) : null}
+                </span>
+                {hasCustomPrice && baseFormatted ? (
+                  <span className="truncate text-[11px] font-medium text-neutral-400 line-through">
+                    {baseFormatted}
+                  </span>
+                ) : null}
+              </span>
             </span>
           ) : (
             <span className="inline-flex min-w-0 shrink items-center gap-1 truncate text-[13px] font-medium text-neutral-800">
@@ -122,32 +165,26 @@ export default function WooProductCard({ product, priceUnavailableLabel, compact
               <span className="truncate">{priceUnavailableLabel}</span>
             </span>
           )}
-          {hideCart || inStock ? (
-            canAdd || hideCart ? (
-              <CardQtyStepper
-                cartKey={cartKey}
-                minQty={product.minOrderQty ?? 1}
-                iconOnly
-                inStock={inStock}
-                maxQty={catalogMaxQty(product)}
-                productId={String(product.cloudId || product.id)}
-              />
-            ) : showLoginBuy ? (
-              <Link
-                href={loginHref}
-                className="product-card-add flex h-7 w-7 shrink-0 items-center justify-center transition-colors hover:bg-[#1a4499]"
-                aria-label={t("addToCart")}
-              >
-                <ShoppingBag className="h-4 w-4" strokeWidth={2} />
-              </Link>
-            ) : null
-          ) : hideCart ? (
-            <span className="shrink-0 text-[10px] font-bold uppercase tracking-wide text-amber-700">
-              {t("pdp_out_of_stock")}
-            </span>
-          ) : (
-            <NotifyMeButton productId={String(product.cloudId || product.id)} />
-          )}
+        </div>
+
+        {hideCart || inStock ? (
+          canAdd || hideCart ? (
+            <CardQtyStepper
+              cartKey={cartKey}
+              minQty={product.minOrderQty ?? 1}
+              inStock={inStock}
+              maxQty={catalogMaxQty(product)}
+              productId={String(product.cloudId || product.id)}
+              compact
+            />
+          ) : null
+        ) : hideCart ? (
+          <span className="shrink-0 text-[10px] font-bold uppercase tracking-wide text-amber-700">
+            {t("pdp_out_of_stock")}
+          </span>
+        ) : (
+          <NotifyMeButton productId={String(product.cloudId || product.id)} />
+        )}
         </div>
 
         <AdminStockToggle

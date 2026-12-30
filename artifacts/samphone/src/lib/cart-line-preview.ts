@@ -53,7 +53,7 @@ export function buildCartLinePreview(
       cartKey,
       qty,
       name: w?.name ?? `Product #${wooKey.id}`,
-      img: swatch?.image || (w ? getPrimaryImageUrl(w) : null),
+      img: swatch?.image || (w ? getPrimaryImageUrl(w, { size: "thumb" }) : null),
       href,
       unitPrice: unit,
       isWoo: true,

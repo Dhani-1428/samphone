@@ -8,7 +8,6 @@ import {
   type CarouselApi,
 } from "@/components/ui/carousel";
 import {
-  SITE_HOME_BANNERS,
   SITE_HOME_LOCAL_BANNERS,
   SITE_HOME_REPLACED_BANNER_URLS,
   siteHomeBannerUrl,
@@ -22,7 +21,13 @@ import CatalogImage from "@/components/CatalogImage";
 type Slide = { key: string; src: string; alt: string };
 
 const REPLACED = new Set(SITE_HOME_REPLACED_BANNER_URLS.map((u) => u.toLowerCase()));
-const LOCAL_SRCS = new Set(SITE_HOME_BANNERS);
+
+function bannerFile(src: string): string {
+  const path = src.split("?")[0] || src;
+  return (path.split("/").pop() || path).toLowerCase();
+}
+
+const LOCAL_FILES = new Set(SITE_HOME_LOCAL_BANNERS.map((b) => b.file.toLowerCase()));
 
 function localSlides(lang: string): Slide[] {
   return SITE_HOME_LOCAL_BANNERS.map((b) => ({
@@ -48,7 +53,10 @@ function isReplacedBanner(src: string): boolean {
 function withLocalFirst(slides: Slide[], lang: string): Slide[] {
   const locals = localSlides(lang);
   const rest = slides.filter(
-    (s) => !LOCAL_SRCS.has(s.src) && !locals.some((l) => l.key === s.key || l.src === s.src) && !isReplacedBanner(s.src),
+    (s) =>
+      !LOCAL_FILES.has(bannerFile(s.src)) &&
+      !locals.some((l) => l.key === s.key || bannerFile(l.src) === bannerFile(s.src)) &&
+      !isReplacedBanner(s.src),
   );
   return [...locals, ...rest];
 }
@@ -73,6 +81,7 @@ export default function Hero() {
   const { user } = useAuth();
   const audience = pricingAudience(user);
   const [api, setApi] = useState<CarouselApi>();
+  const [index, setIndex] = useState(0);
   const [slides, setSlides] = useState<Slide[]>(() => {
     const cached = readStorefrontHome();
     if (cached?.banners.length) return slidesFromBanners(cached.banners, lang);
@@ -96,9 +105,25 @@ export default function Hero() {
 
   useEffect(() => {
     if (!api) return;
-    const id = window.setInterval(() => api.scrollNext(), 5500);
+    api.reInit();
+    const sync = () => setIndex(api.selectedScrollSnap());
+    sync();
+    api.on("select", sync);
+    api.on("reInit", sync);
+    return () => {
+      api.off("select", sync);
+      api.off("reInit", sync);
+    };
+  }, [api, slides]);
+
+  useEffect(() => {
+    if (!api || slides.length < 2) return;
+    const id = window.setInterval(() => {
+      if (document.hidden) return;
+      api.scrollNext();
+    }, 4000);
     return () => window.clearInterval(id);
-  }, [api]);
+  }, [api, slides.length]);
 
   return (
     <section id="home" data-scroll-reveal="off" className="bg-background">
@@ -118,17 +143,36 @@ export default function Hero() {
                     alt={slide.alt}
                     className="absolute inset-0 block h-full w-full object-contain object-center [image-rendering:auto]"
                     decoding="async"
-                    fetchPriority={i === 0 ? "high" : "low"}
-                    loading={i === 0 ? "eager" : "lazy"}
+                    fetchPriority={i === 0 ? "high" : "auto"}
+                    loading="eager"
                     sizes="(min-width: 1280px) 2560px, 200vw"
                   />
                 </div>
               </CarouselItem>
             ))}
           </CarouselContent>
-          <CarouselPrevious className="left-3 top-1/2 z-20 h-10 w-10 -translate-y-1/2 rounded-full border-0 bg-white text-navy shadow-md hover:bg-white dark:bg-card dark:text-foreground md:left-5" />
-          <CarouselNext className="right-3 top-1/2 z-20 h-10 w-10 -translate-y-1/2 rounded-full border-0 bg-white text-navy shadow-md hover:bg-white dark:bg-card dark:text-foreground md:right-5" />
+          <CarouselPrevious className="left-3 top-1/2 z-20 hidden h-10 w-10 -translate-y-1/2 rounded-full border-0 bg-white text-navy shadow-md hover:bg-white dark:bg-card dark:text-foreground md:inline-flex md:left-5" />
+          <CarouselNext className="right-3 top-1/2 z-20 hidden h-10 w-10 -translate-y-1/2 rounded-full border-0 bg-white text-navy shadow-md hover:bg-white dark:bg-card dark:text-foreground md:inline-flex md:right-5" />
         </Carousel>
+        {slides.length > 1 ? (
+          <div className="mt-2 flex items-center justify-center gap-1.5 md:hidden" role="tablist" aria-label="Homepage banners">
+            {slides.map((slide, i) => (
+              <button
+                key={slide.key}
+                type="button"
+                role="tab"
+                aria-selected={i === index}
+                aria-label={slide.alt}
+                className={
+                  i === index
+                    ? "h-2 w-5 rounded-full bg-[#f59e0b]"
+                    : "h-2 w-2 rounded-full bg-slate-300"
+                }
+                onClick={() => api?.scrollTo(i)}
+              />
+            ))}
+          </div>
+        ) : null}
       </div>
     </section>
   );

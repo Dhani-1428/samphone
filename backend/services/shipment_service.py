@@ -23,6 +23,7 @@ from integrations.dpd.schemas import (
     DPDCountry,
     DPDLabelFormat,
     DPDRecipient,
+    DPDRecipientPickupStore,
     DPDSender,
     DPDShipmentRequest,
     DPDShipper,
@@ -128,9 +129,35 @@ def _map_dpd_http_error(exc: DPDApiError) -> HTTPException:
     return HTTPException(status_code=502, detail="Shipping provider error")
 
 
+def _order_pickup_point(order: dict) -> Optional[dict]:
+    """Return the selected DPD Ponto when this order is a pickup-point delivery."""
+    method = str((order or {}).get("shipping_method") or "").strip().lower()
+    raw = (order or {}).get("dpd_ponto") if isinstance((order or {}).get("dpd_ponto"), dict) else None
+    if not raw:
+        try:
+            from integrations.dpd.pickup_points import parse_ponto_from_notes
+
+            raw = parse_ponto_from_notes(str((order or {}).get("notes") or ""))
+        except Exception:
+            raw = None
+    if method not in {"dpd_ponto", "dpd_point", "ponto"} and not raw:
+        return None
+    if not isinstance(raw, dict):
+        return None
+    try:
+        from integrations.dpd.pickup_points import is_valid_ponto_id, normalize_ponto_id
+    except Exception:
+        return None
+    ponto_id = normalize_ponto_id(str(raw.get("id") or ""))
+    if not is_valid_ponto_id(ponto_id):
+        return None
+    return {**raw, "id": ponto_id}
+
+
 def build_dpd_payload(
     request: CreateShipmentRequest,
     settings: DPDSettings,
+    pickup_store: str = "",
 ) -> DPDShipmentRequest:
     country = (request.recipient_country or "PT").upper()[:2]
     country_obj = DPDCountry(id=country, iso2=country)
@@ -194,6 +221,14 @@ def build_dpd_payload(
             email=(request.recipient_email or None),
             save=False,
         ),
+        destinatario_usar_endereco_pickup=bool(pickup_store),
+        recipient_pickup_store=(
+            DPDRecipientPickupStore(number=pickup_store) if pickup_store else None
+        ),
+        pickup_store_name=(request.recipient_name[:32] if pickup_store else None),
+        pickup_store_mobile=(mobile[:9] if pickup_store else None),
+        pickup_store_mobile_code=(mobile_code[:4] if pickup_store else None),
+        pickup_store_email=(request.recipient_email or None) if pickup_store else None,
         encomenda_referencia=(request.reference or None),
         encomenda_observacao=(request.instructions or None),
         expedition_date=expedition,
@@ -207,6 +242,93 @@ def build_dpd_payload(
         ),
         etiqueta_formato=DPDLabelFormat(id=int(request.label_format)),
         pdf_response=True,
+    )
+
+
+_BLOCKED_OWNER_SHIP_STATUSES = frozenset(
+    {
+        "cancelled",
+        "canceled",
+        "refunded",
+        "failed",
+        "pending",
+        "pending-payment",
+        "checkout-draft",
+        "auto-draft",
+        "draft",
+    }
+)
+
+
+def user_can_access_order(order: Optional[dict], user: Optional[dict], *, write: bool = False) -> bool:
+    """Admin, or the customer who owns the order. A missing order is denied."""
+    if not order or not user:
+        return False
+    if str(user.get("role") or "") == "admin":
+        return True
+    uid = str(user.get("id") or "").strip()
+    order_uid = str(order.get("user_id") or "").strip()
+    owned = bool(uid and order_uid and order_uid not in {"0", "none", "null"} and uid == order_uid)
+    if not owned:
+        email = str(user.get("email") or "").strip().lower()
+        order_email = str(order.get("customer_email") or "").strip().lower()
+        owned = bool(email and order_email and email == order_email)
+    if not owned:
+        return False
+    if not write:
+        return True
+    status = str(order.get("status") or "").strip().lower()
+    if status.startswith("wc-"):
+        status = status[3:]
+    return status not in _BLOCKED_OWNER_SHIP_STATUSES
+
+
+async def require_shipment_access(
+    order_id: str,
+    user: dict,
+    *,
+    write: bool,
+    missing_detail: str,
+    app_db: Any = None,
+) -> dict:
+    db = app_db if app_db is not None else get_app_db()
+    order = await _load_order(order_id, db)
+    if not user_can_access_order(order, user, write=write):
+        raise HTTPException(status_code=404, detail=missing_detail)
+    if order is None:
+        raise HTTPException(status_code=404, detail=missing_detail)
+    return order
+
+
+def shipment_request_for_caller(
+    request: CreateShipmentRequest,
+    order: dict,
+    user: dict,
+) -> CreateShipmentRequest:
+    """Admins keep DPD recipient overrides. Customers ship only to the stored order address."""
+    if str((user or {}).get("role") or "") == "admin":
+        return request
+    name = str(order.get("full_name") or order.get("customer_name") or "").strip()
+    address = str(order.get("address") or "").strip()
+    city = str(order.get("city") or "").strip()
+    zip_code = str(order.get("postal_code") or "").strip()
+    phone = str(order.get("phone") or "").strip()
+    email = str(order.get("customer_email") or "").strip() or None
+    country = str(order.get("country") or order.get("shipping_country") or "PT").strip().upper()[:2] or "PT"
+    if len(country) != 2:
+        country = "PT"
+    if not (name and address and city and zip_code and phone):
+        raise HTTPException(status_code=422, detail="Order delivery details are incomplete")
+    return request.model_copy(
+        update={
+            "recipient_name": name[:32],
+            "recipient_address": address[:64],
+            "recipient_city": city[:26],
+            "recipient_zip_code": zip_code[:8],
+            "recipient_phone": phone[:20],
+            "recipient_email": email[:50] if email else None,
+            "recipient_country": country,
+        }
     )
 
 
@@ -248,8 +370,26 @@ async def create_shipment_for_order(
     if not order:
         raise HTTPException(status_code=404, detail="Order not found")
 
+    existing = db.get_shipment_by_order(request.order_id)
+    if existing and str(existing.get("status") or "") != "error" and existing.get("num_guia"):
+        return shipment_to_response(existing)
+
+    pickup = _order_pickup_point(order)
+    if pickup:
+        street = str(pickup.get("street") or order.get("address") or "").strip()
+        city = str(pickup.get("city") or order.get("city") or "").strip()
+        postcode = str(pickup.get("postcode") or order.get("postal_code") or "").strip()
+        if street and city and postcode:
+            request = request.model_copy(
+                update={
+                    "recipient_address": street[:64],
+                    "recipient_city": city[:26],
+                    "recipient_zip_code": postcode[:8],
+                }
+            )
+
     try:
-        payload = build_dpd_payload(request, settings)
+        payload = build_dpd_payload(request, settings, pickup_store=str((pickup or {}).get("id") or ""))
     except HTTPException:
         raise
     except ValueError as exc:

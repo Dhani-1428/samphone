@@ -7,11 +7,10 @@ import {
   Globe,
   Heart,
   LayoutGrid,
-  Moon,
   Phone,
   ShieldCheck,
   ShoppingBag,
-  Sun,
+  Sparkles,
   User,
   Wrench,
   X,
@@ -19,6 +18,7 @@ import {
 import AccessoryPageButtons from "@/components/AccessoryPageButtons";
 import BrandLogo from "@/components/BrandLogo";
 import SmartSearch from "@/components/SmartSearch";
+import ThemeToggle from "@/components/ThemeToggle";
 import { useAuth } from "@/contexts/AuthContext";
 import { isAdminRole, ADMIN_HOME } from "@/lib/admin-access";
 import { hideStoreCart } from "@/lib/storefront-preview";
@@ -209,8 +209,6 @@ export default function MobileNavDrawer({
   onClose,
   cartCount,
   wishlistCount,
-  theme,
-  onToggleTheme,
   brandGroups,
   extraModels = {},
 }: {
@@ -218,8 +216,6 @@ export default function MobileNavDrawer({
   onClose: () => void;
   cartCount: number;
   wishlistCount: number;
-  theme: string;
-  onToggleTheme: () => void;
   brandGroups: NavBrandGroup[];
   extraModels?: Record<string, string[]>;
 }) {
@@ -329,17 +325,28 @@ export default function MobileNavDrawer({
                 { href: "/cards", label: "Cards" },
                 { href: "/tools", label: "Tools" },
               ] as const
-            ).map((item) => (
-              <li key={item.href} className="border-b border-black/[0.06] last:border-b-0 dark:border-white/10">
-                <Link
-                  href={item.href}
-                  onClick={onClose}
-                  className="flex h-11 items-center px-4 text-[13px] font-bold uppercase tracking-normal text-black dark:text-white"
-                >
-                  {item.label}
-                </Link>
-              </li>
-            ))}
+            ).map((item) => {
+              const isNew = item.href === "/new";
+              return (
+                <li key={item.href} className="border-b border-black/[0.06] last:border-b-0 dark:border-white/10">
+                  <Link
+                    href={item.href}
+                    onClick={onClose}
+                    className={cn(
+                      "flex h-11 items-center gap-2 px-4 text-[13px] font-bold uppercase tracking-normal text-black dark:text-white",
+                      isNew && "samphone-new-btn nav-new-highlight--drawer",
+                    )}
+                  >
+                    {isNew ? (
+                      <span className="nav-new-highlight__icon inline-flex text-white" aria-hidden>
+                        <Sparkles className="h-4 w-4" strokeWidth={2.2} />
+                      </span>
+                    ) : null}
+                    {item.label}
+                  </Link>
+                </li>
+              );
+            })}
           </ul>
         </div>
 
@@ -481,28 +488,9 @@ export default function MobileNavDrawer({
           <ChevronRight className="h-4 w-4 text-slate-400" />
         </a>
 
-        <div className="flex h-12 items-center justify-between border-b border-black/[0.06] text-black dark:border-white/10 dark:text-white">
-          <span className="inline-flex items-center gap-3 text-[14px] font-semibold">
-            {theme === "dark" ? <Sun className="h-5 w-5" /> : <Moon className="h-5 w-5" />}
-            {t("nav_dark_mode")}
-          </span>
-          <button
-            type="button"
-            role="switch"
-            aria-checked={theme === "dark"}
-            onClick={onToggleTheme}
-            className={cn(
-              "relative h-6 w-11 rounded-full transition-colors",
-              theme === "dark" ? "bg-black" : "bg-slate-300",
-            )}
-          >
-            <span
-              className={cn(
-                "absolute top-0.5 h-5 w-5 rounded-full bg-white shadow-sm transition-all",
-                theme === "dark" ? "left-5" : "left-0.5",
-              )}
-            />
-          </button>
+        <div className="flex h-12 items-center justify-between gap-3 border-b border-black/[0.06] text-black dark:border-white/10 dark:text-white">
+          <span className="text-[14px] font-semibold">{t("nav_dark_mode")}</span>
+          <ThemeToggle className="shrink-0" />
         </div>
 
         <label className="flex h-12 w-full items-center justify-between text-black dark:text-white">

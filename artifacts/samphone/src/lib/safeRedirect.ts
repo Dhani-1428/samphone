@@ -11,7 +11,7 @@ export function nextPathFromSearch(search: string, fallback = "/"): string {
   return safeRedirectPath(new URLSearchParams(q).get("next"), fallback);
 }
 
-/** Post-OAuth landing that preserves B2B/B2C signup intent for clerk-sync. */
+/** Post-login landing that can preserve B2B/B2C signup intent. */
 export function authContinueHref(next: string, accountType?: "b2c" | "b2b"): string {
   const dest = safeRedirectPath(next, "/");
   const params = new URLSearchParams();

@@ -19,6 +19,16 @@ import {
   createNewArrivalsRequestState,
   fetchNewArrivalsShared,
 } from "./new-arrivals-request";
+import { createRequestCoalescer } from "./request-coalesce";
+
+const productListCoalescer = createRequestCoalescer<{
+  items: WooProduct[];
+  total: number;
+  hasMore: boolean;
+  rawCount: number;
+}>(5_000);
+const categoriesCoalescer = createRequestCoalescer<WooCategory[]>(30_000);
+const homeReadCoalescer = createRequestCoalescer<unknown>(15_000);
 
 export { catalogImageReferrerPolicy };
 
@@ -83,12 +93,24 @@ type ListEnvelope<T> = { items?: T[]; total?: number; has_more?: boolean };
 function formatFastApiError(text: string, status: number): string {
   const trimmed = text.trim();
   if (status === 429) return "Too many attempts. Please wait a minute and try again.";
+  if (status === 502 || status === 503 || status === 504) {
+    return "Service is temporarily busy. Please try again in a moment.";
+  }
+  if (status >= 500 || /^internal server error$/i.test(trimmed)) {
+    return "Something went wrong on the server. Please try again.";
+  }
   if (/^<!doctype html/i.test(trimmed) || /^<html/i.test(trimmed)) {
     return "The account service is temporarily unavailable. Please try again.";
   }
   try {
     const parsed = JSON.parse(trimmed) as { detail?: unknown };
-    if (typeof parsed.detail === "string" && parsed.detail.trim()) return parsed.detail;
+    if (typeof parsed.detail === "string" && parsed.detail.trim()) {
+      const d = parsed.detail.trim();
+      if (/paused after hostinger|max_connections_per_hour|temporarily busy/i.test(d)) {
+        return "Service is temporarily busy. Please try again in a moment.";
+      }
+      return d;
+    }
     if (Array.isArray(parsed.detail)) {
       return parsed.detail
         .map((row) => {
@@ -101,6 +123,9 @@ function formatFastApiError(text: string, status: number): string {
     }
   } catch {
     /* not JSON */
+  }
+  if (/failed to fetch|networkrequestfailed|load failed|network error/i.test(trimmed)) {
+    return "Network hiccup. Please try again.";
   }
   return trimmed || `Request failed with status ${status}`;
 }
@@ -116,8 +141,6 @@ function isPublicAuthPath(path: string): boolean {
     p === "/auth/login" ||
     p === "/auth/register" ||
     p === "/auth/admin-login" ||
-    p === "/auth/clerk-sync" ||
-    p === "/auth/clerk-bootstrap" ||
     p === "/auth/mfa/setup" ||
     p === "/auth/mfa/verify" ||
     p === "/auth/verify-email" ||
@@ -147,6 +170,10 @@ function cloudRequestUrls(path: string): string[] {
   const primary = path.startsWith("http") ? path : `${SAMPHONE_API_BASE}${suffix}`;
   const absolute = `${SAMPHONE_CLOUD_ORIGIN}/api${suffix}`;
   if (primary === absolute) return [primary];
+  // Auth reads/writes are same-origin via /cloud-api. Skipping the absolute
+  // /api fallback avoids CORS preflight doubling that trips nginx auth limits.
+  const bare = suffix.split("?")[0];
+  if (bare === "/auth/me" || bare.startsWith("/auth/")) return [primary];
   return [primary, absolute];
 }
 
@@ -486,6 +513,16 @@ function hashString(s: string): number {
   return h === 0 ? 1 : h;
 }
 
+function normalizeTitleKey(name: string): string {
+  return String(name || "")
+    .normalize("NFKD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, " ")
+    .trim()
+    .replace(/\s+/g, " ");
+}
+
 function mapItems(raw: unknown): WooProduct[] {
   const items = Array.isArray(raw)
     ? raw
@@ -494,12 +531,16 @@ function mapItems(raw: unknown): WooProduct[] {
       : [];
   const out: WooProduct[] = [];
   const seen = new Set<string>();
+  const seenTitle = new Set<string>();
   for (const row of items) {
     const p = mapCloudProduct(row as CloudProduct);
     if (!p) continue;
     const key = p.cloudId || `wc:${p.id}:${p.slug || p.name}`;
     if (seen.has(key)) continue;
+    const titleKey = normalizeTitleKey(p.name || "");
+    if (titleKey && seenTitle.has(titleKey)) continue;
     seen.add(key);
+    if (titleKey) seenTitle.add(titleKey);
     out.push(p);
   }
   return out;
@@ -517,19 +558,23 @@ export function clearNewArrivalsClientCache(): void {
   clearNewArrivalsRequestState(newArrivalsRequestState);
 }
 
-export async function fetchCloudNewArrivals(limit = 100): Promise<WooProduct[]> {
-  /** Admin-curated only — never fall back to newest catalog products. */
+export async function fetchCloudNewArrivals(limit = 200): Promise<WooProduct[]> {
+  /** Newest accessories/tools/cards auto; parts only when admin marks New. */
   try {
     return await fetchNewArrivalsShared(newArrivalsRequestState, limit, async (want) => {
       const items = mapItems(
         await cloudFetchJson<ListEnvelope<CloudProduct>>(`/new-arrivals?limit=${want}`),
       );
       return sortNewest(items).slice(0, want);
-    });
+    }, getStoredApiJwt() ? "auth" : "guest");
   } catch {
     // Allow a later caller to retry after a failed attempt (no sticky empty cache).
     return [];
   }
+}
+
+function catalogAudienceKey(): string {
+  return getStoredApiJwt() ? "auth" : "guest";
 }
 
 function takeGuestPrefetch(key: "rails" | "banners" | "featured"): Promise<unknown> | null {
@@ -537,25 +582,38 @@ function takeGuestPrefetch(key: "rails" | "banners" | "featured"): Promise<unkno
   const bag = window.__SAMPHONE_PREFETCH__;
   const pending = bag?.[key];
   if (!bag || !pending) return null;
-  delete bag[key];
   return pending;
 }
 
-export async function fetchCloudFeatured(limit = 24): Promise<WooProduct[]> {
+async function readGuestPrefetch(key: "rails" | "banners" | "featured"): Promise<unknown | null> {
+  const pending = takeGuestPrefetch(key);
+  if (!pending) return null;
   try {
-    let data: ListEnvelope<CloudProduct> | null = null;
-    if (limit === 18) {
-      const prefetched = await takeGuestPrefetch("featured");
-      if (prefetched && typeof prefetched === "object") data = prefetched as ListEnvelope<CloudProduct>;
-    }
-    if (!data) data = await cloudFetchJson<ListEnvelope<CloudProduct>>(`/featured?limit=${limit}`);
-    const items = mapItems(data);
-    if (items.length) return items;
+    const value = await pending;
+    return value && typeof value === "object" ? value : null;
   } catch {
-    /* /products still has the catalog when this route is 503 */
+    return null;
   }
-  const page = await fetchCloudProductList({ best_seller: "true" }, limit);
-  return page.items;
+}
+
+export async function fetchCloudFeatured(limit = 24): Promise<WooProduct[]> {
+  const cached = await homeReadCoalescer.run(`featured:${catalogAudienceKey()}:${limit}`, async () => {
+    try {
+      let data: ListEnvelope<CloudProduct> | null = null;
+      if (limit === 18) {
+        const prefetched = await readGuestPrefetch("featured");
+        if (prefetched && typeof prefetched === "object") data = prefetched as ListEnvelope<CloudProduct>;
+      }
+      if (!data) data = await cloudFetchJson<ListEnvelope<CloudProduct>>(`/featured?limit=${limit}`);
+      const items = mapItems(data);
+      if (items.length) return items;
+    } catch {
+      /* /products still has the catalog when this route is 503 */
+    }
+    const page = await fetchCloudProductList({ best_seller: "true" }, limit);
+    return page.items;
+  });
+  return cached as WooProduct[];
 }
 
 export async function fetchCloudHomeSeed(limit = 24): Promise<WooProduct[]> {
@@ -579,6 +637,7 @@ export async function fetchCloudHomeSeed(limit = 24): Promise<WooProduct[]> {
 }
 
 export async function fetchCloudCategories(): Promise<WooCategory[]> {
+  return categoriesCoalescer.run("categories", async () => {
   const data = await cloudFetchJson<ListEnvelope<CloudCategory>>("/categories");
   const items = data.items ?? [];
   return items
@@ -590,6 +649,7 @@ export async function fetchCloudCategories(): Promise<WooCategory[]> {
       parent: typeof c.parent === "number" ? c.parent : 0,
       count: typeof c.count === "number" ? c.count : 0,
     }));
+  });
 }
 
 
@@ -654,12 +714,15 @@ export async function fetchCloudBrandModels(brand: string): Promise<{ name: stri
 
 export async function fetchCloudBanners(): Promise<{ id: number; src: string; alt: string }[]> {
   type BannerRow = { id?: string | number; wc_id?: number; src?: string; image?: string; image_url?: string; title?: string };
-  let data: ListEnvelope<BannerRow> | null = null;
-  const prefetched = await takeGuestPrefetch("banners");
-  if (prefetched && typeof prefetched === "object") data = prefetched as ListEnvelope<BannerRow>;
-  if (!data) {
-    data = await cloudFetchJson<ListEnvelope<BannerRow>>("/banners");
-  }
+  const data = (await homeReadCoalescer.run(`banners:${catalogAudienceKey()}`, async () => {
+    let payload: ListEnvelope<BannerRow> | null = null;
+    const prefetched = await readGuestPrefetch("banners");
+    if (prefetched && typeof prefetched === "object") payload = prefetched as ListEnvelope<BannerRow>;
+    if (!payload) {
+      payload = await cloudFetchJson<ListEnvelope<BannerRow>>("/banners");
+    }
+    return payload;
+  })) as ListEnvelope<BannerRow>;
   const items = data.items ?? [];
   const out: { id: number; src: string; alt: string }[] = [];
   const seen = new Set<string>();
@@ -690,6 +753,7 @@ export async function fetchCloudProductList(
   query: Record<string, string>,
   limit = 16,
   init?: RequestInit,
+  opts?: { fresh?: boolean },
 ): Promise<{ items: WooProduct[]; total: number; hasMore: boolean; rawCount: number }> {
   const offset = query.offset ?? "0";
   const params = new URLSearchParams();
@@ -699,14 +763,23 @@ export async function fetchCloudProductList(
     if (k === "limit" || k === "offset") continue;
     if (v != null && v !== "") params.set(k, v);
   }
-  const data = await cloudFetchJson<ListEnvelope<CloudProduct>>(`/products?${params.toString()}`, init);
-  const rawCount = Array.isArray(data.items) ? data.items.length : 0;
-  const items = mapItems(data);
-  const total = typeof data.total === "number" ? data.total : items.length;
-  const offsetNum = Number.parseInt(offset, 10) || 0;
-  const hasMore =
-    data.has_more === true || (total > 0 && offsetNum + rawCount < total);
-  return { items, total, hasMore, rawCount };
+  const load = async () => {
+    const data = await cloudFetchJson<ListEnvelope<CloudProduct>>(`/products?${params.toString()}`, init);
+    const rawCount = Array.isArray(data.items) ? data.items.length : 0;
+    const items = mapItems(data);
+    const total = typeof data.total === "number" ? data.total : items.length;
+    const offsetNum = Number.parseInt(offset, 10) || 0;
+    const hasMore =
+      data.has_more === true || (total > 0 && offsetNum + rawCount < total);
+    return { items, total, hasMore, rawCount };
+  };
+  // Abortable callers keep their own request. Shared reads coalesce identical queries.
+  if (init) return load();
+  return productListCoalescer.run(
+    `${catalogAudienceKey()}:${params.toString()}`,
+    load,
+    opts?.fresh ? { fresh: true } : undefined,
+  );
 }
 
 export async function searchCloudProductsPage(
@@ -801,21 +874,6 @@ function parseAuthPayload(data: Record<string, unknown>, fallbackEmail: string, 
 
 export type CloudAuthSession = ReturnType<typeof parseAuthPayload>;
 
-export type ClerkSyncFields = {
-  name?: string;
-  email?: string;
-  account_type?: string;
-  phone?: string;
-  business_name?: string;
-  vat_number?: string;
-  business_type?: string;
-  company_address?: string;
-  address?: string;
-  city?: string;
-  postal_code?: string;
-  country?: string;
-};
-
 export class CloudMfaRequiredError extends Error {
   readonly mfaToken: string;
   readonly email: string;
@@ -828,7 +886,7 @@ export class CloudMfaRequiredError extends Error {
   }
 }
 
-/** Register/login/clerk-sync finished without an app JWT because the inbox is unverified. */
+/** Register/login finished without an app JWT because the inbox is unverified. */
 export class CloudEmailVerificationRequiredError extends Error {
   readonly email: string;
 
@@ -881,19 +939,21 @@ function emailFromVerificationError(error: unknown, fallbackEmail: string): stri
 }
 
 export async function cloudAuth(
-  path: "/auth/login" | "/auth/register" | "/auth/clerk-sync" | "/auth/admin-login",
+  path: "/auth/login" | "/auth/register" | "/auth/admin-login",
   body: Record<string, string | boolean | number | undefined>,
 ): Promise<CloudAuthSession> {
   const cleaned = Object.fromEntries(Object.entries(body).filter(([, v]) => v !== undefined && v !== ""));
   const email = typeof body.email === "string" ? body.email : "";
   const name = typeof body.name === "string" ? body.name : undefined;
+  const { getRecaptchaToken } = await import("@/lib/recaptcha");
+  const recaptcha_token = await getRecaptchaToken(path === "/auth/register" ? "register" : "login");
 
   let data: Record<string, unknown>;
   try {
     data = await cloudFetchJson<Record<string, unknown>>(path, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(cleaned),
+      body: JSON.stringify({ ...cleaned, recaptcha_token }),
     });
   } catch (error) {
     const pendingEmail = emailFromVerificationError(error, email);
@@ -920,43 +980,6 @@ export async function cloudAuth(
   }
   setStoredApiJwt(parsed.token);
   return parsed;
-}
-
-export async function clerkSync(clerkToken: string, extra?: ClerkSyncFields): Promise<CloudAuthSession> {
-  return cloudAuth("/auth/clerk-sync", {
-    clerk_token: clerkToken,
-    name: extra?.name,
-    email: extra?.email,
-    account_type: extra?.account_type,
-    phone: extra?.phone,
-    business_name: extra?.business_name,
-    vat_number: extra?.vat_number,
-    business_type: extra?.business_type,
-    company_address: extra?.company_address,
-    address: extra?.address,
-    city: extra?.city,
-    postal_code: extra?.postal_code,
-    country: extra?.country,
-  });
-}
-
-/** Backend API creates a Clerk user when client SignUp is stuck (email reserved, no User). */
-export async function clerkBootstrap(opts: {
-  email: string;
-  password: string;
-  name?: string;
-  unsafe_metadata?: Record<string, string>;
-}): Promise<{ created: boolean; exists: boolean; email: string }> {
-  return cloudFetchJson("/auth/clerk-bootstrap", {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({
-      email: opts.email.trim().toLowerCase(),
-      password: opts.password,
-      name: opts.name,
-      unsafe_metadata: opts.unsafe_metadata,
-    }),
-  });
 }
 
 export async function cloudMfaVerify(opts: {
@@ -1023,29 +1046,27 @@ export type ServerLogoutResult = {
  * Revoke the current FastAPI JWT via POST /auth/logout **before** clearing storage.
  * Does not clear local state — callers must clear after this returns.
  * Never reports serverRevoked=true unless the API succeeded or no token existed.
- * When a Clerk session token is available, send it so the API can revoke the sid
- * even if the Redis email→sid map was never populated.
+ * Website auth is JWT-only (Clerk is mobile-app only).
  */
-export async function revokeApiSession(opts?: { clerkToken?: string | null }): Promise<ServerLogoutResult> {
+export async function revokeApiSession(): Promise<ServerLogoutResult> {
   const jwt = getStoredApiJwt();
-  let clerkToken = typeof opts?.clerkToken === "string" ? opts.clerkToken.trim() : "";
-  if (!clerkToken) {
-    try {
-      const { getRegisteredClerkSessionToken } = await import("@/lib/session-signout");
-      clerkToken = (await getRegisteredClerkSessionToken()) || "";
-    } catch {
-      clerkToken = "";
-    }
-  }
-  if (!jwt && !clerkToken) return { serverRevoked: true };
+  if (!jwt) return { serverRevoked: true };
   try {
-    const headers: Record<string, string> = { "Content-Type": "application/json" };
-    if (jwt) headers.Authorization = `Bearer ${jwt}`;
-    await cloudFetchJson("/auth/logout", {
+    const headers: Record<string, string> = {
+      "Content-Type": "application/json",
+      Authorization: `Bearer ${jwt}`,
+    };
+    const data = await cloudFetchJson<{ ok?: boolean; revoked?: boolean }>("/auth/logout", {
       method: "POST",
       headers,
-      body: JSON.stringify(clerkToken ? { clerk_token: clerkToken } : {}),
+      body: JSON.stringify({}),
     });
+    if (data && data.revoked === false) {
+      return {
+        serverRevoked: false,
+        error: "Server did not confirm session revocation",
+      };
+    }
     return { serverRevoked: true };
   } catch (e) {
     const message =
@@ -1067,8 +1088,8 @@ export async function requestPasswordReset(email: string): Promise<void> {
 export async function verifyPasswordResetOtp(opts: {
   email: string;
   code: string;
-}): Promise<{ confirmToken: string; email: string }> {
-  const data = await cloudFetchJson<Record<string, unknown>>("/auth/password-reset/verify", {
+}): Promise<{ email: string }> {
+  await cloudFetchJson<Record<string, unknown>>("/auth/password-reset/verify", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({
@@ -1076,28 +1097,20 @@ export async function verifyPasswordResetOtp(opts: {
       code: opts.code.trim(),
     }),
   });
-  const confirmToken =
-    (typeof data.confirm_token === "string" && data.confirm_token) ||
-    (typeof data.confirmToken === "string" && data.confirmToken) ||
-    "";
-  if (!confirmToken) {
-    throw new WooCommerceFetchError("Invalid or expired verification code.");
-  }
-  return {
-    confirmToken,
-    email: typeof data.email === "string" ? data.email : opts.email.trim().toLowerCase(),
-  };
+  return { email: opts.email.trim().toLowerCase() };
 }
 
 export async function confirmPasswordReset(opts: {
-  confirmToken: string;
+  email: string;
+  code: string;
   password: string;
 }): Promise<void> {
   await cloudFetchJson("/auth/password-reset/confirm", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({
-      confirm_token: opts.confirmToken,
+      email: opts.email.trim().toLowerCase(),
+      code: opts.code.trim(),
       password: opts.password,
     }),
   });
@@ -1129,11 +1142,13 @@ export function mapCloudHomeRails(data: HomeRailsJson): CloudHomeRails {
 }
 
 export async function fetchCloudHomeRails(limit = 10, part: "all" | "priority" | "sections" = "all"): Promise<CloudHomeRails> {
-  if (part === "all" && limit === 18) {
-    const prefetched = await takeGuestPrefetch("rails");
-    if (prefetched && typeof prefetched === "object") return mapCloudHomeRails(prefetched as HomeRailsJson);
-  }
-  const data = await cloudFetchJson<HomeRailsJson>(`/home-rails?part=${part}&limit=${limit}`);
+  const data = (await homeReadCoalescer.run(`rails:${catalogAudienceKey()}:${part}:${limit}`, async () => {
+    if (part === "all" && limit === 18) {
+      const prefetched = await readGuestPrefetch("rails");
+      if (prefetched && typeof prefetched === "object") return prefetched;
+    }
+    return cloudFetchJson<HomeRailsJson>(`/home-rails?part=${part}&limit=${limit}`);
+  })) as HomeRailsJson;
   return mapCloudHomeRails(data);
 }
 
@@ -1143,12 +1158,16 @@ function productDedupeKey(p: WooProduct): string {
 
 function mergeWooProducts(lists: WooProduct[][]): WooProduct[] {
   const seen = new Set<string>();
+  const seenTitle = new Set<string>();
   const out: WooProduct[] = [];
   for (const list of lists) {
     for (const p of list) {
       const key = productDedupeKey(p);
       if (seen.has(key)) continue;
+      const titleKey = normalizeTitleKey(p.name || "");
+      if (titleKey && seenTitle.has(titleKey)) continue;
       seen.add(key);
+      if (titleKey) seenTitle.add(titleKey);
       out.push(p);
     }
   }
@@ -1166,6 +1185,7 @@ export async function fetchCloudAllProducts(
 ): Promise<WooProduct[]> {
   const all: WooProduct[] = [];
   const seen = new Set<string>();
+  const seenTitle = new Set<string>();
   let offset = 0;
   const pageSize = CLOUD_PAGE_SIZE;
   let catalogTotal = 0;
@@ -1180,7 +1200,10 @@ export async function fetchCloudAllProducts(
     for (const p of items) {
       const key = productDedupeKey(p);
       if (seen.has(key)) continue;
+      const titleKey = normalizeTitleKey(p.name || "");
+      if (titleKey && seenTitle.has(titleKey)) continue;
       seen.add(key);
+      if (titleKey) seenTitle.add(titleKey);
       all.push(p);
     }
     onProgress?.(all, catalogTotal || all.length);
@@ -1194,39 +1217,103 @@ export async function fetchCloudAllProducts(
   return all;
 }
 
+const mergedProductInflight = new Map<string, Promise<WooProduct[]>>();
+const mergedProductListeners = new Map<string, Set<(items: WooProduct[], total: number) => void>>();
+const mergedProductLatest = new Map<string, { items: WooProduct[]; total: number }>();
+
+function mergedQueryKey(queries: Record<string, string>[]): string {
+  return `${catalogAudienceKey()}:${JSON.stringify(queries)}`;
+}
+
 /** Load every query (category_group + Woo categories) and merge unique products. */
 export async function fetchCloudMergedProducts(
   queries: Record<string, string>[],
   onProgress?: (items: WooProduct[], total: number) => void,
 ): Promise<WooProduct[]> {
-  const unique = queries.filter((q) => Object.keys(q).length > 0);
-  if (unique.length === 0) return [];
-  if (unique.length === 1) {
-    return fetchCloudAllProducts(unique[0], CLOUD_LIST_MAX_PAGES, onProgress);
+  const unique: Record<string, string>[] = [];
+  const seen = new Set<string>();
+  for (const query of queries) {
+    if (Object.keys(query).length === 0) continue;
+    const sig = JSON.stringify(query);
+    if (seen.has(sig)) continue;
+    seen.add(sig);
+    unique.push(query);
   }
-  const bags: WooProduct[][] = unique.map(() => []);
-  const totals = unique.map(() => 0);
-  const emit = () => {
-    const merged = mergeWooProducts(bags);
-    onProgress?.(merged, Math.max(merged.length, ...totals));
+  if (unique.length === 0) return [];
+
+  const key = mergedQueryKey(unique);
+  if (onProgress) {
+    const listeners = mergedProductListeners.get(key) ?? new Set();
+    listeners.add(onProgress);
+    mergedProductListeners.set(key, listeners);
+  }
+  const emit = (items: WooProduct[], total: number) => {
+    mergedProductLatest.set(key, { items, total });
+    for (const listener of mergedProductListeners.get(key) ?? []) listener(items, total);
   };
-  await Promise.all(
-    unique.map(async (query, i) => {
+
+  const pending = mergedProductInflight.get(key);
+  if (pending) {
+    const latest = mergedProductLatest.get(key);
+    if (latest && onProgress) onProgress(latest.items, latest.total);
+    try {
+      return await pending;
+    } finally {
+      if (onProgress) mergedProductListeners.get(key)?.delete(onProgress);
+    }
+  }
+
+  const run = (async () => {
+    if (unique.length === 1) {
+      return fetchCloudAllProducts(unique[0], CLOUD_LIST_MAX_PAGES, emit);
+    }
+    const bags: WooProduct[][] = unique.map(() => []);
+    const totals = unique.map(() => 0);
+    const publish = () => {
+      const merged = mergeWooProducts(bags);
+      emit(merged, Math.max(merged.length, ...totals));
+    };
+    const loadQuery = async (query: Record<string, string>, i: number) => {
       try {
         const list = await fetchCloudAllProducts(query, CLOUD_LIST_MAX_PAGES, (items, total) => {
           bags[i] = items;
           totals[i] = total;
-          emit();
+          publish();
         });
         bags[i] = list;
         totals[i] = Math.max(totals[i], list.length);
-        emit();
+        publish();
       } catch {
-        emit();
+        publish();
       }
-    }),
-  );
-  return mergeWooProducts(bags);
+    };
+
+    // Show the primary category page first, then fill any Woo fallbacks that add missing products.
+    try {
+      bags[0] = await fetchCloudAllProducts(unique[0], CLOUD_LIST_MAX_PAGES, (items, total) => {
+        bags[0] = items;
+        totals[0] = total;
+        if (items.length > 0) publish();
+      });
+      totals[0] = Math.max(totals[0], bags[0].length);
+      if (bags[0].length > 0) publish();
+    } catch {
+      publish();
+    }
+
+    await Promise.all(unique.slice(1).map((query, index) => loadQuery(query, index + 1)));
+    publish();
+    return mergeWooProducts(bags);
+  })();
+
+  mergedProductInflight.set(key, run);
+  try {
+    return await run;
+  } finally {
+    if (mergedProductInflight.get(key) === run) mergedProductInflight.delete(key);
+    if (onProgress) mergedProductListeners.get(key)?.delete(onProgress);
+    if ((mergedProductListeners.get(key)?.size ?? 0) === 0) mergedProductListeners.delete(key);
+  }
 }
 
 export async function fetchCloudProductsByGroup(group: string, limit = 48): Promise<WooProduct[]> {
@@ -1264,7 +1351,7 @@ type ModelCatalogCacheEntry = { items: WooProduct[]; savedAt: number };
 const modelCatalogMemory = new Map<string, ModelCatalogCacheEntry>();
 /** Keep model lists warm briefly; admin catalog edits must not stick for a whole tab session. */
 const MODEL_CATALOG_TTL_MS = 60_000;
-const MODEL_CACHE_PREFIX = "samphone-model-catalog-v8:";
+const MODEL_CACHE_PREFIX = "samphone-model-catalog-v10-dedupe:";
 const MODEL_CACHE_LEGACY_PREFIXES = [
   "samphone-model-catalog-v1:",
   "samphone-model-catalog-v2:",
@@ -1273,6 +1360,7 @@ const MODEL_CACHE_LEGACY_PREFIXES = [
   "samphone-model-catalog-v5:",
   "samphone-model-catalog-v6:",
   "samphone-model-catalog-v7:",
+  "samphone-model-catalog-v9-lens:",
 ];
 
 function readModelSessionCache(cacheKey: string): WooProduct[] {
@@ -1394,6 +1482,91 @@ function modelQueryLabel(names: string[], modelSlug?: string): string {
   return (modelSlug || "").trim().replace(/[-_]+/g, " ").replace(/\s+/g, " ").trim();
 }
 
+/** Colours used in Woo slugs for BACK COVER+FRAME SKUs (e.g. iphone-17e-back-coverframe-black). */
+const MODEL_COVER_FRAME_SLUG_COLORS = [
+  "black",
+  "white",
+  "gold",
+  "silver",
+  "blue",
+  "red",
+  "green",
+  "pink",
+  "soft-pink",
+  "deep-blue",
+  "space-black",
+  "space-grey",
+  "space-gray",
+  "natural-titanium",
+  "desert-titanium",
+  "black-titanium",
+  "white-titanium",
+  "cosmic-orange",
+  "alpine-green",
+  "sky-blue",
+  "light-gold",
+  "cloud-white",
+] as const;
+
+/** Common accessory slug suffixes that live model lists sometimes omit (incl. Woo __trashed). */
+const MODEL_ACCESSORY_SLUG_SUFFIXES = [
+  "touch-display-hd-plus",
+  "touch-display-hd-plus__trashed",
+  "touch-lcd-hd-plus",
+  "touch-lcd-hd-plus__trashed",
+  "display-hd-plus",
+  "display-hd-plus__trashed",
+] as const;
+
+async function fetchWooProductBySlug(slug: string): Promise<WooProduct | null> {
+  const s = slug.trim().toLowerCase();
+  if (!s) return null;
+  try {
+    const data = await cloudFetchJson<CloudProduct>(`/woo/products/slug/${encodeURIComponent(s)}`, {
+      cache: "no-store",
+    });
+    return mapCloudProduct(data);
+  } catch {
+    return null;
+  }
+}
+
+/** Known published PT members omitted from live model membership (iPhone 17E). */
+const MODEL_KNOWN_GAP_WC_IDS: Record<string, number[]> = {
+  "iphone-17e": [50652, 50653, 50654, 50655],
+};
+
+/**
+ * Production model lists sometimes omit published PT members (placeholders / odd
+ * titles / __trashed slugs). Pull common COVER+FRAME + display SKUs by Woo slug
+ * (and known wc_ids) and merge them into the model catalogue client-side.
+ */
+async function supplementModelCoverFrameSkus(
+  modelSlug: string | undefined,
+  existing: WooProduct[],
+): Promise<WooProduct[]> {
+  const base = (modelSlug || "").trim().toLowerCase().replace(/^\/+|\/+$/g, "");
+  if (!base || base.length < 4) return existing;
+  const have = new Set(existing.map((p) => p.id));
+  const slugs = [
+    ...MODEL_COVER_FRAME_SLUG_COLORS.flatMap((color) => [
+      `${base}-back-coverframe-${color}`,
+      `${base}-back-cover-frame-${color}`,
+    ]),
+    ...MODEL_ACCESSORY_SLUG_SUFFIXES.map((suffix) => `${base}-${suffix}`),
+  ];
+  const knownIds = MODEL_KNOWN_GAP_WC_IDS[base] || [];
+  const [slugHits, idHits] = await Promise.all([
+    Promise.all(slugs.map((slug) => fetchWooProductBySlug(slug))),
+    Promise.all(knownIds.map((id) => fetchCloudProductByWcId(id))),
+  ]);
+  const extras = [...slugHits, ...idHits].filter(
+    (p): p is WooProduct => Boolean(p && !have.has(p.id)),
+  );
+  if (!extras.length) return existing;
+  return mergeWooProducts([existing, extras]);
+}
+
 export async function fetchCloudProductsForModel(
   names: string[],
   brand?: string,
@@ -1421,6 +1594,12 @@ export async function fetchCloudProductsForModel(
     onProgress?.(items, total);
   };
 
+  const finish = async (items: WooProduct[]) => {
+    const merged = await supplementModelCoverFrameSkus(modelSlug, items);
+    if (merged.length) remember(merged, merged.length);
+    return peekModelCatalogMemory(brand, modelSlug, names, aud);
+  };
+
   if (modelQuery.model) {
     try {
       // The API returns category products and title-matched accessories together.
@@ -1433,11 +1612,12 @@ export async function fetchCloudProductsForModel(
       );
       if (first.items.length > 0) {
         remember(first.items, first.total || first.items.length);
+        let all = first.items;
         if (first.hasMore) {
-          const all = await fetchCloudAllProducts(modelQuery, CLOUD_LIST_MAX_PAGES, remember);
+          all = await fetchCloudAllProducts(modelQuery, CLOUD_LIST_MAX_PAGES, remember);
           remember(all, Math.max(first.total || 0, all.length));
         }
-        return peekModelCatalogMemory(brand, modelSlug, names, aud);
+        return finish(all);
       }
     } catch {
       /* fall back to title search */
@@ -1465,7 +1645,9 @@ export async function fetchCloudProductsForModel(
     if (n.length >= 5 && n.length <= 48) unique.push(n);
   }
   const queries = unique.slice(0, 2);
-  if (queries.length === 0) return cached ?? [];
+  if (queries.length === 0) {
+    return finish(cached.length ? cached : []);
+  }
 
   // Cap fallback to 2 pages per query so empty-slug recovery still feels instant.
   const bags = await Promise.all(
@@ -1478,9 +1660,7 @@ export async function fetchCloudProductsForModel(
     }),
   );
   const merged = mergeWooProducts(bags);
-  if (merged.length) rememberModelCatalog(cacheKey, merged);
-  if (merged.length) onProgress?.(merged, merged.length);
-  return merged.length ? merged : cached ?? [];
+  return finish(merged.length ? merged : cached.length ? cached : []);
 }
 
 export async function fetchCloudRelated(productId: string): Promise<WooProduct[]> {
@@ -2334,9 +2514,14 @@ export async function fetchAdminWholesaleRequests(authToken: string): Promise<Ad
   );
 }
 
-export async function fetchAdminUserDiscounts(authToken: string, userId: string): Promise<{ items: unknown[] }> {
+export async function fetchAdminUserDiscounts(
+  authToken: string,
+  userId: string,
+  email?: string,
+): Promise<{ items: unknown[] }> {
   try {
-    const data = await cloudFetchJson<unknown>(`/admin/users/${encodeURIComponent(userId)}/discounts`, {
+    const q = email && email.includes("@") ? `?email=${encodeURIComponent(email)}` : "";
+    const data = await cloudFetchJson<unknown>(`/admin/users/${encodeURIComponent(userId)}/discounts${q}`, {
       headers: { Authorization: `Bearer ${authToken}` },
     });
     if (data && typeof data === "object" && Array.isArray((data as { items?: unknown }).items)) {
@@ -2358,6 +2543,17 @@ export async function createAdminUserDiscount(
     method: "POST",
     headers: { Authorization: `Bearer ${authToken}`, "Content-Type": "application/json" },
     body: JSON.stringify(body),
+  });
+}
+
+/** Site-wide discount for every signed-in customer (`user_id=__all__`). */
+export async function createAdminGlobalDiscount(
+  authToken: string,
+  body: Record<string, unknown>,
+): Promise<void> {
+  return createAdminUserDiscount(authToken, "__all__", {
+    ...body,
+    reason: body.reason || "Site-wide discount (all customers)",
   });
 }
 
@@ -2701,38 +2897,18 @@ export async function fetchAdminProductList(
   if (opts?.newArrival === true) params.set("new_arrival", "true");
   if (opts?.newArrival === false) params.set("new_arrival", "false");
   const qs = params.toString();
-  let lastError: unknown = null;
   const jwt = getStoredApiJwt();
-  if (jwt) {
-    try {
-      const page = parseProductPage(await cloudFetchJson<unknown>(`/admin/products?${qs}`));
-      // Empty exact filter (e.g. no OOS) is still a valid admin response — don't fall back to public catalog.
-      if (page.items.length || page.total != null || opts?.inStock != null || opts?.newArrival != null) {
-        const more =
-          Boolean(page.has_more) ||
-          (page.total != null && offset + page.items.length < page.total) ||
-          (page.has_more == null && page.total == null && page.items.length >= limit);
-        return {
-          items: sortNewestFirst(page.items),
-          total: page.total,
-          has_more: more,
-        };
-      }
-    } catch (err) {
-      lastError = err;
-    }
+  if (!jwt) {
+    throw new Error("Admin login required to load stock.");
   }
-  const catalogPage = parseProductPage(
-    await cloudFetchJson<unknown>(`/products?${qs}`).catch(() => ({ items: [] })),
-  );
-  if (!catalogPage.items.length && lastError instanceof Error) throw lastError;
+  const page = parseProductPage(await cloudFetchJson<unknown>(`/admin/products?${qs}`));
   const more =
-    Boolean(catalogPage.has_more) ||
-    (catalogPage.total != null && offset + catalogPage.items.length < catalogPage.total) ||
-    (catalogPage.has_more == null && catalogPage.total == null && catalogPage.items.length >= limit);
+    Boolean(page.has_more) ||
+    (page.total != null && offset + page.items.length < page.total) ||
+    (page.has_more == null && page.total == null && page.items.length >= limit);
   return {
-    items: sortNewestFirst(catalogPage.items),
-    total: catalogPage.total,
+    items: sortNewestFirst(page.items),
+    total: page.total,
     has_more: more,
   };
 }

@@ -676,9 +676,13 @@ class CatalogService:
             wc_categories=cat_names,
             stored_top=str(row.get("samphone_top") or "").strip(),
             stored_sub=str(row.get("samphone_sub") or "").strip(),
+            wc_id=wc_id,
+            image=images[0] if images else "",
         )
         meta_cls["taxonomy_top"] = asg["top"]
         meta_cls["taxonomy_sub"] = asg["sub"]
+        if asg.get("reason") == "camera-lens-packed" and meta_cls.get("category") == "Phone Parts":
+            meta_cls["category"] = "Accessories"
         attributes = row.get("attributes") or []
         description = ""
         has_catalog_description = False
@@ -940,6 +944,29 @@ class CatalogService:
                         doc["model"] = model_name
                 by_wc[int(doc["wc_id"])] = doc
 
+        # 1b) Authoritative term membership — catches SKUs search_page may miss
+        # (placeholders, zero price, odd titles with '+', etc.).
+        if model_wc_id is not None:
+            try:
+                member_ids = self.repo.product_ids_for_category_term(int(model_wc_id))
+            except Exception:
+                member_ids = []
+            missing = [i for i in member_ids if i not in by_wc]
+            if missing:
+                for doc in self._hydrate_docs(
+                    self.repo.get_products_by_ids(missing),
+                    model_ids,
+                ):
+                    title = str(doc.get("title") or doc.get("name") or "")
+                    if match_brand and title_conflicts_with_brand(title, str(match_brand)):
+                        continue
+                    if model_name and title_has_note_line(title) != model_has_note_line(model_name):
+                        continue
+                    doc["model_wc_id"] = int(model_wc_id)
+                    if model_name:
+                        doc["model"] = model_name
+                    by_wc[int(doc["wc_id"])] = doc
+
         # 2) Title search with aliases (accessories often omit Galaxy / WC codes).
         # Commerce titles look like "SAMSUNG A04S SILICONE SOFT JELLY", not
         # "Samsung Galaxy A04s (A047) …" — keep short codes like A04s / Samsung A04s.
@@ -987,8 +1014,42 @@ class CatalogService:
                 if wc not in by_wc:
                     by_wc[wc] = doc
 
+        # 1c) Known published PT members omitted from clone membership (iPhone 17E).
+        # Prefer repo rows when present; otherwise fill from PT Store API.
+        from model_gap_products import MODEL_KNOWN_GAP_WC_IDS, merge_gap_products
+
+        if model_wc_id is not None:
+            gap_ids = [
+                i
+                for i in MODEL_KNOWN_GAP_WC_IDS.get(int(model_wc_id), [])
+                if i not in by_wc
+            ]
+            if gap_ids:
+                try:
+                    for doc in self._hydrate_docs(
+                        self.repo.get_products_by_ids(gap_ids),
+                        model_ids,
+                    ):
+                        doc["model_wc_id"] = int(model_wc_id)
+                        if model_name:
+                            doc["model"] = model_name
+                        if match_brand and not doc.get("brand"):
+                            doc["brand"] = match_brand
+                        by_wc[int(doc["wc_id"])] = doc
+                except Exception:
+                    logger.debug("gap hydrate via repo failed", exc_info=True)
+
         products = list(by_wc.values())
         products = filter_by_model(products, match_brand, model_name, model_wc_id)
+        try:
+            products = merge_gap_products(
+                products,
+                model=model_name,
+                model_wc_id=model_wc_id,
+                brand=match_brand or brand,
+            )
+        except Exception:
+            logger.debug("gap merge via PT store failed", exc_info=True)
         return sort_products(
             products,
             model=model_name,
@@ -1017,7 +1078,9 @@ class CatalogService:
         sort: str = "date_desc",
         preview: bool = False,
         collapse_colors: bool = True,
-        require_image: bool = True,
+        # PT parity: published Woo products stay visible on EU/app even without
+        # a real photo or a non-zero price. Callers may still pass True.
+        require_image: bool = False,
         **_extra: Any,
     ) -> dict[str, Any]:
         started = time.perf_counter()
@@ -1034,7 +1097,6 @@ class CatalogService:
             # PT model categories include SKUs that only have Woo placeholders
             # (e.g. IPHONE 17E BACK COVER+FRAME *). Hiding them on EU made the
             # model page look incomplete vs samphone.pt — keep full membership.
-            # Browse/search still use require_image below.
             if best_seller is not None:
                 products = [p for p in products if bool(p.get("best_seller")) == best_seller]
             total = len(products)
@@ -1438,30 +1500,74 @@ class CatalogService:
         _, model_ids = self._load_models()
         rows = self.repo.get_products_by_ids(ids)
         products = [self._row_to_product(r, model_ids) for r in rows]
-        products = [p for p in products if p and product_has_real_image(p)]
+        products = [p for p in products if p]
         return self._prepare(products, user)
 
     def featured_products(self, *, limit: int = 50, user: Optional[dict] = None) -> dict[str, Any]:
         return self.filter_products(best_seller=True, limit=limit, offset=0, user=user, sort="sales_desc")
 
-    def new_arrivals(self, *, limit: int = 100, user: Optional[dict] = None) -> dict[str, Any]:
-        """Newest published products by Woo ID (newly added first)."""
-        cap = max(1, min(int(limit or 100), 200))
-        newest = self.filter_products(
-            limit=cap,
-            offset=0,
-            user=user,
-            sort="date_desc",
-            collapse_colors=False,
+    def new_arrivals(self, *, limit: int = 200, user: Optional[dict] = None) -> dict[str, Any]:
+        """New Arrival rail: newest non-parts auto; parts only when admin flags New."""
+        from new_arrival_rules import (
+            NEW_ARRIVAL_CAP,
+            product_is_part,
+            select_new_arrivals,
         )
-        items = list(newest.get("items") or [])[:cap]
-        for p in items:
-            p["new_arrival"] = True
-        newest["items"] = items
-        newest["limit"] = cap
-        newest["total"] = len(items)
-        newest["has_more"] = False
-        return newest
+
+        cap = max(1, min(int(limit or NEW_ARRIVAL_CAP), NEW_ARRIVAL_CAP))
+        auto: list[dict] = []
+        offset = 0
+        # Page past unflagged parts so the rail can fill with accessories/tools/cards.
+        while len(auto) < cap and offset < 4000:
+            page = self.filter_products(
+                limit=200,
+                offset=offset,
+                user=user,
+                sort="date_desc",
+                collapse_colors=False,
+            )
+            items = list(page.get("items") or [])
+            if not items:
+                break
+            for product in items:
+                if product_is_part(product):
+                    continue
+                auto.append(product)
+                if len(auto) >= cap:
+                    break
+            if not page.get("has_more"):
+                break
+            offset += 200
+
+        flagged_parts: list[dict] = []
+        try:
+            from app_db import get_app_db
+
+            flagged_ids = get_app_db().list_new_arrival_product_ids(limit=2000)
+        except Exception:
+            logger.debug("Could not list admin new-arrival flags", exc_info=True)
+            flagged_ids = []
+        seen_flagged = {
+            str(p.get("id") or "") for p in flagged_parts
+        } | {str(p.get("wc_id") or "") for p in flagged_parts}
+        for pid in flagged_ids:
+            key = str(pid or "").strip()
+            if not key or key in seen_flagged:
+                continue
+            doc = self.get_product_by_uuid(key, enrich=True, user=user)
+            if not doc or not product_is_part(doc):
+                continue
+            flagged_parts.append(doc)
+            seen_flagged.add(key)
+            seen_flagged.add(str(doc.get("id") or ""))
+            seen_flagged.add(str(doc.get("wc_id") or ""))
+
+        items = select_new_arrivals(
+            newest_non_parts=auto,
+            flagged_parts=flagged_parts,
+            cap=cap,
+        )
+        return product_page(items, len(items), limit=cap, offset=0, model_query=False)
 
     def home_rails(
         self,
@@ -1495,7 +1601,8 @@ class CatalogService:
         }
         if part_key in {"all", "priority"}:
             payload["best"] = _items(best_seller=True, sort="sales_desc")
-            payload["fresh"] = _items(sort="date_desc")
+            fresh_page = self.new_arrivals(limit=lim, user=user)
+            payload["fresh"] = list(fresh_page.get("items") or [])[:lim]
         if part_key in {"all", "sections"}:
             sections: list[dict[str, Any]] = []
             for key, title, group, query in HOME_RAIL_SECTIONS:

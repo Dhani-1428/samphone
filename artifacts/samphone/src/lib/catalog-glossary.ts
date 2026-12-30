@@ -1,8 +1,10 @@
 /**
- * Offline word/phrase map for catalog titles when Google/MyMemory are rate-limited.
- * Brand/model tokens stay as-is; common part/accessory words flip to the site language.
+ * Offline word/phrase map for UI/category accessory wording when MT is rate-limited.
+ * Brand/model tokens stay as-is (see i18n-protect). Product titles themselves are not
+ * run through this path for display — cards/PDP keep WooCommerce names unchanged.
  */
 import type { Lang } from "@/contexts/LanguageContext";
+import { maskProtected, unmaskProtected } from "@/lib/i18n-protect";
 
 type Gloss = Partial<Record<Exclude<Lang, "en">, string>>;
 
@@ -49,7 +51,8 @@ const WORDS: { re: RegExp; map: Gloss }[] = [
   { re: /\bwireless\b/gi, map: { pt: "sem fios", es: "inalámbrico", fr: "sans fil", nl: "draadloos", hi: "वायरलेस", pa: "ਵਾਇਰਲੈੱਸ", ur: "وائرلیس" } },
   { re: /\bfast\b/gi, map: { pt: "rápido", es: "rápido", fr: "rapide", nl: "snel", hi: "फास्ट", pa: "ਫਾਸਟ", ur: "فاسٹ" } },
   { re: /\boutlet\b/gi, map: { pt: "saída", es: "salida", fr: "sortie", nl: "uitlaat", hi: "आउटलेट", pa: "ਆਊਟਲੈਟ", ur: "آؤٹ لیٹ" } },
-  { re: /\bair\b/gi, map: { pt: "ar", es: "aire", fr: "air", nl: "lucht", hi: "एयर", pa: "ਏਅਰ", ur: "ایئر" } },
+  // Do NOT map bare "air" → "ar"/"aire"/"lucht". That destroys model names
+  // (iPhone 17 Air → "iPhone 17 ar"). "air outlet" is covered in PHRASES.
   { re: /\bcar\b/gi, map: { pt: "carro", es: "coche", fr: "voiture", nl: "auto", hi: "कार", pa: "ਕਾਰ", ur: "کار" } },
   { re: /\busb\b/gi, map: { pt: "USB", es: "USB", fr: "USB", nl: "USB", hi: "USB", pa: "USB", ur: "USB" } },
   { re: /\bdesk\b/gi, map: { pt: "secretária", es: "escritorio", fr: "bureau", nl: "bureau", hi: "डेस्क", pa: "ਡੈਸਕ", ur: "ڈیسک" } },
@@ -58,21 +61,27 @@ const WORDS: { re: RegExp; map: Gloss }[] = [
   { re: /\bring\b/gi, map: { pt: "anel", es: "anillo", fr: "anneau", nl: "ring", hi: "रिंग", pa: "ਰਿੰਗ", ur: "رنگ" } },
   { re: /\bset\b/gi, map: { pt: "conjunto", es: "set", fr: "kit", nl: "set", hi: "सेट", pa: "ਸੈੱਟ", ur: "سیٹ" } },
   { re: /\bgrey\b|\bgray\b/gi, map: { pt: "cinzento", es: "gris", fr: "gris", nl: "grijs", hi: "ग्रे", pa: "ਗ੍ਰੇ", ur: "گری" } },
-  { re: /\bwhite\b/gi, map: { pt: "branco", es: "blanco", fr: "blanc", nl: "wit", hi: "सफेद", pa: "ਚਿੱਟਾ", ur: "سفید" } },
-  { re: /\bblack\b/gi, map: { pt: "preto", es: "negro", fr: "noir", nl: "zwart", hi: "काला", pa: "ਕਾਲਾ", ur: "سیاہ" } },
-  { re: /\bblue\b/gi, map: { pt: "azul", es: "azul", fr: "bleu", nl: "blauw", hi: "नीला", pa: "ਨੀਲਾ", ur: "نیلا" } },
+  { re: /\bwhite\b/gi, map: { pt: "branco", es: "blanco", fr: "blanc", nl: "wit", hi: "व्हाइट", pa: "ਵਾਈਟ", ur: "وائٹ" } },
+  { re: /\bblack\b/gi, map: { pt: "preto", es: "negro", fr: "noir", nl: "zwart", hi: "ब्लैक", pa: "ਬਲੈਕ", ur: "بلیک" } },
+  { re: /\bblue\b/gi, map: { pt: "azul", es: "azul", fr: "bleu", nl: "blauw", hi: "ब्लू", pa: "ਬਲੂ", ur: "بلو" } },
   { re: /\bsilver\b/gi, map: { pt: "prata", es: "plata", fr: "argent", nl: "zilver", hi: "सिल्वर", pa: "ਸਿਲਵਰ", ur: "سلور" } },
   { re: /\bgold\b/gi, map: { pt: "dourado", es: "dorado", fr: "or", nl: "goud", hi: "गोल्ड", pa: "ਗੋਲਡ", ur: "گولڈ" } },
-  { re: /\bgreen\b/gi, map: { pt: "verde", es: "verde", fr: "vert", nl: "groen", hi: "हरा", pa: "ਹਰਾ", ur: "سبز" } },
-  { re: /\bred\b/gi, map: { pt: "vermelho", es: "rojo", fr: "rouge", nl: "rood", hi: "लाल", pa: "ਲਾਲ", ur: "سرخ" } },
-  { re: /\boriginal\b/gi, map: { pt: "original", es: "original", fr: "d'origine", nl: "origineel", hi: "मूल", pa: "ਅਸਲ", ur: "اصل" } },
-  { re: /\brepair\b/gi, map: { pt: "reparação", es: "reparación", fr: "réparation", nl: "reparatie", hi: "मरम्मत", pa: "ਮੁਰੰਮਤ", ur: "مرمت" } },
-  { re: /\btools?\b/gi, map: { pt: "ferramenta", es: "herramienta", fr: "outil", nl: "gereedschap", hi: "उपकरण", pa: "ਟੂਲ", ur: "اوزار" } },
+  { re: /\bgreen\b/gi, map: { pt: "verde", es: "verde", fr: "vert", nl: "groen", hi: "ग्रीन", pa: "ਗ੍ਰੀਨ", ur: "گرین" } },
+  { re: /\bred\b/gi, map: { pt: "vermelho", es: "rojo", fr: "rouge", nl: "rood", hi: "रेड", pa: "ਰੈੱਡ", ur: "ریڈ" } },
+  { re: /\borange\b/gi, map: { pt: "laranja", es: "naranja", fr: "orange", nl: "oranje", hi: "ऑरेंज", pa: "ਆਰੰਜ", ur: "اورنج" } },
+  { re: /\bbrown\b/gi, map: { pt: "castanho", es: "marrón", fr: "marron", nl: "bruin", hi: "भूरा", pa: "ਭੂਰਾ", ur: "بھورا" } },
+  { re: /\bpink\b/gi, map: { pt: "rosa", es: "rosa", fr: "rose", nl: "roze", hi: "गुलाबी", pa: "ਗੁਲਾਬੀ", ur: "گلابی" } },
+  { re: /\bpurple\b/gi, map: { pt: "roxo", es: "morado", fr: "violet", nl: "paars", hi: "बैंगनी", pa: "ਜਾਮਨੀ", ur: "جامنی" } },
+  { re: /\byellow\b/gi, map: { pt: "amarelo", es: "amarillo", fr: "jaune", nl: "geel", hi: "पीला", pa: "ਪੀਲਾ", ur: "پیلا" } },
+  { re: /\boriginal\b/gi, map: { pt: "original", es: "original", fr: "d'origine", nl: "origineel", hi: "ओरिजिनल", pa: "ਓਰਿਜਨਲ", ur: "اوریجنل" } },
+  { re: /\brepair\b/gi, map: { pt: "reparação", es: "reparación", fr: "réparation", nl: "reparatie", hi: "रिपेयर", pa: "ਰਿਪੇਅਰ", ur: "ریپئر" } },
+  { re: /\btools?\b/gi, map: { pt: "ferramenta", es: "herramienta", fr: "outil", nl: "gereedschap", hi: "टूल", pa: "ਟੂਲ", ur: "ٹول" } },
 ];
 
 export function applyCatalogGlossary(text: string, lang: Lang): string {
   if (!text || lang === "en") return text;
-  let out = text;
+  const { masked, tokens } = maskProtected(text);
+  let out = masked;
   for (const { re, map } of PHRASES) {
     const repl = map[lang];
     if (!repl) continue;
@@ -83,5 +92,5 @@ export function applyCatalogGlossary(text: string, lang: Lang): string {
     if (!repl) continue;
     out = out.replace(re, repl);
   }
-  return out;
+  return unmaskProtected(out, tokens);
 }

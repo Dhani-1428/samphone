@@ -1,0 +1,27 @@
+---
+description: Never overwrite the live samphone.eu frontend without explicit approval naming this lock.
+alwaysApply: true
+---
+
+# Production frontend lock (samphone.eu)
+
+Live static UI is served from the VPS only:
+
+`/var/www/samphone-main/artifacts/samphone/dist/public`
+
+Golden restore copy:
+
+`/root/samphone-frontend-backups/GOLDEN-LIVE-UI-DO-NOT-OVERWRITE`
+
+## Hard rules
+
+1. **Do not deploy / rsync / scp / overwrite** that live directory unless the user explicitly approves a production frontend deploy **and** names this lock (e.g. “override FRONTEND_DEPLOY_LOCK”).
+2. **Never** use `rsync --delete` against the live public tree.
+3. **Never** publish a local `pnpm build` / `dist/public` over live just because code changed — local Mac builds have a different layout than the frozen production UI.
+4. GitHub `git push` does **not** update samphone.eu. Do not “redeploy to match GitHub.”
+5. Taxonomy / API / backend fixes may land on the VPS **without** touching the frontend public tree.
+6. If live UI looks wrong: restore from the golden backup only (no new build overlay).
+
+## Why UI broke before
+
+Manual agent rsync of a newer local Vite bundle replaced `index.html` + JS/CSS. That was not GitHub auto-deploy.

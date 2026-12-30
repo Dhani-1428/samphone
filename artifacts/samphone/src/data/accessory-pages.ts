@@ -26,6 +26,16 @@ export type AccessoryNavPage = {
 
 export const ACCESSORY_NAV_PAGES: AccessoryNavPage[] = [
   {
+    label: "Tools",
+    group: "Repairing Tools",
+    wooCategories: ["REPAIR TOOLS"],
+    subtypes: [
+      { label: "Screwdrivers", needles: ["screwdriver", "scredriver", "phillips", "torx"] },
+      { label: "Openers", needles: ["opener", "spudger", "pry tool", "opening tool"] },
+      { label: "Repair Kits", needles: ["repair kit", "tool kit", "toolkit"] },
+    ],
+  },
+  {
     label: "Powerbanks",
     group: "Powerbanks",
     wooCategories: ["POWER BANKS"],
@@ -185,16 +195,6 @@ export const ACCESSORY_NAV_PAGES: AccessoryNavPage[] = [
     subtypes: [
       { label: "SIM Cards", needles: ["sim card"] },
       { label: "Memory Cards", needles: ["memory card", "microsd", "micro sd", "sd card", "flash drive"] },
-    ],
-  },
-  {
-    label: "Repairing Tools",
-    group: "Repairing Tools",
-    wooCategories: ["REPAIR TOOLS"],
-    subtypes: [
-      { label: "Screwdrivers", needles: ["screwdriver", "scredriver", "phillips", "torx"] },
-      { label: "Openers", needles: ["opener", "spudger", "pry tool", "opening tool"] },
-      { label: "Repair Kits", needles: ["repair kit", "tool kit", "toolkit"] },
     ],
   },
 ];

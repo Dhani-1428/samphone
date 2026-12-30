@@ -14,9 +14,6 @@ interface ImportMetaEnv {
   readonly VITE_WOO_USE_CLIENT_CREDENTIALS?: string;
   /** Same-origin prefix rewritten to https://samphone.cloud/api (default `/cloud-api`). */
   readonly VITE_SAMPHONE_API_URL?: string;
-  readonly VITE_CLERK_PUBLISHABLE_KEY?: string;
-  readonly NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY?: string;
-  readonly VITE_CLERK_FRONTEND_API?: string;
   readonly VITE_STRIPE_PUBLISHABLE_KEY?: string;
 }
 

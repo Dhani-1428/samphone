@@ -1,6 +1,6 @@
 import { useState, useEffect, useMemo, type CSSProperties, type ReactNode } from "react";
 import { Link, useLocation } from "wouter";
-import { Menu, X, Heart, Phone, ChevronDown, Gift, Globe, ShoppingBag, User, Shield, Wrench, Package } from "lucide-react";
+import { Menu, X, Heart, Phone, ChevronDown, Gift, Globe, ShoppingBag, Sparkles, User, Shield, Wrench, Package } from "lucide-react";
 import MobileNavDrawer from "@/components/MobileNavDrawer";
 import { motion, AnimatePresence } from "framer-motion";
 import AccessoryPageButtons from "@/components/AccessoryPageButtons";
@@ -15,12 +15,13 @@ import { useAuth } from "@/contexts/AuthContext";
 import { isAdminUser, ADMIN_HOME } from "@/lib/admin-access";
 import { hideStoreCart } from "@/lib/storefront-preview";
 import { loginHref, registerHref } from "@/lib/safeRedirect";
-import { ClerkNavAuth } from "@/components/ClerkNavAuth";
+import { SiteNavAuth } from "@/components/SiteNavAuth";
 import { useWishlist } from "@/contexts/WishlistContext";
 import SmartSearch from "@/components/SmartSearch";
 import BrandLogo from "@/components/BrandLogo";
 import ThemeToggle from "@/components/ThemeToggle";
 import HeaderSocialIcons from "@/components/HeaderSocialIcons";
+import { prefetchPath } from "@/lib/route-pages";
 
 type DropdownKey = "accessories" | "cards" | "brands" | "others" | "categories" | null;
 
@@ -58,7 +59,14 @@ function HeaderAction({
     "flex min-w-[3.6rem] flex-col items-center gap-1 text-white/70 transition-opacity hover:text-white";
   if (href) {
     return (
-      <Link href={href} className={className} data-testid={testId} onClick={onClick}>
+      <Link
+        href={href}
+        className={className}
+        data-testid={testId}
+        onClick={onClick}
+        onMouseEnter={() => prefetchPath(href)}
+        onFocus={() => prefetchPath(href)}
+      >
         {inner}
       </Link>
     );
@@ -509,17 +517,17 @@ export default function Navbar() {
     <header className="sticky top-0 z-50 w-full">
       {/* ── Light utility bar (phones, tablets, and desktops) ── */}
       <div className="border-b border-black/[0.05] bg-[#F5F5F5] typo-topbar text-[#4A4A4A] dark:border-white/10 dark:bg-[#12192A] dark:text-[#C5D0E8]">
-        <div className={`${navShell} flex flex-col gap-y-1.5 py-1.5 sm:py-2 lg:h-9 lg:flex-row lg:items-center lg:justify-between lg:gap-x-4 lg:py-0`}>
+        <div className={`${navShell} flex flex-col gap-y-1.5 py-1.5 sm:py-2 lg:min-h-[3.75rem] lg:flex-row lg:items-center lg:justify-between lg:gap-x-4 lg:py-1.5`}>
           <span className="inline-flex items-center gap-1.5">
             <Gift className="h-3.5 w-3.5 shrink-0" strokeWidth={1.8} />
             <span>{t("welcome")}</span>
           </span>
-          <div className="flex w-full items-center gap-1.5 sm:gap-3 lg:w-auto">
+          <div className="flex w-full items-center gap-1.5 sm:gap-2.5 lg:w-auto lg:gap-3">
             <a href="tel:+351937119295" className="typo-phone inline-flex items-center gap-1.5 text-[#333333] hover:text-brand dark:hover:text-white" aria-label={t("phone")}>
               <Phone className="h-3.5 w-3.5 shrink-0" strokeWidth={1.8} />
               <span className="hidden sm:inline">{t("phone")}</span>
             </a>
-            <ThemeToggle />
+            <ThemeToggle className="shrink-0" />
             <div className="relative">
               <label className="inline-flex h-7 items-center gap-1.5 rounded-md border border-black/[0.08] bg-white px-2 typo-topbar text-[#555555] dark:border-white/15 dark:bg-[#1B2436] dark:text-[#C5D0E8]">
                 <Globe className="h-3.5 w-3.5" strokeWidth={1.8} />
@@ -633,7 +641,7 @@ export default function Navbar() {
                 <span className="typo-header-action hidden dark:text-white sm:inline">Admin</span>
               </Link>
             ) : null}
-            <ClerkNavAuth onNavigate={closeMenu} />
+            <SiteNavAuth onNavigate={closeMenu} />
           </div>
         </div>
 
@@ -683,9 +691,14 @@ export default function Navbar() {
               </Link>
               <Link
                 href="/new"
-                className={navItemClass(location.startsWith("/new"))}
+                className={`${navItemClass(location.startsWith("/new"))} samphone-new-btn nav-new-highlight gap-1.5 ${
+                  location.startsWith("/new") ? "nav-new-highlight--active" : ""
+                }`}
                 onClick={closeMenu}
               >
+                <span className="nav-new-highlight__icon" aria-hidden>
+                  <Sparkles className="h-3.5 w-3.5" strokeWidth={2.2} />
+                </span>
                 {t("nav_new")}
               </Link>
               {(
@@ -735,14 +748,14 @@ export default function Navbar() {
                 className={navItemClass(location.startsWith("/phones") || location.startsWith("/smartphones"))}
                 onClick={closeMenu}
               >
-                Smartphones
+                {t("nav_smartphones")}
               </Link>
               <Link
                 href="/cards"
                 className={navItemClass(location.startsWith("/cards") || location.startsWith("/group/Cards"))}
                 onClick={closeMenu}
               >
-                Cards
+                {t("nav_cards")}
               </Link>
               <Link
                 href="/tools"
@@ -751,7 +764,7 @@ export default function Navbar() {
                 )}
                 onClick={closeMenu}
               >
-                Tools
+                {t("nav_tools")}
               </Link>
             </div>
           </div>

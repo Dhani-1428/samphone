@@ -19,7 +19,7 @@ from fastapi import HTTPException
 
 logger = logging.getLogger(__name__)
 
-TTL_SEC = 600
+TTL_SEC = 60
 MAX_ATTEMPTS = 5
 RESEND_COOLDOWN_SEC = 60
 CODE_DIGITS = 6
@@ -188,6 +188,59 @@ def issue_challenge(email: str, background_tasks, *, force: bool = False) -> Non
     background_tasks.add_task(_send_reset_email, email_n, code)
 
 
+def _load_row(email_n: str) -> tuple[Optional[dict[str, Any]], Any, str]:
+    row: Optional[dict[str, Any]] = None
+    client = _redis()
+    redis_key = _redis_key(email_n)
+    if client is not None:
+        try:
+            import json
+
+            raw = client.get(redis_key)
+            if raw:
+                row = json.loads(raw)
+        except Exception as exc:
+            logger.warning("password_reset redis get failed: %s", type(exc).__name__)
+            client = None
+    if row is None:
+        if client is None and not _allow_memory():
+            raise HTTPException(status_code=503, detail="Password reset is temporarily unavailable")
+        with _MEM_LOCK:
+            row = dict(_MEM_CHALLENGES.get(email_n) or {})
+    return row, client, redis_key
+
+
+def _normalize_code(code: str) -> str:
+    got = "".join(ch for ch in (code or "") if ch.isdigit())
+    if len(got) != CODE_DIGITS:
+        raise HTTPException(status_code=400, detail="Invalid or expired reset code")
+    return got
+
+
+def verify_challenge(email: str, code: str) -> str:
+    """Validate OTP without consuming it. Confirm still consumes the same code."""
+    if not feature_enabled():
+        raise HTTPException(status_code=503, detail="Password reset is temporarily unavailable")
+    email_n = normalize_email(email)
+    got = _normalize_code(code)
+    row, client, redis_key = _load_row(email_n)
+    if not row or time.time() >= float(row.get("exp") or 0):
+        _drop(email_n, client, redis_key)
+        raise HTTPException(status_code=400, detail="Invalid or expired reset code")
+
+    expected = str(row.get("code_hash") or "")
+    if not hmac.compare_digest(expected, _hash_code(email_n, got)):
+        tries = int(row.get("tries") or 0) + 1
+        row["tries"] = tries
+        if tries >= MAX_ATTEMPTS:
+            _drop(email_n, client, redis_key)
+            raise HTTPException(status_code=429, detail="Too many reset attempts. Request a new code.")
+        _store_row(email_n, row, client, redis_key)
+        raise HTTPException(status_code=400, detail="Invalid or expired reset code")
+
+    return email_n
+
+
 def verify_and_consume(email: str, code: str) -> str:
     """Validate OTP and consume it. Returns normalized email on success."""
     if not feature_enabled():
@@ -216,7 +269,7 @@ def verify_and_consume(email: str, code: str) -> str:
         with _MEM_LOCK:
             row = dict(_MEM_CHALLENGES.get(email_n) or {})
 
-    if not row or time.time() > float(row.get("exp") or 0):
+    if not row or time.time() >= float(row.get("exp") or 0):
         _drop(email_n, client, redis_key)
         raise HTTPException(status_code=400, detail="Invalid or expired reset code")
 
@@ -268,10 +321,8 @@ def _send_reset_email(email: str, code: str) -> None:
             email,
             "Reset your Samphone password",
             f"<p>Your password reset code is <strong>{code}</strong>.</p>"
-            f"<p>It expires in 10 minutes. If you did not request this, ignore this email.</p>",
-            f"Your password reset code is {code}. It expires in 10 minutes.",
+            f"<p>It expires in 60 seconds. If you did not request this, ignore this email.</p>",
+            f"Your password reset code is {code}. It expires in 60 seconds.",
         )
     except Exception as exc:
-        logger.warning("Password reset email failed for %s: %s", email, exc)
-    if os.environ.get("ENVIRONMENT", "development").lower() not in {"production", "prod"}:
-        logger.info("Password reset code for %s: %s", email, code)
+        logger.warning("Password reset email failed: %s", type(exc).__name__)

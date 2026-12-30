@@ -1,2 +1,6 @@
+# White cover / private preview is ON — do not index the password gate.
+# When the shop opens publicly, switch to Allow and keep the Sitemap line.
 User-agent: *
 Disallow: /
+
+Sitemap: https://www.samphone.eu/sitemap.xml

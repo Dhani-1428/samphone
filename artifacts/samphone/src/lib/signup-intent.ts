@@ -1,4 +1,4 @@
-/** Persist B2B/B2C intent across Clerk OAuth redirects until clerk-sync runs. */
+/** Persist B2B/B2C signup intent across auth redirects. */
 
 export type SignupAccountType = "b2c" | "b2b";
 
@@ -29,7 +29,7 @@ export function peekSignupAccountIntent(): SignupAccountType | null {
   }
 }
 
-/** Read and clear — call after a successful clerk-sync so the next signup starts clean. */
+/** Read and clear — call after a successful signup so the next signup starts clean. */
 export function takeSignupAccountIntent(): SignupAccountType | null {
   const value = peekSignupAccountIntent();
   if (typeof sessionStorage === "undefined") return value;

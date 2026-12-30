@@ -1,13 +1,11 @@
 import { type MouseEvent } from "react";
-import { Heart, ShoppingBag, Star } from "lucide-react";
+import { Heart, Star } from "lucide-react";
 import { Link } from "wouter";
 import { hrefForCartKey } from "@/data/catalog";
 import { useWishlist } from "@/contexts/WishlistContext";
 import { useLang } from "@/contexts/LanguageContext";
-import { useAuth } from "@/contexts/AuthContext";
 import { CardQtyStepper } from "@/components/ProductCartControls";
 import ProductCardWriting from "@/components/ProductCardWriting";
-import { hideStoreCart } from "@/lib/storefront-preview";
 import { cn } from "@/lib/utils";
 
 export interface ProductCardProps {
@@ -37,8 +35,6 @@ export default function ProductCard({
   testPrefix = "product",
 }: ProductCardProps) {
   const { t } = useLang();
-  const { user } = useAuth();
-  const hideCart = hideStoreCart();
   const { has: wishHas, toggle: wishToggle } = useWishlist();
   const wishlisted = wishHas(cartKey);
   const productHref = hrefForCartKey(cartKey);
@@ -73,21 +69,13 @@ export default function ProductCard({
       </div>
 
       <div className="flex shrink-0 flex-col gap-1 px-3.5 pb-1.5 pt-1 sm:px-4">
-        <div className="flex items-center justify-between gap-2">
-          <span className="product-card-price shrink-0 tabular-nums leading-none">
+        <div className="product-card-buy flex flex-row items-center justify-between gap-1.5">
+        <div className="flex min-h-7 min-w-0 flex-1 items-center">
+          <span className="product-card-price min-w-0 tabular-nums leading-none">
             €{price.toFixed(2).replace(".", ",")}
           </span>
-          {user || hideCart ? (
-            <CardQtyStepper cartKey={cartKey} iconOnly />
-          ) : (
-            <Link
-              href={`/login?next=${encodeURIComponent(productHref)}`}
-              className="product-card-add flex h-7 w-7 shrink-0 items-center justify-center transition-colors hover:bg-[#1a4499]"
-              aria-label={t("addToCart")}
-            >
-              <ShoppingBag className="h-4 w-4" strokeWidth={2} />
-            </Link>
-          )}
+        </div>
+        <CardQtyStepper cartKey={cartKey} compact />
         </div>
 
         <p className="text-[10px] font-semibold uppercase tracking-wide text-emerald-700">{t("product_in_stock")}</p>

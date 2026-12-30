@@ -108,9 +108,11 @@ function leafOf(p?: BandProduct | null): string {
 export function isAccessoryForPublicPricing(p?: BandProduct | null): boolean {
   if (!p) return true;
   const cat = String(p.category || "").trim();
+  const leaf = leafOf(p);
+  // Packed lenses list under Accessories and keep the Camera Lens parts price.
+  if (leaf === "camera lens" || leaf === "camera lens pack") return false;
   if (ACCESSORY_CATEGORIES.has(cat)) return true;
   if (cat === "Smartphones") return false;
-  const leaf = leafOf(p);
   if (leaf === "repair tools" || leaf === "repairing tools" || leaf === "laptop tools") return true;
   if (GLASS_COVER_LEAVES.has(leaf)) return true;
   if (REPAIR_PART_LEAVES.has(leaf)) return false;

@@ -1,10 +1,10 @@
 import { useEffect } from "react";
 import { useLocation, useSearch } from "wouter";
 import { useAuth } from "@/contexts/AuthContext";
-import { postLoginPath } from "@/lib/admin-access";
+import { isAdminUser, postLoginPath } from "@/lib/admin-access";
 import { nextPathFromSearch } from "@/lib/safeRedirect";
 
-/** Clerk widget lands here so admins are sent to the panel after session sync. */
+/** Post-login landing so admins are sent to the panel after JWT session is ready. */
 export default function AuthContinue() {
   const { user, isAuthenticated } = useAuth();
   const search = useSearch();
@@ -13,7 +13,12 @@ export default function AuthContinue() {
 
   useEffect(() => {
     if (!isAuthenticated || !user) return;
-    setLocation(postLoginPath(user.role, next));
+    const dest = postLoginPath(user.role, next, user.email);
+    if (isAdminUser(user) || dest.startsWith("/admin")) {
+      window.location.assign(dest.startsWith("/admin") ? dest : "/admin");
+      return;
+    }
+    setLocation(dest);
   }, [isAuthenticated, next, setLocation, user]);
 
   return (

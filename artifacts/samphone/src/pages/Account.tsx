@@ -11,6 +11,7 @@ import AccountDashboard from "@/components/account/AccountDashboard";
 import AccountSectionPanels from "@/components/account/AccountSectionPanels";
 import { parseAccountSection, type AccountSectionId } from "@/components/account/account-sections";
 import {
+  defaultAccountData,
   loadAccountData,
   saveAccountData,
   type AccountData,
@@ -73,38 +74,8 @@ function cloudToStoredOrder(o: CloudOrder): StoredOrder {
 }
 
 function AccountRouteFallback() {
-  return (
-    <div className="min-h-[75vh] bg-[#F4F6F8] py-8 md:py-10">
-      <div className="container mx-auto max-w-6xl px-4 md:px-6">
-        <div className="rounded-xl border border-black/[0.06] bg-white p-6 text-sm text-[#5B6B86] shadow-sm">
-          <p className="font-medium text-navy">My account</p>
-          <p className="mt-2">Something went wrong loading this page. Try again.</p>
-          <div className="mt-4 flex flex-wrap gap-3">
-            <Button
-              type="button"
-              className="bg-brand text-white hover:bg-brand-dark"
-              onClick={() => {
-                try {
-                  sessionStorage.removeItem("samphone-reload-once");
-                  sessionStorage.removeItem("samphone-chunk-reload");
-                  sessionStorage.removeItem("samphone-reload-account");
-                  sessionStorage.removeItem("samphone-debug-error");
-                } catch {
-                  /* ignore */
-                }
-                window.location.replace(`/account?_r=${Date.now()}`);
-              }}
-            >
-              Try again
-            </Button>
-            <Button type="button" variant="outline" asChild>
-              <Link href="/">Back to the shop</Link>
-            </Button>
-          </div>
-        </div>
-      </div>
-    </div>
-  );
+  // Soft empty fallback only — never auto-reload (that blinked the shop).
+  return null;
 }
 
 export default function Account() {
@@ -357,7 +328,7 @@ function AccountInner() {
     try {
       await deleteCloudAccount();
       clearCart();
-      // Account delete already revoked server sessions; still clear local + Clerk.
+      // Account delete already revoked server sessions; still clear local JWT session.
       void logout();
       setLocation("/");
     } catch (e) {
@@ -436,32 +407,20 @@ function AccountInner() {
     );
   }
 
-  const retryAccount = () => {
-    try {
-      sessionStorage.removeItem("samphone-reload-once");
-      sessionStorage.removeItem("samphone-chunk-reload");
-      sessionStorage.removeItem("samphone-reload-account");
-      sessionStorage.removeItem("samphone-debug-error");
-    } catch {
-      /* ignore */
-    }
-    window.location.replace(`/account?_r=${Date.now()}`);
+  // Defensive merge: never pass partial localStorage blobs into address / payment UI.
+  const safeData: AccountData = {
+    ...defaultAccountData(),
+    ...accountData,
+    address: { ...defaultAccountData().address, ...(accountData.address || {}) },
+    notifications: { ...defaultAccountData().notifications, ...(accountData.notifications || {}) },
+    paymentMethods: Array.isArray(accountData.paymentMethods) ? accountData.paymentMethods : [],
+    restockAlerts: Array.isArray(accountData.restockAlerts) ? accountData.restockAlerts : [],
+    creditNotes: Array.isArray(accountData.creditNotes) ? accountData.creditNotes : [],
+    warrantyReturns: Array.isArray(accountData.warrantyReturns) ? accountData.warrantyReturns : [],
   };
+  const safeOrders = Array.isArray(orders) ? orders : [];
 
-  const accountFallback = (
-    <div className="rounded-xl border border-black/[0.06] bg-white p-6 text-sm text-[#5B6B86] shadow-sm">
-      <p className="font-medium text-navy">{t("account_title")}</p>
-      <p className="mt-2">Something went wrong loading this section. Try again.</p>
-      <div className="mt-4 flex flex-wrap gap-3">
-        <Button type="button" className="bg-brand text-white hover:bg-brand-dark" onClick={retryAccount}>
-          Try again
-        </Button>
-        <Button type="button" variant="outline" onClick={() => setLocation("/")}>
-          Back to the shop
-        </Button>
-      </div>
-    </div>
-  );
+  const accountFallback = <AccountRouteFallback />;
 
   return (
     <div className="min-h-[75vh] bg-[#F4F6F8] py-8 md:py-10">
@@ -482,17 +441,17 @@ function AccountInner() {
             <AppErrorBoundary fallback={accountFallback}>
               {section === "dashboard" ? (
                 <AccountDashboard
-                  data={accountData}
-                  orders={orders}
-                  onAddressChange={(address) => persist({ ...accountData, address })}
-                  onIdentityChange={(next) => persist({ ...accountData, ...next })}
+                  data={safeData}
+                  orders={safeOrders}
+                  onAddressChange={(address) => persist({ ...safeData, address })}
+                  onIdentityChange={(next) => persist({ ...safeData, ...next })}
                   onSaveAddress={handleSave}
                 />
               ) : (
                 <AccountSectionPanels
                   section={section}
-                  data={accountData}
-                  orders={Array.isArray(orders) ? orders : []}
+                  data={safeData}
+                  orders={safeOrders}
                   cartItemCount={cartItemCount}
                   onDataChange={persist}
                   onSave={handleSave}

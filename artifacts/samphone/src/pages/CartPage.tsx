@@ -13,7 +13,6 @@ import {
 import { FaCcMastercard, FaCcPaypal, FaCcVisa } from "react-icons/fa";
 import { useCart } from "@/contexts/CartContext";
 import { useLang } from "@/contexts/LanguageContext";
-import { useTranslatedText } from "@/hooks/useTranslatedText";
 import { useAuth } from "@/contexts/AuthContext";
 import CatalogImage from "@/components/CatalogImage";
 import { QtyInput } from "@/components/ProductCartControls";
@@ -29,8 +28,8 @@ import { pricesExcludeVat } from "@/lib/vat-display";
 import { useVatDisplayCountries } from "@/hooks/useVatDisplayCountries";
 
 function CartLineName({ name }: { name: string }) {
-  const label = useTranslatedText(name);
-  return <>{label}</>;
+  // Keep WooCommerce product titles unchanged across languages.
+  return <>{name}</>;
 }
 
 function euro(value: number): string {
@@ -54,7 +53,7 @@ function CartQty({ cartKey }: { cartKey: string }) {
     <div className="inline-flex items-center rounded-lg border border-black/[0.12] bg-white">
       <button
         type="button"
-        className="flex h-9 w-9 items-center justify-center text-[#111111] disabled:opacity-40"
+        className="flex h-8 w-8 items-center justify-center text-[#111111] disabled:opacity-40"
         onClick={() => decrement(cartKey)}
         aria-label="Decrease quantity"
       >
@@ -63,12 +62,12 @@ function CartQty({ cartKey }: { cartKey: string }) {
       <QtyInput
         value={qty}
         max={maxStock}
-        className="h-9 w-10 text-[#111111]"
+        className="h-8 w-9 text-[#111111]"
         onCommit={(next) => setQty(cartKey, next, maxStock)}
       />
       <button
         type="button"
-        className="flex h-9 w-9 items-center justify-center text-[#111111] disabled:opacity-40"
+        className="flex h-8 w-8 items-center justify-center text-[#111111] disabled:opacity-40"
         onClick={() => increment(cartKey, maxStock)}
         disabled={atMax}
         aria-label="Increase quantity"
@@ -175,14 +174,14 @@ export default function CartPage() {
                   <li
                     key={line.cartKey}
                     className={cn(
-                      "px-3 py-4 sm:px-4 sm:py-5 lg:grid lg:grid-cols-[minmax(0,1fr)_5.5rem_7.5rem_3.5rem_5.5rem] lg:items-center lg:gap-4 lg:px-5 xl:grid-cols-[minmax(0,1fr)_6rem_8.5rem_4.5rem_6rem] xl:gap-6 xl:px-6",
+                      "px-3 py-2 sm:px-4 sm:py-2.5 lg:grid lg:grid-cols-[minmax(0,1fr)_5.5rem_7.5rem_3.5rem_5.5rem] lg:items-center lg:gap-4 lg:px-5 xl:grid-cols-[minmax(0,1fr)_6rem_8.5rem_4.5rem_6rem] xl:gap-6 xl:px-6",
                       idx > 0 && "border-t border-black/[0.06]",
                     )}
                   >
-                    <div className="flex gap-3">
+                    <div className="flex gap-2">
                       <Link
                         href={line.href}
-                        className="h-16 w-16 shrink-0 overflow-hidden rounded-xl border border-black/[0.06] bg-[#F7F8FA] sm:h-[72px] sm:w-[72px]"
+                        className="h-12 w-12 shrink-0 overflow-hidden rounded-lg border border-black/[0.06] bg-[#F7F8FA] sm:h-14 sm:w-14"
                       >
                         <CatalogImage
                           src={line.img ?? PLACEHOLDER}
@@ -218,7 +217,7 @@ export default function CartPage() {
                         ) : null}
                         <p
                           className={cn(
-                            "mt-1 text-xs font-medium sm:text-sm",
+                            "mt-0.5 text-[11px] font-medium sm:text-xs",
                             line.inStock === false ? "text-amber-600" : "text-emerald-600",
                           )}
                         >
@@ -228,14 +227,11 @@ export default function CartPage() {
                     </div>
 
                     {/* Mobile / tablet controls row */}
-                    <div className="mt-3 flex items-end justify-between gap-3 lg:contents">
+                    <div className="mt-1.5 flex items-center justify-between gap-3 lg:contents">
                       <div className="hidden tabular-nums text-[15px] font-medium text-[#111111] lg:block">
                         {unit}
                       </div>
                       <div className="lg:justify-self-start">
-                        <p className="mb-1 text-[10px] font-semibold uppercase tracking-wide text-[#9aa3b2] lg:hidden">
-                          {t("cart_col_qty")}
-                        </p>
                         <CartQty cartKey={line.cartKey} />
                       </div>
                       <div className="hidden lg:flex lg:justify-center">
@@ -250,13 +246,7 @@ export default function CartPage() {
                         </button>
                       </div>
                       <div className="text-right lg:justify-self-end">
-                        <p className="text-[10px] font-semibold uppercase tracking-wide text-[#9aa3b2] lg:hidden">
-                          {t("cart_col_total")}
-                        </p>
                         <p className="text-sm font-semibold tabular-nums text-[#111111] sm:text-[15px]">{lineTotal}</p>
-                        <p className="mt-0.5 text-[11px] tabular-nums text-[#9aa3b2] lg:hidden">
-                          {unit} {t("cart_col_price").toLowerCase()}
-                        </p>
                       </div>
                     </div>
                   </li>

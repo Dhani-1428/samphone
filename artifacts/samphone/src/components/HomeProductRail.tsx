@@ -68,9 +68,9 @@ export default function HomeProductRail({
       <div className={navInset}>
         <div className="mb-5 flex items-end justify-between gap-4">
           <div>
-            <h2 className="font-display text-[1.65rem] font-extrabold tracking-tight text-brand md:text-[2.15rem]">{heading}</h2>
+            <h2 className="font-display text-[1.65rem] font-extrabold tracking-tight text-brand dark:text-[#F2F5FA] md:text-[2.15rem]">{heading}</h2>
             <span className="mt-2 block h-[4px] w-12 rounded-full bg-sam" />
-            {sub ? <p className="mt-2 text-sm text-muted-foreground">{sub}</p> : null}
+            {sub ? <p className="mt-2 text-sm text-muted-foreground dark:text-[#C5D0E8]">{sub}</p> : null}
           </div>
           <div className="flex shrink-0 items-center gap-4">
             {isCarousel ? (
@@ -78,7 +78,7 @@ export default function HomeProductRail({
                 {t("newArrivals_page")} {pageIndex} {t("newArrivals_of")} {pageTotal}
               </span>
             ) : null}
-            <Link href={seeAllHref} className="text-sm font-extrabold uppercase tracking-wide text-brand hover:text-sam-dark">
+            <Link href={seeAllHref} className="text-sm font-extrabold uppercase tracking-wide text-brand hover:text-sam-dark dark:text-[#F2F5FA] dark:hover:text-sam">
               {t("newArrivals_see_all")}
             </Link>
           </div>

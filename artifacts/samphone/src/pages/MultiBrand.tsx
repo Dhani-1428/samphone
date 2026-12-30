@@ -1,4 +1,4 @@
-import { useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { motion, useInView } from "framer-motion";
 import WooProductCard from "@/components/wc/WooProductCard";
 import PageVideoHero from "@/components/PageVideoHero";
@@ -7,6 +7,8 @@ import { hasWooCommerceConfig } from "@/config/woocommerce";
 import { useProductCatalog } from "@/contexts/ProductCatalogContext";
 import { useLang } from "@/contexts/LanguageContext";
 import { filterMultiBrandCatalog } from "@/lib/woo-product-filters";
+import { fetchCloudProductList } from "@/lib/samphone-cloud";
+import type { WooProduct } from "@/lib/woocommerce";
 
 const brandCards = ["Hoco", "Baseus", "Anker", "Ugreen", "Joyroom", "WK Design"];
 
@@ -28,13 +30,35 @@ export default function MultiBrand() {
   const isInView = useInView(ref, { once: true });
   const { t } = useLang();
   const woo = hasWooCommerceConfig();
-  const { products, loading, error } = useProductCatalog();
+  const { products, error } = useProductCatalog();
   const [selectedBrand, setSelectedBrand] = useState<string | null>(null);
+  const [remote, setRemote] = useState<WooProduct[]>([]);
+  const [remoteLoading, setRemoteLoading] = useState(true);
 
-  const visibleWoo = useMemo(
-    () => filterMultiBrandCatalog(products, selectedBrand, 48),
-    [products, selectedBrand],
-  );
+  useEffect(() => {
+    let alive = true;
+    setRemoteLoading(true);
+    const query = selectedBrand ? { q: selectedBrand } : { q: "hoco" };
+    void fetchCloudProductList(query, 48)
+      .then((page) => {
+        if (alive) setRemote(page.items);
+      })
+      .catch(() => {
+        if (alive) setRemote([]);
+      })
+      .finally(() => {
+        if (alive) setRemoteLoading(false);
+      });
+    return () => {
+      alive = false;
+    };
+  }, [selectedBrand]);
+
+  const visibleWoo = useMemo(() => {
+    const fromCatalog = filterMultiBrandCatalog(products, selectedBrand, 48);
+    if (fromCatalog.length > 0) return fromCatalog;
+    return filterMultiBrandCatalog(remote, selectedBrand, 48);
+  }, [products, remote, selectedBrand]);
 
   return (
     <div className="min-h-screen bg-[#F4F6F8]">
@@ -65,11 +89,11 @@ export default function MultiBrand() {
           {selectedBrand ? `${selectedBrand} Products` : "Featured Products"}
         </h2>
 
-          {woo && loading && visibleWoo.length === 0 ? <CatalogLoading /> : null}
+          {woo && remoteLoading && visibleWoo.length === 0 ? <CatalogLoading /> : null}
 
-          {woo && !loading && error && <p className="text-sm text-destructive py-8">{error}</p>}
+          {woo && !remoteLoading && error && visibleWoo.length === 0 && <p className="text-sm text-destructive py-8">{error}</p>}
 
-          {woo && !loading && !error && visibleWoo.length === 0 && (
+          {woo && !remoteLoading && !error && visibleWoo.length === 0 && (
             <div className="text-center py-16 text-muted-foreground">
               <p className="text-lg">{selectedBrand ? `No products matched ${selectedBrand} yet.` : t("woo_empty")}</p>
             </div>

@@ -1,0 +1,437 @@
+/*
+  Dark mode overlay for live samphone.eu — SAFE scoped rules only.
+  - Dark page + dark cards/boxes
+  - White text (including product titles + reviews)
+  - Product image wells stay white
+*/
+
+html.dark {
+  color-scheme: dark;
+  --background: 222 32% 9%;
+  --foreground: 0 0% 100%;
+  --card: 222 28% 12%;
+  --card-foreground: 0 0% 100%;
+  --muted: 222 20% 14%;
+  --muted-foreground: 0 0% 100%;
+  --border: 222 16% 22%;
+  --input: 222 16% 22%;
+}
+
+html.dark body {
+  background-color: #0b0f18 !important;
+  color: #ffffff !important;
+}
+
+/* White text */
+html.dark body,
+html.dark p,
+html.dark span,
+html.dark a,
+html.dark label,
+html.dark li,
+html.dark td,
+html.dark th,
+html.dark button,
+html.dark h1,
+html.dark h2,
+html.dark h3,
+html.dark h4,
+html.dark h5,
+html.dark h6,
+html.dark small,
+html.dark time,
+html.dark .text-brand,
+html.dark .text-navy,
+html.dark .text-brand-dark,
+html.dark .text-muted-foreground,
+html.dark .text-foreground,
+html.dark .text-black,
+html.dark .text-neutral-500,
+html.dark .text-neutral-600,
+html.dark .text-neutral-700,
+html.dark .text-\[\#111111\],
+html.dark .text-\[\#4A4A4A\],
+html.dark .text-\[\#555555\],
+html.dark .text-\[\#6b7280\],
+html.dark .text-\[\#6B7280\],
+html.dark .product-card-copy,
+html.dark .product-card h3,
+html.dark .product-card a,
+html.dark .product-card span,
+html.dark .product-card p {
+  color: #ffffff !important;
+}
+
+html.dark .text-sam,
+html.dark .text-sam svg {
+  color: #f2aa3e !important;
+}
+
+html.dark .product-card-price,
+html.dark .product-card .product-card-price {
+  color: #e8c547 !important;
+}
+
+/* Dark surfaces — scoped, not every .shadow-sm on the site */
+html.dark .bg-white,
+html.dark .bg-card,
+html.dark .bg-background,
+html.dark .bg-muted,
+html.dark .bg-\[\#F4F6F8\],
+html.dark .bg-\[\#F4F6FB\],
+html.dark .bg-\[\#F5F5F5\],
+html.dark .bg-\[\#F3F4F6\],
+html.dark .bg-\[\#F7F8FA\],
+html.dark .bg-\[\#F7F8FC\],
+html.dark .bg-\[\#FAFBFC\],
+html.dark [class*="bg-[#F4F6F8]"],
+html.dark [class*="bg-[#F4F6FB]"],
+html.dark [class*="bg-[#F7F8FA]"],
+html.dark [class*="bg-[#F7F8FC]"],
+html.dark [class*="bg-[#FAFBFC]"],
+html.dark section.rounded-2xl,
+html.dark section.rounded-xl,
+html.dark section[data-catalog-section],
+html.dark aside.rounded-2xl,
+html.dark article.product-card,
+html.dark article.product-page-copy,
+html.dark .product-page-copy article,
+html.dark .product-card,
+html.dark .product-card.bg-white {
+  background-color: #121826 !important;
+  color: #ffffff !important;
+  border-color: rgba(255, 255, 255, 0.12) !important;
+}
+
+/* Review cards: dark box + readable white copy */
+html.dark .product-page-copy article,
+html.dark .product-page-copy article p,
+html.dark .product-page-copy article h3,
+html.dark .product-page-copy article time,
+html.dark .product-page-copy article span,
+html.dark .product-page-copy .text-\[\#222222\],
+html.dark .product-page-copy .text-\[\#333333\],
+html.dark .product-page-copy .text-\[\#5B6B86\],
+html.dark .text-\[\#222222\],
+html.dark .text-\[\#5B6B86\] {
+  color: #ffffff !important;
+}
+
+/* Product photos stay on white wells */
+html.dark .product-card-media,
+html.dark .product-card .product-card-media {
+  background-color: #ffffff !important;
+}
+
+html.dark .border-black\/\[0\.05\],
+html.dark .border-black\/\[0\.06\],
+html.dark .border-black\/\[0\.08\],
+html.dark .border-black\/\[0\.12\],
+html.dark .border-border {
+  border-color: rgba(255, 255, 255, 0.12) !important;
+}
+
+html.dark input:not([type="checkbox"]):not([type="radio"]),
+html.dark textarea,
+html.dark select {
+  background-color: #0e131c !important;
+  color: #ffffff !important;
+  border-color: rgba(255, 255, 255, 0.15) !important;
+}
+
+html.dark input::placeholder,
+html.dark textarea::placeholder {
+  color: rgba(255, 255, 255, 0.55) !important;
+}
+
+html.dark .bg-brand,
+html.dark .bg-navy,
+html.dark .bg-brand-dark {
+  background-color: #1d3485 !important;
+  color: #ffffff !important;
+}
+
+html.dark header a,
+html.dark header button,
+html.dark header span,
+html.dark header label,
+html.dark header svg,
+html.dark .site-navbar,
+html.dark .site-navbar a,
+html.dark .site-navbar span,
+html.dark .site-navbar button {
+  color: #ffffff !important;
+}
+
+html.dark .product-card-add,
+html.dark .product-card .product-card-add,
+html.dark .product-card .product-card-add svg {
+  color: #ffffff !important;
+}
+
+html.dark .product-card .text-green-600 {
+  color: #4ade80 !important;
+}
+
+html.dark .product-card .text-red-600,
+html.dark .product-card .text-destructive {
+  color: #f87171 !important;
+}
+
+/* Reviews: force dark card + white copy */
+html.dark .text-black {
+  color: #ffffff !important;
+}
+
+/* Theme toggle: simple sun/moon control (styles live in theme-bulb.css) */
+
+
+/* PDP Condition/Brand/SKU/Type — black in light, logo yellow in dark */
+.product-spec-excerpt,
+.product-spec-label {
+  color: #111111 !important;
+}
+html.dark .product-spec-excerpt,
+html.dark .product-spec-label {
+  color: #F2AA3E !important;
+}
+
+/* Description: bullets + detail labels — black in light, logo yellow in dark */
+.product-desc-copy li::marker,
+.product-desc-copy ul > li::marker,
+.product-desc-copy ol > li::marker,
+.product-page-copy.prose li::marker,
+.product-page-copy.prose ul > li::marker {
+  color: #111111 !important;
+}
+.product-desc-copy strong,
+.product-desc-copy b,
+.product-page-copy.prose strong,
+.product-page-copy.prose b,
+.product-page-copy.prose .prose-strong\:text-black {
+  color: #111111 !important;
+}
+html.dark .product-desc-copy strong,
+html.dark .product-desc-copy b,
+html.dark .product-page-copy.prose strong,
+html.dark .product-page-copy.prose b,
+html.dark .product-page-copy.prose li::marker,
+html.dark .product-desc-copy li::marker,
+html.dark .product-desc-copy ul > li::marker,
+html.dark .product-desc-copy ol > li::marker,
+html.dark .product-page-copy.prose ul > li::marker {
+  color: #F2AA3E !important;
+}
+
+/* Review cards — light defaults + dark forced (beats Tailwind bg-[#FAFBFC]) */
+.product-review-card {
+  background-color: #fafbfc !important;
+  color: #111111 !important;
+  border-color: rgba(0, 0, 0, 0.08) !important;
+}
+.product-review-summary {
+  background-color: #f4f6f8 !important;
+  color: #111111 !important;
+  border-color: rgba(0, 0, 0, 0.08) !important;
+}
+.product-review-name,
+.product-review-title {
+  color: #111111 !important;
+}
+.product-review-body {
+  color: #222222 !important;
+}
+.product-review-meta {
+  color: #5b6b86 !important;
+}
+.product-review-bar {
+  background-color: rgba(0, 0, 0, 0.08) !important;
+}
+
+html.dark .product-review-card,
+html.dark article.product-review-card,
+html.dark article[class*="product-review-card"],
+html.dark article[class*="FAFBFC"],
+html.dark .product-page-copy > .grid > article,
+html.dark .product-review-summary,
+html.dark div[class*="product-review-summary"],
+html.dark div[class*="F4F6F8"][class*="mb-6"] {
+  background: #121826 !important;
+  background-color: #121826 !important;
+  color: #ffffff !important;
+  border-color: rgba(255, 255, 255, 0.14) !important;
+}
+
+html.dark .product-review-card :where(p, h3, time, span, a, small),
+html.dark .product-review-summary :where(p, h3, time, span, a, small),
+html.dark article[class*="FAFBFC"] :where(p, h3, time, span, a, small),
+html.dark article[class*="product-page-copy"][class*="border"] :where(p, h3, time, span, a, small),
+html.dark .product-review-name,
+html.dark .product-review-title,
+html.dark .product-review-body,
+html.dark .product-review-meta,
+html.dark article[class*="FAFBFC"] time,
+html.dark article[class*="FAFBFC"] .text-\[\#5B6B86\],
+html.dark article[class*="FAFBFC"] .text-\[\#222222\],
+html.dark article[class*="FAFBFC"] .text-black,
+html.dark article.product-page-copy time,
+html.dark article.product-page-copy .text-\[\#5B6B86\],
+html.dark article.product-page-copy .text-\[\#222222\],
+html.dark article.product-page-copy .text-black {
+  color: #ffffff !important;
+  opacity: 1 !important;
+}
+
+html.dark .product-review-bar {
+  background-color: rgba(255, 255, 255, 0.12) !important;
+}
+
+html.dark .product-review-avatar,
+html.dark .product-review-card .product-review-avatar {
+  background-color: #2050b3 !important;
+  color: #ffffff !important;
+}
+
+html.dark .product-review-card .fill-amber-400,
+html.dark .product-review-card .text-amber-400,
+html.dark .product-review-summary .fill-amber-400,
+html.dark .product-review-summary .text-amber-400,
+html.dark article[class*="FAFBFC"] .fill-amber-400,
+html.dark article[class*="FAFBFC"] .text-amber-400 {
+  color: #fbbf24 !important;
+  fill: #fbbf24 !important;
+}
+
+/*
+  LAST WINS: white admin toggle pills → black text (readable).
+  Covers Products/Customers, All/Approved/Pending, stock & new-arrival toggles.
+*/
+html.dark .admin-seg {
+  background-color: #1a2233 !important;
+  border: 1px solid rgba(255, 255, 255, 0.14) !important;
+}
+html.dark .admin-seg button {
+  color: #c5d0e8 !important;
+  background-color: transparent !important;
+  -webkit-text-fill-color: #c5d0e8 !important;
+}
+html.dark .admin-seg button svg {
+  color: #c5d0e8 !important;
+  stroke: currentColor !important;
+}
+html.dark .admin-seg button.admin-seg-on,
+html.dark .admin-seg button.bg-white,
+html.dark .admin-seg button[class*="bg-white"],
+html.dark .admin-seg button[class*="shadow-sm"] {
+  background: #ffffff !important;
+  background-color: #ffffff !important;
+  color: #111111 !important;
+  -webkit-text-fill-color: #111111 !important;
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.2) !important;
+}
+html.dark .admin-seg button.admin-seg-on *,
+html.dark .admin-seg button.bg-white *,
+html.dark .admin-seg button[class*="bg-white"] *,
+html.dark .admin-seg button[class*="shadow-sm"] * {
+  color: #111111 !important;
+  -webkit-text-fill-color: #111111 !important;
+}
+html.dark .admin-seg button.admin-seg-on svg,
+html.dark .admin-seg button[class*="bg-white"] svg,
+html.dark .admin-seg button[class*="shadow-sm"] svg {
+  color: #243f9f !important;
+  stroke: currentColor !important;
+  -webkit-text-fill-color: #243f9f !important;
+}
+html.dark .admin-seg button .bg-sam,
+html.dark .admin-seg button [class*="bg-sam"] {
+  background-color: #f2aa3e !important;
+  color: #ffffff !important;
+  -webkit-text-fill-color: #ffffff !important;
+}
+
+/* admin5: active toggles use .admin-seg-on only — white bg, black text */
+html.dark .admin-seg button.admin-seg-on {
+  background: #ffffff !important;
+  background-color: #ffffff !important;
+  color: #111111 !important;
+  -webkit-text-fill-color: #111111 !important;
+}
+html.dark .admin-seg button.admin-seg-on * {
+  color: #111111 !important;
+  -webkit-text-fill-color: #111111 !important;
+}
+html.dark .admin-seg button.admin-seg-on svg {
+  color: #243f9f !important;
+  -webkit-text-fill-color: #243f9f !important;
+  stroke: currentColor !important;
+}
+html.dark .admin-seg button.admin-seg-on .bg-sam,
+html.dark .admin-seg button.admin-seg-on [class*="bg-sam"] {
+  background-color: #f2aa3e !important;
+  color: #ffffff !important;
+  -webkit-text-fill-color: #ffffff !important;
+}
+
+/*
+  admin6 — white toggle pills MUST show black text (stock / new-arrival / lane tabs).
+  Uses aria-labels so it works even if .admin-seg class is missing.
+*/
+html.dark [aria-label="Stock status"],
+html.dark [aria-label="New arrival status"],
+html.dark .admin-seg {
+  background-color: #1a2233 !important;
+  border: 1px solid rgba(255, 255, 255, 0.14) !important;
+}
+html.dark [aria-label="Stock status"] > button,
+html.dark [aria-label="New arrival status"] > button {
+  color: #c5d0e8 !important;
+  -webkit-text-fill-color: #c5d0e8 !important;
+  background-color: transparent !important;
+}
+html.dark [aria-label="Stock status"] > button[class*="bg-white"],
+html.dark [aria-label="Stock status"] > button[class*="shadow-sm"],
+html.dark [aria-label="Stock status"] > button.admin-seg-on,
+html.dark [aria-label="New arrival status"] > button[class*="bg-white"],
+html.dark [aria-label="New arrival status"] > button[class*="shadow-sm"],
+html.dark [aria-label="New arrival status"] > button.admin-seg-on,
+html.dark .admin-seg > button[class*="bg-white"],
+html.dark .admin-seg > button[class*="shadow-sm"],
+html.dark .admin-seg > button.admin-seg-on {
+  background: #ffffff !important;
+  background-color: #ffffff !important;
+  color: #000000 !important;
+  -webkit-text-fill-color: #000000 !important;
+}
+html.dark [aria-label="Stock status"] > button[class*="bg-white"] *,
+html.dark [aria-label="Stock status"] > button[class*="shadow-sm"] *,
+html.dark [aria-label="Stock status"] > button.admin-seg-on *,
+html.dark [aria-label="New arrival status"] > button[class*="bg-white"] *,
+html.dark [aria-label="New arrival status"] > button[class*="shadow-sm"] *,
+html.dark [aria-label="New arrival status"] > button.admin-seg-on *,
+html.dark .admin-seg > button[class*="bg-white"] *,
+html.dark .admin-seg > button[class*="shadow-sm"] *,
+html.dark .admin-seg > button.admin-seg-on * {
+  color: #000000 !important;
+  -webkit-text-fill-color: #000000 !important;
+}
+html.dark .admin-seg > button[class*="bg-white"] .bg-sam,
+html.dark .admin-seg > button[class*="shadow-sm"] .bg-sam,
+html.dark .admin-seg > button.admin-seg-on .bg-sam,
+html.dark .admin-seg > button[class*="bg-white"] [class*="bg-sam"],
+html.dark .admin-seg > button[class*="shadow-sm"] [class*="bg-sam"] {
+  background-color: #f2aa3e !important;
+  color: #ffffff !important;
+  -webkit-text-fill-color: #ffffff !important;
+}
+
+/* OPEN25-SCROLL-REVEAL-FIX — emergency visibility restore (2026-12-28)
+   Homepage sections were stuck at opacity:0 when IntersectionObserver missed them,
+   leaving only header + footer visible. Keep motion off; force content visible. */
+.scroll-reveal,
+.scroll-reveal.is-revealed {
+  opacity: 1 !important;
+  transform: none !important;
+  will-change: auto !important;
+}
+/* END OPEN25-SCROLL-REVEAL-FIX */

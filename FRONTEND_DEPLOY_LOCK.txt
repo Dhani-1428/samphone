@@ -1,0 +1,11 @@
+PRODUCTION FRONTEND LOCK — samphone.eu
+=====================================
+Live UI is on the VPS only (NOT GitHub, NOT Vercel for samphone.eu):
+  /var/www/samphone-main/artifacts/samphone/dist/public
+Golden backup:
+  /root/samphone-frontend-backups/GOLDEN-LIVE-UI-DO-NOT-OVERWRITE
+
+DNS: samphone.eu → 72.60.38.143 (VPS). Pushing to GitHub does not change the live site.
+
+UI broke when a local Vite build was rsynced over production (sometimes with --delete).
+Do not rsync dist/public to the VPS without explicit approval naming this lock.

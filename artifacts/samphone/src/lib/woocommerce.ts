@@ -55,6 +55,7 @@ export interface WooProduct {
   compareAtPrice?: string;
   dealerOnly?: boolean;
   minOrderQty?: number;
+  newArrival?: boolean;
 }
 
 export function catalogInStock(product: Pick<WooProduct, "stock_status">): boolean {
@@ -473,9 +474,12 @@ export function getDisplayPrice(product: WooProduct): string | null {
   return raw;
 }
 
-export function getPrimaryImageUrl(product: WooProduct): string | null {
+export function getPrimaryImageUrl(
+  product: WooProduct,
+  opts?: { size?: "thumb" | "card" | "detail" | "original" },
+): string | null {
   for (const img of product.images ?? []) {
-    const src = normalizeCatalogImageUrl(img?.src);
+    const src = normalizeCatalogImageUrl(img?.src, { size: opts?.size ?? "card" });
     if (src) return src;
   }
   return null;

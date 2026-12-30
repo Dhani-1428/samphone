@@ -27,9 +27,9 @@ export default function DeviceDiagnostics() {
   const serviceIds = useMemo(() => {
     const ids: RepairServiceId[] = [];
     if (water) ids.push("water_damage_diag");
-    if (screen || drop) ids.push("screen_oled");
+    if (screen || drop) ids.push("screen_glass_touch");
     if (battery) ids.push("battery");
-    if (sound) ids.push("charging_port");
+    if (sound) ids.push("sound");
     return ids;
   }, [water, drop, battery, screen, sound]);
 
